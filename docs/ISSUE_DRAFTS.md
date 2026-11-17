@@ -4,6 +4,8 @@ Source of truth for the project board. Issues are created in phases (see the bot
 GitHub issues and PRs share one number sequence, so every issue title starts with a stable code such as `[B3]`. Use the code in dependencies, not the GitHub number.
 
 Dates are proposals until the team agrees. Owners are Teammate1-5 until real handles are known.
+
+**Time zone: America/Chicago (Central Time).** From 2026-11-01 Chicago is on CST (UTC-6), so every project date falls in CST. A `Due: YYYY-MM-DD CST` line means **23:59 Central Standard Time (UTC-6) on that day**. Meetings and office hours are also Central. GitHub stores only the date for a milestone due date and may display it one day off in Chicago, so the `Due:` line in each issue is the authoritative deadline.
 Roles: T1 data, T2 MCP, T3 agent, T4 voice/UI, T5 evaluation/docs/PM.
 
 Milestones: Phase A due 2026-11-22, Phase B 2026-11-29, Phase C 2026-12-02, Phase D 2026-12-08. Presentation: 2026-12-09.
@@ -11,7 +13,7 @@ Milestones: Phase A due 2026-11-22, Phase B 2026-11-29, Phase C 2026-12-02, Phas
 ## Issue body template
 
 ```
-Due: YYYY-MM-DD
+Due: YYYY-MM-DD CST
 Owner: TeammateN
 Depends on: <codes or none>
 
@@ -104,7 +106,7 @@ Total drafted: 14 (A) + 15 (B) + 4 (C) + 6 (D) = 39 issues. If the team finds th
 ## When and how issues are created
 
 - Phase A issues are created at repo bootstrap.
-- Phase B issues are created on 11/22 after the Phase A gate review.
-- Phase C and D issues are created on 11/29 after the text-only gate.
+- Phase B issues are created on 11/17, before the first team meeting, so people who finish Phase A early can pull Phase B work. They stay unassigned until owners are mapped (Prompt 3).
+- Phase C and D issues are created on 11/29 after the text-only gate, because they depend most on earlier results.
 - Creation never happens automatically. Run the matching prompt from `CLAUDE_CODE_BOOTSTRAP_PROMPT.md`.
 - Anything new that comes up gets its own issue with a `backlog-optional` or `decision` label and is discussed at the next meeting.
