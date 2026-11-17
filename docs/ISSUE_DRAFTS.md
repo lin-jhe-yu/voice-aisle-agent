@@ -5,7 +5,7 @@ GitHub issues and PRs share one number sequence, so every issue title starts wit
 
 Dates are proposals until the team agrees. Owners are Teammate1-5 until real handles are known.
 
-**Time zone: America/Chicago (Central Time).** From 2026-11-01 Chicago is on CST (UTC-6), so every project date falls in CST. A `Due: YYYY-MM-DD CST` line means **23:59 Central Standard Time (UTC-6) on that day**. Meetings and office hours are also Central. GitHub milestone due dates are stored as 12:00 UTC on the due date (6:00 AM Central, same day) so the web UI shows the intended day in Chicago.
+**Time zone: America/Chicago (Central Time).** From 2026-11-01 Chicago is on CST (UTC-6), so every project date falls in CST. A `Due: YYYY-MM-DD CST` line means **23:59 Central Standard Time (UTC-6) on that day**. Meetings and office hours are also Central. GitHub stores only the date for a milestone due date and may display it one day off in Chicago, so the `Due:` line in each issue is the authoritative deadline.
 Roles: T1 data, T2 MCP, T3 agent, T4 voice/UI, T5 evaluation/docs/PM.
 
 Milestones: Phase A due 2026-11-22, Phase B 2026-11-29, Phase C 2026-12-02, Phase D 2026-12-08. Presentation: 2026-12-09.
