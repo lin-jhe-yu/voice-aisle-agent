@@ -1,8 +1,18 @@
 # PLACEHOLDER handles. Replace @TEAMMATE1 ... @TEAMMATE5 with real GitHub handles.
 # Do not enable "Require review from Code Owners" until they are replaced.
-/data/ /notebooks/ /index/    @TEAMMATE1
-/mcp_server/                  @TEAMMATE2
-/agent/                       @TEAMMATE3
-/voice/ /ui/                  @TEAMMATE4
-/eval/ /prompts/ /docs/ /README.md @TEAMMATE5
-/docs/contracts/ /fixtures/   @TEAMMATE3
+# One path pattern per line (the last matching pattern wins).
+/src/voice_aisle_agent/data/      @TEAMMATE1
+/src/voice_aisle_agent/indexing/  @TEAMMATE1
+/notebooks/                       @TEAMMATE1
+/index/                           @TEAMMATE1
+/config/                          @TEAMMATE1
+/src/voice_aisle_agent/mcp_server/ @TEAMMATE2
+/src/voice_aisle_agent/agent/     @TEAMMATE3
+/src/voice_aisle_agent/voice/     @TEAMMATE4
+/src/voice_aisle_agent/ui/        @TEAMMATE4
+/eval/                            @TEAMMATE5
+/docs/                            @TEAMMATE5
+/prompts/                         @TEAMMATE5
+/README.md                        @TEAMMATE5
+/docs/contracts/                  @TEAMMATE3
+/fixtures/                        @TEAMMATE3

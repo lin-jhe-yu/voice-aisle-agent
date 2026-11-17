@@ -1,113 +1,60 @@
 # CLAUDE.md
 
-Repository: `voice-aisle-agent`
+Repository: `voice-aisle-agent`.
 
-Guidance for Claude Code (and humans) working in this repository.
-Keep this file up to date: if a decision changes, update it in the same PR.
+Guidance for Claude Code (and humans) working here. Keep this file up to date: if a decision changes, update it in the same PR. Working rules for people are in CONTRIBUTING.md. Where files go and how they are named is in docs/CONVENTIONS.md. This file keeps what an AI assistant must not get wrong.
 
 ## Project
 
 Agentic voice-to-voice shopping assistant for a university final project.
-Flow: Voice -> ASR (Whisper) -> LangGraph agents (Router -> Planner ->
-Retriever -> Answerer/Critic) -> TTS -> Streamlit UI.
-Private retrieval over a subset of the Amazon Product Dataset 2020
-(Kaggle, PromptCloud sample). Live lookup and private retrieval are exposed
-through one MCP server with two tools: `rag.search` and `web.search`.
-The agent is evaluated end-to-end with ProofAgent.
-The assignment text is the source of truth for requirements.
+Flow: Voice -> ASR -> LangGraph agents (Router -> Planner -> Retriever -> Answerer/Critic) -> TTS -> Streamlit UI. Private retrieval and live web search are two tools of one MCP server (`rag.search`, `web.search`). The whole agent is evaluated with ProofAgent. The assignment text is the source of truth for requirements.
 
 ## Decisions already made
 
-- Data slice: Toys & Games, six sub-categories (Games & Accessories,
-  Arts & Crafts, Learning & Education, Puzzles, Baby & Toddler Toys,
-  Building Toys), about 2,389 rows.
-- `doc_id` for citations is the dataset's `Uniq Id`. Never use a dataframe
-  row index.
-- The dataset has NO rating column, NO reviews, and empty brand and
-  ingredients columns. Never fabricate these values. Use null or "unknown"
-  and say so in the response when it matters.
-- Brand is extracted from the product name (best effort).
-- Comparison table uses: price, recommended age, piece count, price per
-  piece, brand, source, citation.
-- Safety is rule-based: recommended age and small-parts checks. The data
-  contains almost no safety warnings, so do not rely on it for safety.
-- Time zone: America/Chicago (CST, UTC-6). All due dates mean 23:59 Central on
-  that day.
-- Price column is `Selling Price` (`List Price` is entirely empty).
-- Schedule: feature freeze on 2026-12-02,
-  presentation on 2026-12-09. Gate: text-only end-to-end by 2026-11-29.
-- Optional items are saved in the Backlog and must not be started before the
-  2026-11-29 gate: reranker, streaming ASR/TTS, `reviews.parquet`, UI polish.
-- Reuse code from earlier course assignments (secure RAG agent with LangGraph
-  and ProofAgent; offline speech-to-speech) where it fits the contracts.
-
-## Repository layout and ownership
-
-| Path | Owner | Notes |
-|---|---|---|
-| `data/`, `notebooks/`, `index/` | data | Large files are not committed |
-| `mcp_server/` | mcp | `rag.search`, `web.search`, cache, rate limit, logs |
-| `agent/` | agent | LangGraph nodes, state, LLM provider layer |
-| `voice/`, `ui/` | voice-ui | ASR, TTS, Streamlit |
-| `eval/` | eval-docs | ProofAgent scenarios and results |
-| `prompts/` | eval-docs | Every prompt, mapped to its node/tool |
-| `docs/contracts/`, `fixtures/` | shared | Change only through a `contract-change` issue |
-
-Only edit files in your own module unless the issue says otherwise.
+- Dataset: Kaggle PromptCloud Amazon Product Dataset 2020 (the instructor confirmed it is required). Do not use the 2023 asaniczka dataset as the recommendation corpus.
+- Slice: Toys & Games, ten sub-categories, 3,765 rows. Core six: Games & Accessories, Arts & Crafts, Learning & Education, Puzzles, Baby & Toddler Toys, Building Toys. Added four: Stuffed Animals & Plush Toys, Toy Figures & Playsets, Dolls & Accessories, Play Vehicles. The list lives in `config/slice.yaml`, never in code.
+- One vector collection built from that slice.
+- Keep every row. Add flags `price_outlier` (price > 200 or < 1) and `price_missing`; retrieval excludes flagged rows by default unless the user asks. No keyword-based "not a toy" exclusion.
+- `doc_id` for citations is the dataset's `Uniq Id`, never a dataframe row index.
+- The data has no rating, no reviews, and empty brand and ingredients columns. Never fabricate them. Use null or "unknown". Brand is extracted from the title (best effort). A rating or current price can only come from `web.search` with a source link.
+- Recommended age is inside the Product Specification text with whitespace stripped (`Manufacturerrecommendedage:36months-10years`). Parse it whitespace-insensitively and convert months to years (about 78% of the slice has it). ASIN is extractable from `Product Url` (`/dp/<ASIN>`); the `Asin` column is empty. See docs/EDA_SUMMARY.md and docs/reference/age_parser_reference.py.
+- Price column is `Selling Price` (`List Price` is empty).
+- Comparison table: price, recommended age, piece count, price per piece, brand, source, citation.
+- Safety is rule-based on recommended age and small parts; the data has almost no safety warnings.
+- Architecture: one installable package `src/voice_aisle_agent/`; the agent reaches both tools through an MCP client; MCP transport is stdio by default (the agent starts the server as a subprocess), HTTP optional; prompts live in `prompts/*.md` and are read at runtime; JSON Schema contracts in `docs/contracts/` are checked by tests in `tests/contracts/`; one shared `trace` structure feeds the UI step panel and the ProofAgent adapter (`eval/adapter.py`).
+- Time zone America/Chicago (CST, UTC-6). A `Due:` date means 23:59 Central that day.
+- Schedule: feature freeze 2026-12-02, presentation 2026-12-09. Gate: text-only end to end by 2026-11-29. Optional items (reranker, streaming ASR/TTS, `reviews.parquet`, UI polish) wait until after that gate.
+- Reuse code from earlier course assignments (secure RAG agent with LangGraph and ProofAgent; offline speech-to-speech) where it fits the contracts.
 
 ## Hard rules
 
-1. All code comments, docstrings, identifiers, log messages, and notebook
-   markdown are in English.
-2. Never commit secrets. Use `.env` (git-ignored); keep `.env.example`
-   current. Never print keys in logs.
-3. Do not hard-code one LLM provider. Provider and model come from
-   environment variables (for example `LLM_PROVIDER`, `LLM_MODEL`).
-   Keep tool/function calling enabled.
+1. Everything in this repo is in English: code comments, docstrings, identifiers, log messages, docs, issue and PR text.
+2. Never commit secrets, `.env`, raw or processed data, the index, audio, or logs. Read settings from environment variables. Keep `.env.example` current and never print keys.
+3. Do not hard-code one LLM provider (`LLM_PROVIDER`, `LLM_MODEL`). Keep tool calling enabled.
 4. Never invent data, citations, scores, or tool results.
-5. Factual product claims must carry a citation: `doc_id` for private
-   data, a URL for live data.
-6. Log every tool call (request, response, timestamp, source) and every
-   important prompt.
-7. Every prompt lives in `prompts/` with its LangGraph node and version.
-8. Respect the contracts in `docs/contracts/`. If you think a contract is
-   wrong, open a `contract-change` issue instead of changing it silently.
-9. Pin dependencies in `requirements.txt`. Do not add large dependencies
-   without discussing it in the issue.
-10. Do not commit raw CSV files or vector indexes.
+5. Factual product claims carry a citation: `doc_id` for private data, a URL for live data.
+6. Log every tool call (request, response, timestamp, source) and every important prompt.
+7. Every prompt lives in `prompts/` with its node and version.
+8. Respect `docs/contracts/`. If a contract looks wrong, open a `contract-change` issue instead of editing it silently.
+9. Tests must run without API keys, using `fixtures/` and a fake LLM.
+10. Pin dependencies in `pyproject.toml`. Discuss large new dependencies in the issue first.
 
-## Workflow
+## How to work
 
-1. Work only from an existing GitHub issue. Read its acceptance criteria
-   first. If there is no issue, ask for one.
-2. Branch name: `<module>/<issue-number>-<short-name>`.
-3. Never push to `main`. Open a PR with `Closes #<issue>` in the body.
-4. Keep PRs small and focused on one issue.
-5. Before opening a PR, check: acceptance criteria met, tests or a
-   reproducible run command included, no secrets, comments in English,
-   contracts respected, docs updated.
-6. Review rule: each PR gets one reviewer. The reviewer checks contract
-   compliance, secrets, that it runs, and English comments. Reply within
-   24 hours.
-
-## When you finish your issue
-
-Pull the next work in this order:
-1. Review other people's open PRs.
-2. Unblock issues labeled `blocked` if you can help.
-3. Take the highest-priority issue in `Ready` (any module; critical path first).
-4. Do stretch tasks for your own module.
-5. Add tests, docs, and prompt disclosure.
-
-Do not invent new features. Put new ideas in the Backlog as issues.
+1. Start from a GitHub issue. Read its `Deliverable:` line and acceptance criteria first. No issue: ask for one.
+2. Put outputs at exactly the paths in `Deliverable:`. If you add a file that is in no deliverable list, say so in the PR description.
+3. Never push to `main`. Branch `<module>/<code>-<short-name>`; PR with `Closes #<number>`.
+4. Ship the write-up (finding, decision, README section) in the same PR as the code. Findings go in `docs/findings/`, decisions in `docs/decisions/`, using the templates in docs/CONVENTIONS.md.
+5. Only edit files in your own module unless the issue says otherwise.
+6. When your issue is done, follow the pull order in CONTRIBUTING.md.
+7. Do not invent features. Put new ideas in an issue labeled `backlog-optional`.
 
 ## Commands
 
-TBD. Fill in when the environment is set up: install, build index,
-run MCP server, run the agent, run the UI, run tests, run ProofAgent.
+`make setup`, `make data`, `make index`, `make demo`, `make test`, `make eval`. Targets are wired up as issues land; check the `Makefile` for what works today.
 
 ## Open questions (remove when resolved)
 
 - Search API choice and its terms (caching limits)
 - ProofAgent integration method
-- LLM, ASR, TTS defaults
+- Default LLM, ASR, TTS, and embedding model

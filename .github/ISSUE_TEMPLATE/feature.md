@@ -7,6 +7,7 @@ labels: feature
 Due: YYYY-MM-DD
 Owner: TeammateN
 Depends on: none
+Deliverable: <repo paths, including the write-up>
 
 ## Context
 Why this exists and which rubric item it serves.
