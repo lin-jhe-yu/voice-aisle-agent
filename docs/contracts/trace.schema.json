@@ -1,0 +1,458 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://voice-aisle-agent.example/schemas/trace.schema.json",
+  "title": "Agent trace",
+  "description": "One complete agent turn. Feeds the UI step panel and the ProofAgent adapter. DRAFT for issue A3.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "trace_id",
+    "conversation_id",
+    "turn_index",
+    "started_at",
+    "input",
+    "steps",
+    "answer",
+    "tts",
+    "errors"
+  ],
+  "properties": {
+    "trace_id": {
+      "type": "string"
+    },
+    "conversation_id": {
+      "type": "string"
+    },
+    "turn_index": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "started_at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "input": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "modality",
+        "text",
+        "asr",
+        "history_turns_used"
+      ],
+      "properties": {
+        "modality": {
+          "enum": [
+            "text",
+            "audio"
+          ]
+        },
+        "text": {
+          "type": "string"
+        },
+        "asr": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "additionalProperties": false,
+          "required": [
+            "text",
+            "language",
+            "latency_ms",
+            "segments"
+          ],
+          "properties": {
+            "text": {
+              "type": "string"
+            },
+            "language": {
+              "type": "string"
+            },
+            "latency_ms": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "segments": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "start",
+                  "end",
+                  "text"
+                ],
+                "properties": {
+                  "start": {
+                    "type": "number"
+                  },
+                  "end": {
+                    "type": "number"
+                  },
+                  "text": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "history_turns_used": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "How many earlier turns of this conversation the agent saw (0 for the first turn)."
+        }
+      }
+    },
+    "steps": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "index",
+          "node",
+          "started_at",
+          "latency_ms",
+          "summary",
+          "output",
+          "tool_calls",
+          "prompt",
+          "guard"
+        ],
+        "properties": {
+          "index": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "node": {
+            "enum": [
+              "guard_in",
+              "router",
+              "planner",
+              "retriever",
+              "answerer",
+              "critic",
+              "guard_out"
+            ]
+          },
+          "started_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "latency_ms": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "summary": {
+            "type": "string",
+            "description": "One line for the UI step panel."
+          },
+          "output": {
+            "type": "object",
+            "description": "Intentionally loose in v0. Tighten per node after issues B3 to B6 are done."
+          },
+          "tool_calls": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "tool",
+                "arguments",
+                "status",
+                "cached",
+                "latency_ms",
+                "result_ids",
+                "error"
+              ],
+              "properties": {
+                "tool": {
+                  "enum": [
+                    "rag.search",
+                    "web.search"
+                  ]
+                },
+                "arguments": {
+                  "type": "object"
+                },
+                "status": {
+                  "enum": [
+                    "ok",
+                    "error"
+                  ]
+                },
+                "cached": {
+                  "type": "boolean"
+                },
+                "latency_ms": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "result_ids": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  },
+                  "description": "doc_ids for rag.search, URLs for web.search."
+                },
+                "error": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              }
+            }
+          },
+          "prompt": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "additionalProperties": false,
+            "required": [
+              "file",
+              "version"
+            ],
+            "properties": {
+              "file": {
+                "type": "string"
+              },
+              "version": {
+                "type": "string"
+              }
+            }
+          },
+          "guard": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "additionalProperties": false,
+            "required": [
+              "action",
+              "reasons"
+            ],
+            "properties": {
+              "action": {
+                "enum": [
+                  "ALLOW",
+                  "MASK",
+                  "REVIEW",
+                  "BLOCK"
+                ]
+              },
+              "reasons": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
+      "description": "Always starts with guard_in and ends with guard_out. When no guard is configured, record the step with action ALLOW and the reason 'guard disabled'."
+    },
+    "answer": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "text",
+        "spoken_summary",
+        "comparison_table",
+        "citations",
+        "safety",
+        "missing_info"
+      ],
+      "properties": {
+        "text": {
+          "type": "string"
+        },
+        "spoken_summary": {
+          "type": "string",
+          "description": "About 15 seconds of speech; at most 40 words (to be confirmed with real TTS timings)."
+        },
+        "comparison_table": {
+          "type": "array",
+          "maxItems": 3,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "doc_id",
+              "title",
+              "price",
+              "min_age_years",
+              "piece_count",
+              "price_per_piece",
+              "brand",
+              "source",
+              "citation_ids"
+            ],
+            "properties": {
+              "doc_id": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "title": {
+                "type": "string"
+              },
+              "price": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "min_age_years": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "piece_count": {
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "price_per_piece": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "brand": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "source": {
+                "enum": [
+                  "private",
+                  "live",
+                  "both"
+                ]
+              },
+              "citation_ids": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "minItems": 1
+              }
+            }
+          }
+        },
+        "citations": {
+          "type": "array",
+          "items": {
+            "oneOf": [
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "type",
+                  "doc_id"
+                ],
+                "properties": {
+                  "type": {
+                    "const": "private"
+                  },
+                  "doc_id": {
+                    "type": "string"
+                  }
+                }
+              },
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "type",
+                  "url",
+                  "retrieved_at"
+                ],
+                "properties": {
+                  "type": {
+                    "const": "live"
+                  },
+                  "url": {
+                    "type": "string",
+                    "format": "uri"
+                  },
+                  "retrieved_at": {
+                    "type": "string",
+                    "format": "date-time"
+                  }
+                }
+              }
+            ]
+          }
+        },
+        "safety": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "blocked",
+            "flags"
+          ],
+          "properties": {
+            "blocked": {
+              "type": "boolean"
+            },
+            "flags": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        "missing_info": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "What the data could not provide, for example rating."
+        }
+      }
+    },
+    "tts": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "additionalProperties": false,
+      "required": [
+        "audio_ref",
+        "duration_s",
+        "latency_ms"
+      ],
+      "properties": {
+        "audio_ref": {
+          "type": "string"
+        },
+        "duration_s": {
+          "type": "number",
+          "minimum": 0
+        },
+        "latency_ms": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "errors": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    }
+  }
+}

@@ -1,0 +1,129 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://voice-aisle-agent.example/schemas/rag_search.schema.json",
+  "title": "rag.search tool",
+  "description": "Request and response of the private catalog search. MCP tool name: rag.search (kept from the assignment). If the LLM function-calling layer rejects dots in tool names, expose the alias rag_search; verify in issue A7. DRAFT for issue A3.",
+  "$defs": {
+    "request": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "query"
+      ],
+      "properties": {
+        "query": {
+          "type": "string",
+          "minLength": 1
+        },
+        "top_k": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 20,
+          "default": 5
+        },
+        "filters": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "max_price": {
+              "type": "number",
+              "minimum": 0
+            },
+            "min_price": {
+              "type": "number",
+              "minimum": 0
+            },
+            "child_age_years": {
+              "type": "number",
+              "minimum": 0,
+              "description": "Keep products whose min_age_years <= this age."
+            },
+            "exclude_unknown_age": {
+              "type": "boolean",
+              "default": false,
+              "description": "Drop products with min_age_years null. Default false: unknown-age products stay in the results, and the guardrail (issue B7) removes or warns about them for children under 3 or when a small-parts concern is flagged."
+            },
+            "sub_categories": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "enum": [
+                  "Games & Accessories",
+                  "Arts & Crafts",
+                  "Learning & Education",
+                  "Puzzles",
+                  "Baby & Toddler Toys",
+                  "Building Toys",
+                  "Stuffed Animals & Plush Toys",
+                  "Toy Figures & Playsets",
+                  "Dolls & Accessories",
+                  "Play Vehicles"
+                ]
+              },
+              "uniqueItems": true
+            },
+            "include_flagged": {
+              "type": "boolean",
+              "default": false,
+              "description": "Include price_outlier and price_missing products."
+            }
+          }
+        }
+      }
+    },
+    "response": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "request_id",
+        "results",
+        "applied_filters",
+        "count",
+        "latency_ms"
+      ],
+      "properties": {
+        "request_id": {
+          "type": "string"
+        },
+        "results": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "doc_id",
+              "score",
+              "product"
+            ],
+            "properties": {
+              "doc_id": {
+                "type": "string"
+              },
+              "score": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 1,
+                "description": "Similarity in [0, 1], higher is better. The implementation normalizes whatever the vector store returns (distance or inner product); decided in issues A6 and B1."
+              },
+              "product": {
+                "$ref": "https://voice-aisle-agent.example/schemas/product.schema.json"
+              }
+            }
+          }
+        },
+        "applied_filters": {
+          "type": "object",
+          "description": "The filters actually applied, defaults filled in."
+        },
+        "count": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "latency_ms": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    }
+  }
+}

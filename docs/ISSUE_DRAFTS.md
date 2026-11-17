@@ -97,7 +97,7 @@ Each issue body has a `Deliverable:` line with these paths (rules in `docs/CONVE
 |---|---|
 | A1 | `README.md`, `.gitignore`, `.env.example`, `CLAUDE.md`, folder structure (done; restructured by the project-structure update) |
 | A2 | `.github/ISSUE_TEMPLATE/`, `.github/pull_request_template.md`; project board link in `README.md` |
-| A3 | `docs/contracts/products_schema.md`, `rag_search.schema.json`, `web_search.schema.json`, `trace.schema.json`, `agent_state.md`, `voice_interface.md`; `fixtures/products_sample.json`, `rag_search_response.json`, `web_search_response.json`, `agent_trace.json`; `tests/contracts/test_fixtures_match_contracts.py` |
+| A3 | `docs/contracts/products_schema.md`, `product.schema.json`, `rag_search.schema.json`, `web_search.schema.json`, `trace.schema.json`, `agent_state.md`, `voice_interface.md`; `fixtures/products_sample.json`, `rag_search_response.json`, `web_search_response.json`, `agent_trace.json`, `agent_trace_followup.json`; `tests/contracts/test_fixtures_match_contracts.py`; `docs/decisions/006-contracts-v0.md` |
 | A4 | `config/slice.yaml`, `src/voice_aisle_agent/data/build_products.py`, `notebooks/01_ingest_toys.ipynb`, `docs/findings/<date>-slice-quality.md` (coverage, 15-title manual check, near-duplicate count); `data/processed/products.parquet` (not committed) |
 | A5 | `src/voice_aisle_agent/data/extractors.py`, `tests/unit/test_extractors.py`, `docs/findings/<date>-extraction-quality.md` (coverage and 20-row error samples) |
 | A6 | `src/voice_aisle_agent/indexing/build_index.py`, `scripts/build_index.sh`, `tests/unit/test_index_smoke.py`, `docs/findings/<date>-index-build.md` (embedding model, size, build time, 5 test queries); `index/` (not committed) |
