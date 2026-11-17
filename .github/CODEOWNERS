@@ -1,0 +1,8 @@
+# PLACEHOLDER handles. Replace @TEAMMATE1 ... @TEAMMATE5 with real GitHub handles.
+# Do not enable "Require review from Code Owners" until they are replaced.
+/data/ /notebooks/ /index/    @TEAMMATE1
+/mcp_server/                  @TEAMMATE2
+/agent/                       @TEAMMATE3
+/voice/ /ui/                  @TEAMMATE4
+/eval/ /prompts/ /docs/ /README.md @TEAMMATE5
+/docs/contracts/ /fixtures/   @TEAMMATE3
