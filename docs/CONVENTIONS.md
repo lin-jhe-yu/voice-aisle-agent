@@ -27,6 +27,7 @@ A file-by-file view of the finished repository, with the creating issue for each
 | `docs/architecture/` | Diagrams and the LangGraph flow | agent | yes |
 | `docs/eval/` | Scenario catalog, methodology, failure analysis | eval-docs | yes |
 | `docs/reference/` | Reference scripts that are not part of the product | data | yes |
+| `docs/task-cards/` | Reusable task cards for Claude Code and the card template | all | yes |
 | `docs/presentation/` | Slides and demo script | eval-docs | yes |
 | `docs/` (top level) | `PLAN.md`, `ISSUE_DRAFTS.md`, `EDA_SUMMARY.md`, `CONVENTIONS.md`, `SETUP.md` | eval-docs | yes |
 | `data/raw/`, `data/processed/`, `index/`, `logs/` | Downloaded data, `products.parquet`, the vector index, logs | - | **no** (rebuilt by commands) |
