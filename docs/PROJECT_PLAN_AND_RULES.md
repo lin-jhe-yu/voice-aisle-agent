@@ -215,7 +215,7 @@ The full issue list (39 issues across Phases A-D, with owners, due dates, depend
 
 - Issues carry a stable code in the title (for example `[B3]`) because GitHub issues and PRs share one number sequence.
 - Phase A issues were created at repo bootstrap, Phase B on 11/17, Phases C and D on 11/29. Nothing is created automatically; use the prompts in `CLAUDE_CODE_BOOTSTRAP_PROMPT.md`.
-- GitHub issues have no built-in due date, so each issue body starts with `Due: YYYY-MM-DD`, and each phase has a milestone with a due date: Phase A 11/22, Phase B 11/29, Phase C 12/2, Phase D 12/8.
+- GitHub issues have no built-in due date, so each issue body starts with `Due: YYYY-MM-DD CST`, and each phase has a milestone with a due date: Phase A 11/22, Phase B 11/29, Phase C 12/2, Phase D 12/8.
 - Due dates are proposals until the team agrees. All due dates are America/Chicago; a due date means 23:59 Central.
 - Phase B issues are created on 11/17 (before the first meeting) so early finishers can pull work; Phase C and D on 11/29.
 
