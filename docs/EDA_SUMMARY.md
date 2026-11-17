@@ -9,6 +9,9 @@ Evidence behind the data decisions in `docs/PLAN.md`. All numbers were computed 
 - The Kaggle page says the sample has 30K records, but the file has 10,002. We could not explain the difference.
 - The instructor confirmed that this 2020 dataset is the required corpus.
 
+- A second run of `notebooks/00_eda_amazon_2020.ipynb` (Colab, 2026-11-17) reproduced every number in this summary (all 20 checks passed). It downloaded the dataset through kagglehub as version 1.
+- To reproduce the numbers, run that notebook; its last cell checks them against this file. The notebook is committed with its outputs so a reader can see where each number comes from. It is a reference notebook, not an issue deliverable.
+
 ## 2. Columns
 
 **Completely empty (13 columns, 100% missing):** Asin, Brand Name, Quantity, List Price, Product Details, Dimensions, Color, Ingredients, Direction To Use, Size Quantity Variant, Sku, Stock, Product Description. `Upc Ean Code` is 99.7% missing.
