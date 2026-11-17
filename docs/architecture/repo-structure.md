@@ -104,8 +104,8 @@ voice-aisle-agent/
 │   └── agent_trace.json                       A3       one complete agent run; the UI and the evaluation use it
 │
 ├── notebooks/
-│   ├── 00_eda_amazon_2020.ipynb               reference   reproduces docs/EDA_SUMMARY.md; exploration only, not an issue deliverable
-│   └── 01_ingest_toys.ipynb                   A4          exploration only; outputs stripped
+│   ├── 00_eda_amazon_2020.ipynb               reference   reproduces docs/EDA_SUMMARY.md; exploration only, keeps its outputs, not an issue deliverable
+│   └── 01_ingest_toys.ipynb                   A4          reference notebook for A4; keeps its outputs
 │
 ├── scripts/
 │   ├── build_index.sh                         A6

@@ -75,7 +75,7 @@ Do not invent features. Put new ideas in an issue labeled `backlog-optional`; th
 - Log every tool call (request, response, timestamp, source) and every important prompt.
 - Every prompt lives in `prompts/` with its node and version.
 - Tests must run without API keys, using `fixtures/` and a fake LLM.
-- Strip notebook outputs before committing. Shared code goes in the package, not in notebooks.
+- Strip notebook outputs before committing, except the reference notebooks named in docs/CONVENTIONS.md, which keep theirs (no absolute paths or secrets in them). Shared code goes in the package, not in notebooks.
 
 ## 9. Meetings and time zone
 

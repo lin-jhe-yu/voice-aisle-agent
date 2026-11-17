@@ -19,7 +19,7 @@ A file-by-file view of the finished repository, with the creating issue for each
 | `tests/unit/`, `tests/contracts/`, `tests/integration/` | Tests; contract tests check fixtures and tool output against `docs/contracts/` | each owner | yes |
 | `eval/scenarios/`, `eval/retrieval/`, `eval/config/`, `eval/results/` | Scenarios, retrieval queries, ProofAgent configuration, scorecards; `eval/adapter.py` wraps the agent for ProofAgent | eval-docs | yes (results are small) |
 | `fixtures/` | Small fake data for development and tests | shared | yes |
-| `notebooks/` | Exploration only, named `NN_topic.ipynb`, outputs stripped | data | yes |
+| `notebooks/` | Exploration only, named `NN_topic.ipynb`. Outputs are stripped, except reference notebooks that are evidence for a document (`00_eda_amazon_2020.ipynb`, `01_ingest_toys.ipynb`) | data | yes |
 | `scripts/` | Shell wrappers (`build_index.sh`, `run_mcp.sh`, `run_ui.sh`) | each owner | yes |
 | `docs/contracts/` | Schemas modules agree on; change only through a `contract-change` issue | shared | yes |
 | `docs/decisions/` | One file per decision | all | yes |
@@ -86,7 +86,7 @@ Prompt files start with a header: node or tool, version, owner, last updated, an
 - Comments, docstrings, and log messages are in English.
 - Secrets and settings come from environment variables; keep `.env.example` current.
 - Shared code lives in the package, not in notebooks. Notebooks explore and call package code.
-- Strip notebook outputs before committing (`nbstripout`), or agree that one notebook has one owner.
+- Strip notebook outputs before committing. Exception: reference notebooks that are evidence for a document (`00_eda_amazon_2020.ipynb` and `01_ingest_toys.ipynb`) keep their outputs so readers can see where numbers come from. Such a notebook has one owner, is re-executed when the data or the code changes, and its outputs must not contain absolute paths or secrets (copy the CSV into `data/raw/` before running it).
 - Every module with logic has at least one test; tests run without API keys.
 - `src/voice_aisle_agent/mcp_server/README.md` is required by the assignment: tool names, JSON schemas, how to run, logging, caching, rate limits.
 - Data artifacts (`products.parquet`, the index) are not committed. The issue that creates them delivers the build command and a finding note with coverage numbers.
