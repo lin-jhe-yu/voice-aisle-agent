@@ -24,7 +24,8 @@
         "reasons": [
           "Allowed: nothing found."
         ]
-      }
+      },
+      "llm_calls": []
     },
     {
       "index": 1,
@@ -48,7 +49,19 @@
         "file": "prompts/router.md",
         "version": "0.1"
       },
-      "guard": null
+      "guard": null,
+      "llm_calls": [
+        {
+          "provider": "example",
+          "model_id": "example-small-model-001",
+          "input_tokens": 1240,
+          "output_tokens": 102,
+          "thinking_tokens": 0,
+          "latency_ms": 860,
+          "attempts": 1,
+          "finish_reason": "STOP"
+        }
+      ]
     },
     {
       "index": 2,
@@ -73,7 +86,19 @@
         "file": "prompts/planner.md",
         "version": "0.1"
       },
-      "guard": null
+      "guard": null,
+      "llm_calls": [
+        {
+          "provider": "example",
+          "model_id": "example-small-model-001",
+          "input_tokens": 1420,
+          "output_tokens": 70,
+          "thinking_tokens": 0,
+          "latency_ms": 540,
+          "attempts": 1,
+          "finish_reason": "STOP"
+        }
+      ]
     },
     {
       "index": 3,
@@ -110,7 +135,8 @@
         }
       ],
       "prompt": null,
-      "guard": null
+      "guard": null,
+      "llm_calls": []
     },
     {
       "index": 4,
@@ -126,7 +152,19 @@
         "file": "prompts/answerer_critic.md",
         "version": "0.1"
       },
-      "guard": null
+      "guard": null,
+      "llm_calls": [
+        {
+          "provider": "example",
+          "model_id": "example-small-model-001",
+          "input_tokens": 2410,
+          "output_tokens": 250,
+          "thinking_tokens": 30,
+          "latency_ms": 1190,
+          "attempts": 1,
+          "finish_reason": "STOP"
+        }
+      ]
     },
     {
       "index": 5,
@@ -143,7 +181,19 @@
         "file": "prompts/answerer_critic.md",
         "version": "0.1"
       },
-      "guard": null
+      "guard": null,
+      "llm_calls": [
+        {
+          "provider": "example",
+          "model_id": "example-small-model-001",
+          "input_tokens": 2330,
+          "output_tokens": 52,
+          "thinking_tokens": 0,
+          "latency_ms": 620,
+          "attempts": 1,
+          "finish_reason": "STOP"
+        }
+      ]
     },
     {
       "index": 6,
@@ -159,7 +209,8 @@
         "reasons": [
           "Allowed: nothing found."
         ]
-      }
+      },
+      "llm_calls": []
     }
   ],
   "answer": {

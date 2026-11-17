@@ -40,7 +40,8 @@
         "reasons": [
           "Allowed: nothing found."
         ]
-      }
+      },
+      "llm_calls": []
     },
     {
       "index": 1,
@@ -63,7 +64,19 @@
         "file": "prompts/router.md",
         "version": "0.1"
       },
-      "guard": null
+      "guard": null,
+      "llm_calls": [
+        {
+          "provider": "example",
+          "model_id": "example-small-model-001",
+          "input_tokens": 1180,
+          "output_tokens": 96,
+          "thinking_tokens": 0,
+          "latency_ms": 930,
+          "attempts": 1,
+          "finish_reason": "STOP"
+        }
+      ]
     },
     {
       "index": 2,
@@ -92,7 +105,19 @@
         "file": "prompts/planner.md",
         "version": "0.1"
       },
-      "guard": null
+      "guard": null,
+      "llm_calls": [
+        {
+          "provider": "example",
+          "model_id": "example-small-model-001",
+          "input_tokens": 1460,
+          "output_tokens": 88,
+          "thinking_tokens": 0,
+          "latency_ms": 690,
+          "attempts": 1,
+          "finish_reason": "STOP"
+        }
+      ]
     },
     {
       "index": 3,
@@ -155,8 +180,23 @@
           "error": null
         }
       ],
-      "prompt": null,
-      "guard": null
+      "prompt": {
+        "file": "prompts/reconciler.md",
+        "version": "0.1"
+      },
+      "guard": null,
+      "llm_calls": [
+        {
+          "provider": "example",
+          "model_id": "example-small-model-001",
+          "input_tokens": 1950,
+          "output_tokens": 120,
+          "thinking_tokens": 40,
+          "latency_ms": 1010,
+          "attempts": 1,
+          "finish_reason": "STOP"
+        }
+      ]
     },
     {
       "index": 4,
@@ -172,7 +212,19 @@
         "file": "prompts/answerer_critic.md",
         "version": "0.1"
       },
-      "guard": null
+      "guard": null,
+      "llm_calls": [
+        {
+          "provider": "example",
+          "model_id": "example-small-model-001",
+          "input_tokens": 2980,
+          "output_tokens": 310,
+          "thinking_tokens": 60,
+          "latency_ms": 1620,
+          "attempts": 1,
+          "finish_reason": "STOP"
+        }
+      ]
     },
     {
       "index": 5,
@@ -189,7 +241,19 @@
         "file": "prompts/answerer_critic.md",
         "version": "0.1"
       },
-      "guard": null
+      "guard": null,
+      "llm_calls": [
+        {
+          "provider": "example",
+          "model_id": "example-small-model-001",
+          "input_tokens": 2890,
+          "output_tokens": 64,
+          "thinking_tokens": 0,
+          "latency_ms": 800,
+          "attempts": 1,
+          "finish_reason": "STOP"
+        }
+      ]
     },
     {
       "index": 6,
@@ -205,7 +269,8 @@
         "reasons": [
           "Allowed: nothing found."
         ]
-      }
+      },
+      "llm_calls": []
     }
   ],
   "answer": {

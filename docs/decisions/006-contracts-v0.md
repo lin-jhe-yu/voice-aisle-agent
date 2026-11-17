@@ -19,6 +19,7 @@ For each point below, the alternative is listed after "instead of".
 6. **Private versus live price conflict:** show the live price, cite both, record the conflict in the trace (instead of showing the catalog price).
 7. **Conversation history:** part of the state from the start, with `conversation_id`, `turn_index`, `messages`, and inherited constraints on follow-up turns (instead of single-turn only).
 8. **`steps[].output`:** free-form in v0, tightened after B3 to B6 (instead of locking it now).
+9. **Model calls in the trace:** every step records its calls in `llm_calls` (provider, actual model id, tokens, latency, attempts), so cost and silent model changes are visible (instead of logging them elsewhere).
 
 Also: the spoken summary is capped at 40 words, which is about 15 seconds at 150 to 160 words per minute; confirm with real TTS timings.
 

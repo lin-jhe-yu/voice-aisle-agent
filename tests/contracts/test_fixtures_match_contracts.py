@@ -177,3 +177,28 @@ def test_the_follow_up_turn_keeps_the_conversation_and_inherits_constraints():
     second_out = next(s for s in FOLLOWUP["steps"] if s["node"] == "router")["output"]
     assert second_out["constraints"] == first
     assert second_out["inherited_from_turn"] == TRACE["turn_index"]
+
+
+# ---- model calls are recorded (see docs/decisions/006-contracts-v0.md, point 9) ------------
+
+@pytest.mark.parametrize("trace", TRACES, ids=TRACE_IDS)
+def test_a_step_with_a_prompt_records_model_calls_and_others_do_not(trace):
+    for step in trace["steps"]:
+        has_prompt = step["prompt"] is not None
+        assert has_prompt == bool(step["llm_calls"]), f"{step['node']}: prompt and llm_calls disagree"
+
+
+@pytest.mark.parametrize("trace", TRACES, ids=TRACE_IDS)
+def test_model_call_records_are_consistent(trace):
+    for step in trace["steps"]:
+        for call in step["llm_calls"]:
+            assert call["thinking_tokens"] <= call["output_tokens"]
+            assert call["model_id"]
+            assert call["latency_ms"] <= step["latency_ms"], "a call cannot take longer than its step"
+
+
+@pytest.mark.parametrize("trace", TRACES, ids=TRACE_IDS)
+def test_guard_and_tool_only_steps_make_no_model_calls_here(trace):
+    for step in trace["steps"]:
+        if step["node"] in ("guard_in", "guard_out"):
+            assert step["llm_calls"] == []

@@ -38,6 +38,7 @@ The state shared by the LangGraph nodes (issue A8). One state object lives for o
 4. **Conversation history is required.** A follow-up turn inherits budget, child age, and topic from earlier turns unless the user changes them; the router records this as `inherited_from_turn`.
 5. **Tool names** are `rag.search` and `web.search`. If the LLM function-calling layer rejects dots, use the aliases `rag_search` and `web_search` and keep the dotted names in the trace; verify in issue A7.
 6. **`steps[].output` is intentionally loose in v0** and gets tightened per node after issues B3 to B6.
+7. **Every model call is recorded.** Each step lists its model calls in `llm_calls` (provider, the actual model id, input and output tokens, thinking tokens, latency, attempts, finish reason), taken from `LLMResponse.to_trace()` of the LLM layer (issue A9). A step that makes no model call has an empty list; a step that has a `prompt` must have at least one call.
 
 ## Graph shape (proposal)
 
