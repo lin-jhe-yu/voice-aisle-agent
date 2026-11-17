@@ -45,7 +45,7 @@ The write-up for a piece of work ships in the same pull request as the code, and
 | Time | Answer a review request within a day if you can; this is a norm, not a merge trigger. Nothing is merged on silence: if a review is stuck, ping the reviewer in the team chat, and if it is still stuck at the next Monday or Thursday sync, the team picks another reviewer. |
 | No review needed | Documentation typos and fixture updates |
 | Review required | Any change to `docs/contracts/` needs the main consumer's explicit approval (as in the "Who" row). Every other module owner is @mentioned and may raise concerns at any time; a concern after merge becomes a `contract-change` issue. Open a `contract-change` issue first |
-| Emergency | In the last 24 hours before 2026-12-02, merge first and review afterwards |
+| Emergency | In the last 24 hours before 2026-12-02 the author may merge first after asking for a review, and the review follows afterwards. This never applies to changes in `docs/contracts/`, which always need the main consumer's explicit approval |
 
 ## 6. When you finish an issue
 
