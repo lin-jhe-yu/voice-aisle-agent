@@ -31,6 +31,8 @@ The assignment text is the source of truth for requirements.
   piece, brand, source, citation.
 - Safety is rule-based: recommended age and small-parts checks. The data
   contains almost no safety warnings, so do not rely on it for safety.
+- Time zone: America/Chicago (CST, UTC-6). All due dates mean 23:59 Central on
+  that day.
 - Price column is `Selling Price` (`List Price` is entirely empty).
 - Schedule: feature freeze on 2026-12-02,
   presentation on 2026-12-09. Gate: text-only end-to-end by 2026-11-29.

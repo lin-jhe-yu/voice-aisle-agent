@@ -50,6 +50,8 @@ Flow: `Voice -> ASR -> Router -> Planner -> Retriever (rag.search / web.search v
 
 ## 3. Schedule (done by 12/2, present 12/9)
 
+**Time zone: America/Chicago (Central Time, CST = UTC-6 for the whole project).** Every date and time in this document is Central. A due date means 23:59 Central that day. Class is Wednesday 1:30-4:30 pm Central. TA office hours are Monday 4:00-5:00 pm and Friday 5:15-6:15 pm Central.
+
 | Phase | Dates | Goal |
 |---|---|---|
 | **A. Foundation** | Mon 11/16 - Sun 11/22 | repo, contracts and fixtures, `products.parquet` and index, module skeletons (using fake data) |
@@ -174,13 +176,13 @@ If the team finds this too heavy, fall back to the minimum: contract changes mus
 
 | When | What |
 |---|---|
-| Thursday 15:00 meeting (15-30 min) | Board review: what is Done, what is `blocked`, next Ready list |
+| Thursday 15:00 Central meeting (15-30 min) | Board review: what is Done, what is `blocked`, next Ready list |
 | Monday 15-minute sync | Check gate progress; cut scope if needed |
 | Every Tuesday | One-line status comment on your own issue (async) |
 | Before 11/29 | Each person gives a 5-minute demo of their module |
 | 12/5 - 12/8 | At least two full rehearsals |
 
-Meeting dates: 11/19, 11/23, 11/26, 11/30, 12/3, plus a rehearsal on 12/8.
+Meeting dates: 11/19, 11/23, 11/26, 11/30, 12/3, plus a rehearsal on 12/8. Note: **11/26 is US Thanksgiving**; confirm that day or move it to 11/25 after class or 11/27 **[TBD]**.
 
 ### 5.6 Code rules
 
@@ -212,9 +214,10 @@ Acceptance criteria pass, there is a test or reproducible run command, the PR is
 The full issue list (39 issues across Phases A-D, with owners, due dates, dependencies, acceptance criteria, and a rubric coverage check) is in `ISSUE_DRAFTS.md`.
 
 - Issues carry a stable code in the title (for example `[B3]`) because GitHub issues and PRs share one number sequence.
-- Phase A issues are created at repo bootstrap, Phase B on 11/22, Phases C and D on 11/29. Nothing is created automatically; use the prompts in `CLAUDE_CODE_BOOTSTRAP_PROMPT.md`.
+- Phase A issues were created at repo bootstrap, Phase B on 11/17, Phases C and D on 11/29. Nothing is created automatically; use the prompts in `CLAUDE_CODE_BOOTSTRAP_PROMPT.md`.
 - GitHub issues have no built-in due date, so each issue body starts with `Due: YYYY-MM-DD`, and each phase has a milestone with a due date: Phase A 11/22, Phase B 11/29, Phase C 12/2, Phase D 12/8.
-- Due dates are proposals until the team agrees.
+- Due dates are proposals until the team agrees. All due dates are America/Chicago; a due date means 23:59 Central.
+- Phase B issues are created on 11/17 (before the first meeting) so early finishers can pull work; Phase C and D on 11/29.
 
 ---
 
