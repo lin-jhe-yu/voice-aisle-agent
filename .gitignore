@@ -19,6 +19,7 @@ env/
 
 # Data and indexes (not committed)
 data/raw/
+data/processed/
 index/*
 !index/.gitkeep
 *.parquet
