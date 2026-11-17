@@ -4,6 +4,8 @@ Where things go, how they are named, and how findings and decisions are written 
 
 ## 1. Repository map
 
+A file-by-file view of the finished repository, with the creating issue for each file, is in docs/architecture/repo-structure.md.
+
 | Path | What goes here | Owner | Committed? |
 |---|---|---|---|
 | `src/voice_aisle_agent/data/` | Building `products.parquet`, extractors (age, brand, piece count), filters | data | yes |
