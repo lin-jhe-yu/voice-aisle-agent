@@ -48,6 +48,7 @@ Flow: Voice -> ASR -> LangGraph agents (Router -> Planner -> Retriever -> Answer
 5. Only edit files in your own module unless the issue says otherwise.
 6. When your issue is done, follow the pull order in CONTRIBUTING.md.
 7. Do not invent features. Put new ideas in an issue labeled `backlog-optional`.
+8. When asked to run a task card, follow docs/task-cards/README.md: read-only checks first, show a plan, wait for 'go', never merge, and report in the format the card asks for.
 
 ## Commands
 
