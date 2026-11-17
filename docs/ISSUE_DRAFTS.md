@@ -103,7 +103,7 @@ Each issue body has a `Deliverable:` line with these paths (rules in `docs/CONVE
 | A6 | `src/voice_aisle_agent/indexing/build_index.py`, `scripts/build_index.sh`, `tests/unit/test_index_smoke.py`, `docs/findings/<date>-index-build.md` (embedding model, size, build time, 5 test queries); `index/` (not committed) |
 | A7 | `src/voice_aisle_agent/mcp_server/server.py`, `src/voice_aisle_agent/mcp_server/README.md` (discovery and tool list), `tests/integration/test_mcp_discovery.py` |
 | A8 | `src/voice_aisle_agent/agent/graph.py`, `src/voice_aisle_agent/agent/state.py`, `src/voice_aisle_agent/agent/nodes/`, `tests/integration/test_graph_smoke.py`, `docs/architecture/langgraph.md` (state and flow) |
-| A9 | `src/voice_aisle_agent/agent/llm.py`, `.env.example`, `tests/unit/test_llm_config.py` |
+| A9 | `src/voice_aisle_agent/agent/llm.py`, `.env.example`, `tests/unit/test_llm_config.py`, `tests/unit/test_llm_retry.py`, `tests/unit/test_llm_fake.py`, `tests/unit/test_llm_adapters.py`, `tests/live/test_llm_providers.py`, `docs/findings/2026-11-17-llm-layer.md` |
 | A10 | `src/voice_aisle_agent/voice/asr.py`, `src/voice_aisle_agent/voice/tts.py`, `tests/unit/test_voice.py`, `docs/findings/<date>-voice-reuse-audit.md` |
 | A11 | `src/voice_aisle_agent/ui/app.py` (reads `fixtures/agent_trace.json`), `scripts/run_ui.sh` |
 | A12 | `docs/findings/<date>-proofagent-integration-notes.md` |
