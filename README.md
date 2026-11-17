@@ -74,6 +74,8 @@ Copy `.env.example` to `.env` and fill in your own keys. Never commit `.env`. Ma
 | `docs/` | Contracts, decisions, findings, architecture, evaluation write-ups |
 | `notebooks/` | Exploration only |
 
+The full target structure, with the issue that creates each file, is in [docs/architecture/repo-structure.md](docs/architecture/repo-structure.md).
+
 ## How we work
 
 Work is tracked in GitHub issues and a project board. Every issue names its deliverable paths and acceptance criteria; every change goes through a pull request with one reviewer; documents live in the repo and issues carry progress and links. See [CONTRIBUTING.md](CONTRIBUTING.md). The plan is in [docs/PLAN.md](docs/PLAN.md).
