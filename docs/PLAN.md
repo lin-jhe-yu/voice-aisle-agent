@@ -1,8 +1,8 @@
-# Project Plan and Team Rules (v2 draft for the Thursday meeting)
+# Project Plan (v3)
 
 > Status: draft. Items marked **[TBD]** need a team decision.
-> Team members are listed as Teammate1-5 for now; replace with real names and GitHub handles at the meeting.
-> v2 changes: checkpoints have no submission deadline; the final target is **feature-complete by 12/2 and presentation on 12/9**; optional items are saved in the Backlog.
+> Team members are listed as Teammate1-5 for now; replace with real names and GitHub handles.
+> v3: ten Toys & Games sub-categories (3,765 rows); outliers flagged, not removed; one index; one installable package; documentation hierarchy (README, CONTRIBUTING, CLAUDE.md, this plan). Evidence: docs/EDA_SUMMARY.md. Working rules now live in CONTRIBUTING.md.
 
 ---
 
@@ -14,9 +14,14 @@ Flow: `Voice -> ASR -> Router -> Planner -> Retriever (rag.search / web.search v
 | Topic | Current decision | Basis |
 |---|---|---|
 | Dataset | Kaggle: PromptCloud Amazon Product Dataset 2020 (10,002-row sample) | Required by the assignment |
-| Slice | **Toys & Games**, six sub-categories: Games & Accessories, Arts & Crafts, Learning & Education, Puzzles, Baby & Toddler Toys, Building Toys (about 2,389 rows) | EDA: Household Cleaning has almost no data; Home & Kitchen is mixed and has few structured fields |
+| Slice | **Toys & Games, ten sub-categories, 3,765 rows.** Core six: Games & Accessories (645), Arts & Crafts (539), Learning & Education (377), Puzzles (364), Baby & Toddler Toys (257), Building Toys (207). Added four: Stuffed Animals & Plush Toys (495), Toy Figures & Playsets (358), Dolls & Accessories (313), Play Vehicles (210) | EDA: Household Cleaning has almost no data; Home & Kitchen is mixed and has few structured fields. The added four have the best age coverage (88%) and almost no noise, and they more than double the toddler-gift candidates (min age <= 2: 260 -> 594) |
+| Slice config | The sub-category list lives in `config/slice.yaml`, never in code | Add or drop a sub-category by changing one line and rebuilding |
+| Index | **One** vector collection built from the config slice | 3,765 rows is small; rollback means changing the config and rebuilding |
+| Outliers | **Keep all rows; add flags** `price_outlier` (price > 200 or < 1) and `price_missing`; retrieval excludes flagged rows by default unless the user asks | 35 rows > $200 (0.9%), 1 row < $1, 16 rows without price. A keyword "not a toy" exclusion is too fuzzy (it flagged real toys such as a Mickey Mouse puzzle cube), so it is not used |
+| Architecture | One installable package `src/voice_aisle_agent/`; the agent reaches both tools through an MCP client; MCP transport stdio by default; prompts in `prompts/*.md` read at runtime; JSON Schema contracts plus contract tests; one shared `trace` structure for the UI and the ProofAgent adapter; tests run without API keys | Shows tool discovery, keeps the disclosed prompt identical to the running prompt, and catches interface drift automatically |
+| Documentation | README is the front door, CONTRIBUTING the single source of working rules; documents live in the repo, issues carry progress and links; README results stay TBD until measured | Keeps the repo presentable and avoids duplicated rules |
 | doc_id | The dataset's `Uniq Id` | Row indexes change after filtering and would break citations |
-| Missing fields | **rating and ingredients are empty; brand is 100% missing; no reviews** | EDA. **Never fabricate.** Use null or "unknown" |
+| Missing fields | **rating and ingredients are empty; brand is 100% missing; no reviews** | EDA. **Never fabricate.** Use null or "unknown". Rating, if needed, comes only from `web.search` with a source link |
 | Price column | `Selling Price` (`List Price` is empty) | EDA |
 | Comparison table columns | Price, Recommended age, Piece count, Price per piece, Brand (extracted), Source, Citation | Replaces Rating / Ingredients |
 | Safety design | Rule-based age and small-parts checks | EDA: only 18 "small parts" and 16 "choking" mentions, so the data cannot be relied on |
@@ -28,6 +33,9 @@ Flow: `Voice -> ASR -> Router -> Planner -> Retriever (rag.search / web.search v
 - This Kaggle sample has no rating column, and the Kaggle page's field list has no rating either.
 - The full dataset is hosted on DataStock; access, price, and terms are unverified, so it is **not** the primary path.
 - The assignment's example slice (Household Cleaning) is not viable with this data.
+- The instructor confirmed the 2020 dataset is required. The 2023 asaniczka dataset has ratings but no product text, so it is not used (see Backlog).
+- The slice still contains some items that are not children's toys (lab equipment, wall posters, high-age collectibles). We handle them with flags, manual sampling, the age guardrail, and adversarial evaluation cases, not with a rule-based exclusion.
+- Recommended age is missing for about 22% of the slice, and piece counts are rare (16% of products), so price-per-piece and some safety checks apply to a subset.
 
 ---
 
@@ -124,45 +132,9 @@ Flow: `Voice -> ASR -> Router -> Planner -> Retriever (rag.search / web.search v
 
 ## 5. Team rules
 
-### 5.1 Git and issues
+The working rules (flow, issues, pull requests, review, pull order, limits, code rules, meetings, definition of done, AI use) live in [CONTRIBUTING.md](../CONTRIBUTING.md) and are not duplicated here.
 
-1. All work has a GitHub issue. No issue, no work.
-2. Every issue has **acceptance criteria**, preferably an executable test or command (for example "`pytest tests/test_rag_search.py` passes"), because framework APIs change quickly and code cannot be judged by reading alone.
-3. One branch per issue, named `<module>/<issue-number>-<short-name>`, for example `mcp/12-rag-search`.
-4. `main` is protected. **No direct pushes**; everything goes through a PR.
-5. PR descriptions must include `Closes #<issue>`.
-6. Keep PRs small: one PR, one concern.
-7. Labels: module (data / mcp / agent / voice-ui / eval-docs), type (feature / bug / decision / contract-change), `blocked`, `backlog-optional`.
-
-### 5.2 Review (lightweight)
-
-| Rule | Detail |
-|---|---|
-| Who reviews | One reviewer per PR. **Teammate N's PR is reviewed by Teammate N-1**; Teammate1's by Teammate5 |
-| What to check | (1) matches the contract (2) no secrets (3) it runs (4) comments are in English |
-| What not to check | naming preferences, style nitpicks |
-| Response time | Within 24 hours; after that the author may merge and notify the team |
-| No review needed | documentation typos, fixture updates |
-| Review required | any change to `docs/contracts/`; open a `contract-change` issue and notify everyone |
-| Emergency | In the last 24 hours before 12/2, merge first and review afterwards |
-
-If the team finds this too heavy, fall back to the minimum: contract changes must be reviewed, plus a 5-minute demo per person before 11/29. **[TBD]**
-
-### 5.3 Flow control and "what to do when you finish"
-
-- **Board columns**: Backlog -> Ready -> In progress -> In review -> Done.
-- **WIP limit**: at most 2 items In progress per person.
-- **Blocked**: add the `blocked` label and say who or what you are waiting for.
-- When you finish your issue, take work in this order:
-  1. Review other people's PRs
-  2. Unblock `blocked` issues you can help with
-  3. Take the highest-priority issue in Ready (any module; critical path first)
-  4. Do stretch tasks for your own module (see 5.4)
-  5. Add tests, docs, and prompt disclosure
-- **Do not invent new features.** Open an issue and put it in the Backlog; the meeting decides.
-- **Backlog items must not be started before the 11/29 gate is passed.**
-
-### 5.4 Stretch tasks (ordered by rubric weight)
+### 5.1 Stretch tasks (ordered by rubric weight)
 
 | Module | Stretch task | Rubric item |
 |---|---|---|
@@ -172,52 +144,17 @@ If the team finds this too heavy, fall back to the minimum: contract changes mus
 | Voice and UI | step log panel, citation display, error messages, 15-second speech limit | UI/UX (8), Functionality |
 | Evaluation and docs | adversarial scenarios, failure analysis, `prompts/` folder, slide script | ProofAgent (10), Presentation (7), Prompt disclosure (5) |
 
-### 5.5 Meeting cadence
-
-| When | What |
-|---|---|
-| Thursday 15:00 Central meeting (15-30 min) | Board review: what is Done, what is `blocked`, next Ready list |
-| Monday 15-minute sync | Check gate progress; cut scope if needed |
-| Every Tuesday | One-line status comment on your own issue (async) |
-| Before 11/29 | Each person gives a 5-minute demo of their module |
-| 12/5 - 12/8 | At least two full rehearsals |
-
-Meeting dates: 11/19, 11/23, 11/26, 11/30, 12/3, plus a rehearsal on 12/8. Note: **11/26 is US Thanksgiving**; confirm that day or move it to 11/25 after class or 11/27 **[TBD]**.
-
-### 5.6 Code rules
-
-1. **All code comments, docstrings, identifiers, log messages, and notebook markdown are in English.**
-2. **Never put API keys or tokens in code or in the repo.** Use `.env` (git-ignored) and commit only `.env.example`.
-3. **Do not hard-code one LLM provider.** Provider and model come from environment variables (for example `LLM_PROVIDER`, `LLM_MODEL`). Keep tool/function calling enabled.
-4. **Never fabricate data, scores, or citations.** Use null or "unknown" for missing values and document it.
-5. Log every tool call (request, response, timestamp, source URL) and every important prompt.
-6. Store every prompt in `prompts/` and note which LangGraph node and version it belongs to.
-7. Factual product recommendations must carry citations (`doc_id` for private data, URL for live data).
-8. Pin the Python version and package versions in `requirements.txt`.
-9. Strip notebook outputs before committing (`nbstripout`), or agree that one notebook has one owner.
-10. Large files (raw CSV, vector index) stay out of Git; store them on shared drive and document how to download or rebuild them in the README.
-
-### 5.7 Definition of Done
-
-Acceptance criteria pass, there is a test or reproducible run command, the PR is reviewed, related docs are updated, and the PR is merged and the issue closed.
-
-### 5.8 AI use
-
-- The team uses Claude and Claude Code. **Disclose AI assistance as the course requires** and keep the important prompts.
-- Everyone must understand and be able to explain the code they submit.
-- All Claude Code sessions share the `CLAUDE.md` at the repo root; update it whenever a rule changes.
-
 ---
 
 ## 6. Issues
 
-The full issue list (39 issues across Phases A-D, with owners, due dates, dependencies, acceptance criteria, and a rubric coverage check) is in `ISSUE_DRAFTS.md`.
+The full issue list (39 issues across Phases A-D, with owners, due dates, dependencies, acceptance criteria, deliverable paths, and a rubric coverage check) is in `ISSUE_DRAFTS.md`.
 
 - Issues carry a stable code in the title (for example `[B3]`) because GitHub issues and PRs share one number sequence.
-- Phase A issues were created at repo bootstrap, Phase B on 11/17, Phases C and D on 11/29. Nothing is created automatically; use the prompts in `CLAUDE_CODE_BOOTSTRAP_PROMPT.md`.
+- Phase A and B issues exist. Phase C and D issues are created on 2026-11-29 from `ISSUE_DRAFTS.md`, after the text-only gate.
+- Deliverable paths for every issue are defined in `ISSUE_DRAFTS.md` ("Deliverable paths"); each issue body has a `Deliverable:` line.
 - GitHub issues have no built-in due date, so each issue body starts with `Due: YYYY-MM-DD CST`, and each phase has a milestone with a due date: Phase A 11/22, Phase B 11/29, Phase C 12/2, Phase D 12/8.
-- Due dates are proposals until the team agrees. All due dates are America/Chicago; a due date means 23:59 Central.
-- Phase B issues are created on 11/17 (before the first meeting) so early finishers can pull work; Phase C and D on 11/29.
+- All due dates are America/Chicago; a due date means 23:59 Central. Dates are proposals until the team agrees.
 
 ---
 
@@ -232,7 +169,11 @@ The full issue list (39 issues across Phases A-D, with owners, due dates, depend
 | Join PromptCloud review dataset by ASIN | EDA discussion | Overlap is unknown; must be measured first |
 | Recover the 830 rows with missing category | EDA | Samples look like toys, but the main flow comes first |
 | Use the DataStock full dataset | EDA discussion | License, price, and rating availability are unverified |
-| Extend to more toy sub-categories | EDA | Scope control |
+| Add ratings by joining the 2023 asaniczka dataset on ASIN | EDA | Measure ASIN overlap first (write a small script when this is taken); the crawls are almost 3 years apart, so prices and ratings may not match the same moment |
+| Scalability test on the 2023 dataset (1.4M rows, title only) | EDA | Optional stress test for latency numbers; not a recommendation corpus |
+| Near-duplicate and variant handling | EDA | Report how many near-duplicates exist (A4); handle only if it hurts retrieval |
+| GitHub Actions CI on pull requests | Team | Nice to have; tests already run without API keys |
+| Further sub-categories (Kids' Electronics, Collectible Toys, Sports & Outdoor Play) | EDA | Checked and not added: too small, collector-oriented, or weaker age coverage |
 
 ---
 
@@ -247,6 +188,8 @@ The full issue list (39 issues across Phases A-D, with owners, due dates, depend
 | **Missing rating** | Current handling: keep null and omit rating from the comparison table. Whether to ask the instructor is a team decision |
 | **Review intensity** | Lightweight or minimum version |
 | **Repo owner and name** | See below |
+| **Python version** | Pin it in pyproject.toml (currently >=3.11 as a placeholder) |
+| **MCP transport** | stdio by default (decided); HTTP optional |
 
 ### Information needed to create the repo
 
@@ -269,3 +212,4 @@ The full issue list (39 issues across Phases A-D, with owners, due dates, depend
 5. **API cost and quota**: five people developing and testing will burn quota; prefer caching and fake data during development.
 6. **Data limits**: without rating and ingredients, we must build our own basis for judging recommendation quality.
 7. **Over-management**: if rules cost more than the work, people stop following them; simplify if the board is not being updated.
+8. **MCP client indirection** adds integration work; fallback: direct calls in unit tests, and keep a working demo path.
