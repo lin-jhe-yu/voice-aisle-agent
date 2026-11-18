@@ -83,3 +83,48 @@ def test_throttle_spaces_calls_by_the_requests_per_minute_limit():
     for _ in range(3):
         model.generate(MSG)
     assert sleeps == [pytest.approx(2.0), pytest.approx(2.0)]  # 60 / 30 rpm = 2 s between calls
+
+
+def test_the_deadline_stops_retries_that_would_run_past_the_time_budget():
+    now = {"t": 0.0}
+    sleeps: list[float] = []
+
+    def sleep(seconds):
+        sleeps.append(seconds)
+        now["t"] += seconds
+
+    class Slow503(FakeChatModel):
+        """Every attempt takes 10 seconds and then fails with a 503."""
+
+        def _call_once(self, messages, tools, schema):
+            now["t"] += 10.0
+            raise _Err(503)
+
+    model = Slow503(
+        LLMSettings(provider="fake", max_retries=10, deadline_s=25.0), "router",
+        sleep=sleep, clock=lambda: now["t"], rand=lambda: 0.0,
+    )
+    with pytest.raises(LLMCallError, match="deadline") as info:
+        model.generate(MSG)
+    assert info.value.status == 503
+    # 10 s attempt, 1 s wait, 10 s attempt, 2 s wait, 10 s attempt = 33 s. The third failure sees that
+    # another 4 s wait would pass the 25 s budget and stops. The deadline stops new retries; it does not
+    # interrupt an attempt in flight (the per-attempt timeout does that).
+    assert info.value.attempts == 3
+
+
+def test_deadline_zero_means_no_time_limit():
+    now = {"t": 0.0}
+
+    class Slow503(FakeChatModel):
+        def _call_once(self, messages, tools, schema):
+            now["t"] += 1000.0
+            raise _Err(503)
+
+    model = Slow503(
+        LLMSettings(provider="fake", max_retries=2, deadline_s=0.0), "router",
+        sleep=lambda s: None, clock=lambda: now["t"], rand=lambda: 0.0,
+    )
+    with pytest.raises(LLMCallError) as info:
+        model.generate(MSG)
+    assert info.value.attempts == 3 and "deadline" not in str(info.value)

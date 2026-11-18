@@ -7,7 +7,7 @@ import os
 
 import pytest
 
-from voice_aisle_agent.agent.llm import LLMSettings, get_chat_model
+from voice_aisle_agent.agent.llm import LLMCallError, LLMSettings, get_chat_model
 
 pytestmark = pytest.mark.live
 
@@ -24,8 +24,23 @@ def _model(provider, key_env, model_env, **overrides):
     key, model_id = os.environ.get(key_env), os.environ.get(model_env)
     if not key or not model_id:
         pytest.skip(f"set {key_env} and {model_env} to run the {provider} live test")
-    settings = LLMSettings(provider=provider, model=model_id, api_key=key, max_output_tokens=300, **overrides)
-    return get_chat_model("router", settings=settings)
+    settings = LLMSettings(provider=provider, model=model_id, api_key=key, max_output_tokens=300, deadline_s=60.0, **overrides)
+    return _Guarded(get_chat_model("router", settings=settings))
+
+
+class _Guarded:
+    """Skip, instead of failing, when the provider itself is overloaded (429 or 503 after all retries)."""
+
+    def __init__(self, model):
+        self._model = model
+
+    def generate(self, *args, **kwargs):
+        try:
+            return self._model.generate(*args, **kwargs)
+        except LLMCallError as error:
+            if error.status in (429, 503):
+                pytest.skip(f"provider overloaded ({error.status}) after {error.attempts} attempts: {error}")
+            raise
 
 
 @pytest.mark.parametrize("provider,key_env,model_env", CASES)

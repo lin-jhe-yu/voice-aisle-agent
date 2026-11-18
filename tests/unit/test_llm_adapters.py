@@ -69,6 +69,7 @@ def test_gemini_text_reply_maps_usage_and_actual_model_id(genai_types):
     config = recorder.kwargs["config"]
     assert config.system_instruction == "You are the router."
     assert config.max_output_tokens == 256 and config.http_options.timeout == 7000
+    assert config.http_options.retry_options.attempts == 1  # the SDK must not retry on top of this layer
     assert str(config.thinking_config.thinking_level.value) == "LOW"
     roles = [c.role for c in recorder.kwargs["contents"]]
     assert roles == ["user", "model", "user"]  # system text is not part of the conversation

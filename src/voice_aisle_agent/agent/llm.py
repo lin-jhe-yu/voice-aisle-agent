@@ -14,7 +14,9 @@ Design rules:
   machines that hold the API keys. SDKs are imported lazily, only for the provider in use.
 - Every call reports the provider, the model id the provider actually answered with, token usage,
   and latency, so the trace can record them and silent model changes are visible.
-- Retries with backoff on rate limits (429), server errors, and timeouts; optional client-side
+- Retries with backoff on rate limits (429), server errors, and timeouts, within a total time
+  budget (LLM_DEADLINE_S, which stops new retries but does not interrupt an attempt already running,
+  so the worst case is about the deadline plus one attempt's timeout); optional client-side
   requests-per-minute throttle.
 - Token fields: output_tokens counts all billed output tokens including thinking tokens;
   thinking_tokens is the part of output_tokens spent on thinking (0 when unknown).
@@ -71,6 +73,7 @@ class LLMSettings:
     max_output_tokens: int = 1024
     timeout_s: float = 60.0
     max_retries: int = 4
+    deadline_s: float = 90.0  # total time budget for one call including retries; 0 disables it
     requests_per_minute: int = 0  # 0 disables the client-side throttle
     extra: Mapping[str, Any] = field(default_factory=dict)  # provider-specific request parameters
     api_key: str | None = field(default=None, repr=False)  # never printed
@@ -133,6 +136,7 @@ def load_settings(role: str, env: Mapping[str, str] | None = None) -> LLMSetting
         max_output_tokens=_number(env, "LLM_MAX_OUTPUT_TOKENS", role, 1024, int),
         timeout_s=_number(env, "LLM_TIMEOUT_S", role, 60.0, float),
         max_retries=_number(env, "LLM_MAX_RETRIES", role, 4, int),
+        deadline_s=_number(env, "LLM_DEADLINE_S", role, 90.0, float),
         requests_per_minute=_number(env, "LLM_RPM", role, 0, int),
         extra=extra,
         api_key=api_key,
@@ -314,6 +318,8 @@ class ChatModel:
 
     def _with_retries(self, messages, tools, schema) -> LLMResponse:
         max_retries = max(0, self.settings.max_retries)
+        deadline = self.settings.deadline_s
+        first_started = self._clock()
         attempt = 0
         while True:
             self._throttle.wait()
@@ -330,7 +336,15 @@ class ChatModel:
                         status=status,
                         attempts=attempt + 1,
                     ) from exc
-                self._sleep(self._backoff(attempt, retry_after))
+                delay = self._backoff(attempt, retry_after)
+                if deadline and (self._clock() - first_started) + delay > deadline:
+                    raise LLMCallError(
+                        f"{self.provider} call gave up after {attempt + 1} attempt(s): the {deadline:g}s deadline "
+                        f"would be exceeded by another retry. Last error: {type(exc).__name__}: {exc}",
+                        status=status,
+                        attempts=attempt + 1,
+                    ) from exc
+                self._sleep(delay)
                 attempt += 1
                 continue
             reply.latency_ms = int((self._clock() - started) * 1000)
@@ -497,7 +511,11 @@ class GeminiChatModel(ChatModel):
         s = self.settings
         params: dict[str, Any] = {
             "max_output_tokens": s.max_output_tokens,
-            "http_options": types.HttpOptions(timeout=int(s.timeout_s * 1000)),  # milliseconds
+            "http_options": types.HttpOptions(
+                timeout=int(s.timeout_s * 1000),  # milliseconds
+                # Switch off the SDK's own retries: this layer retries and counts every attempt itself.
+                retry_options=types.HttpRetryOptions(attempts=1),
+            ),
         }
         if system:
             params["system_instruction"] = system

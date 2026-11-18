@@ -15,6 +15,7 @@ def test_default_is_the_fake_provider():
     settings = load_settings("router", env={})
     assert settings.provider == "fake"
     assert settings.max_retries == 4 and settings.requests_per_minute == 0
+    assert settings.deadline_s == 90.0
     assert settings.api_key is None
 
 
@@ -71,8 +72,10 @@ def test_a_role_can_use_a_different_provider():
 def test_numbers_are_validated():
     with pytest.raises(LLMConfigError, match="LLM_MAX_RETRIES"):
         load_settings("router", env={"LLM_MAX_RETRIES": "many"})
-    settings = load_settings("router", env={"LLM_TIMEOUT_S": "12.5", "LLM_RPM": "10"})
-    assert settings.timeout_s == 12.5 and settings.requests_per_minute == 10
+    settings = load_settings("router", env={"LLM_TIMEOUT_S": "12.5", "LLM_RPM": "10", "LLM_DEADLINE_S": "30"})
+    assert settings.timeout_s == 12.5 and settings.requests_per_minute == 10 and settings.deadline_s == 30.0
+    assert load_settings("router", env={"LLM_DEADLINE_S_ANSWERER": "5"}).deadline_s == 90.0
+    assert load_settings("answerer", env={"LLM_DEADLINE_S_ANSWERER": "5"}).deadline_s == 5.0
 
 
 def test_empty_values_count_as_unset():
