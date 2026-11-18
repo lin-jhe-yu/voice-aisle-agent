@@ -1,0 +1,85 @@
+# Product slice and build settings for the Amazon Product Dataset 2020 (PromptCloud sample).
+# Read by src/voice_aisle_agent/data/build_products.py. Change a list here, rebuild with `make data`.
+
+dataset:
+  kaggle_handle: promptcloud/amazon-product-dataset-2020
+  csv_glob: "*.csv"
+
+slice:
+  top_category: "Toys & Games"
+  sub_categories:
+    # core six
+    - Games & Accessories
+    - Arts & Crafts
+    - Learning & Education
+    - Puzzles
+    - Baby & Toddler Toys
+    - Building Toys
+    # added four
+    - Stuffed Animals & Plush Toys
+    - Toy Figures & Playsets
+    - Dolls & Accessories
+    - Play Vehicles
+
+# Source column names in the raw CSV
+columns:
+  id: Uniq Id
+  title: Product Name
+  category: Category
+  price: Selling Price
+  about: About Product
+  spec: Product Specification
+  url: Product Url
+
+# Rows stay in the table; these flags only mark them (retrieval excludes flagged rows by default)
+price_flags:
+  outlier_high: 200
+  outlier_low: 1
+
+text_cleaning:
+  boilerplate:
+    - "Make sure this fits by entering your model number."
+
+# Best-effort brand from the product title: the longest leading phrase that most titles with the
+# same first word also start with, kept only if at least min_count titles start with it.
+brand:
+  min_count: 5
+  max_words: 3
+  extend_ratio: 0.8
+  # Leading words that are never a brand by themselves
+  generic_single_words:
+    - The
+    - A
+    - An
+    - New
+    - Learning
+    - Little
+    - Baby
+    - Great
+    - American
+    - Star
+    - Small
+    - White
+    - Educational
+    - Wooden
+    - Wood
+    - Mini
+    - Large
+    - Big
+    - Classic
+    - Kids
+    - Toy
+    - Toys
+    - Super
+    - Giant
+    - Jumbo
+    - Creativity
+    - Constructive
+  # Fixes for product lines that the rule reads as a brand
+  aliases:
+    "Funko Pop": Funko
+    "Basic": Basic Fun
+
+review_sample:
+  per_sub_category: 15
+  seed: 7
