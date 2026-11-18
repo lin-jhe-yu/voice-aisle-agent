@@ -10,6 +10,7 @@ __pycache__/
 .venv/
 venv/
 env/
+.venv-eval/
 
 # Secrets
 .env
@@ -23,6 +24,9 @@ data/processed/
 index/*
 !index/.gitkeep
 *.parquet
+
+# Archives (task-card inputs are extracted and deleted)
+*.zip
 
 # Audio outputs
 *.wav
