@@ -1,4 +1,4 @@
-.PHONY: setup data index mcp demo test eval
+.PHONY: setup data index mcp demo test eval live
 
 setup:
 	python -m pip install -e ".[dev]"
@@ -20,3 +20,6 @@ test:
 
 eval:
 	@echo "TODO (issue B13): run the ProofAgent evaluation"
+
+live:
+	@set -a; [ -f .env ] && . ./.env; set +a; python -m pytest tests/live -m live -v -rs

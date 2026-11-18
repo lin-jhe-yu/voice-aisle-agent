@@ -29,7 +29,10 @@ def _model(provider, key_env, model_env, **overrides):
 
 
 class _Guarded:
-    """Skip, instead of failing, when the provider itself is overloaded (429 or 503 after all retries)."""
+    """Skip, instead of failing, when the provider itself is in trouble: 429 or any 5xx after all retries.
+
+    Other errors (400, 401, 403, 404, bad output) still fail, because those point at our request.
+    """
 
     def __init__(self, model):
         self._model = model
@@ -38,8 +41,8 @@ class _Guarded:
         try:
             return self._model.generate(*args, **kwargs)
         except LLMCallError as error:
-            if error.status in (429, 503):
-                pytest.skip(f"provider overloaded ({error.status}) after {error.attempts} attempts: {error}")
+            if error.status == 429 or (error.status or 0) >= 500:
+                pytest.skip(f"provider unavailable ({error.status}) after {error.attempts} attempts: {error}")
             raise
 
 
