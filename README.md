@@ -51,7 +51,8 @@ Filled in after evaluation. No estimated numbers are shown here.
 ## Quick start
 
 ```
-make setup   # create the environment and install the package
+python -m venv .venv && source .venv/bin/activate   # once per terminal session: activate before anything else
+make setup   # install the package and the dev tools into the active environment
 make data    # download the dataset and build products.parquet   (available after issue A4)
 make index   # build the vector index                           (available after issue A6)
 make mcp     # start the MCP server                             (available after issue A7)

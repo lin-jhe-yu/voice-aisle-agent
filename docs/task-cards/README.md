@@ -22,3 +22,5 @@ A task card is a self-contained instruction block that a person pastes into Clau
 3. If a step fails, continue with the rest and list the failures at the end.
 4. Reusable cards live in this folder; one-off cards live in the chat.
 5. After a card runs, the person checks the pull request or the result before merging.
+6. Run every test command inside the project environment, in the same command: `. .venv/bin/activate && python -m pytest`. Each command starts a fresh shell, so an earlier activation does not carry over.
+7. Chain commit and push after the tests with `&&`. Never commit or push after a failed test run.

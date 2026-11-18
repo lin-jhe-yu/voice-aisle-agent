@@ -37,7 +37,8 @@ Flow: Voice -> ASR -> LangGraph agents (Router -> Planner -> Retriever -> Answer
 7. Every prompt lives in `prompts/` with its node and version.
 8. Respect `docs/contracts/`. If a contract looks wrong, open a `contract-change` issue instead of editing it silently.
 9. Tests must run without API keys, using `fixtures/` and a fake LLM.
-10. Pin dependencies in `pyproject.toml`. Discuss large new dependencies in the issue first.
+10. Pin dependencies as described in CONTRIBUTING.md section 12. Discuss new dependencies in the issue first.
+11. Run tests in the project environment in the same command (`. .venv/bin/activate && python -m pytest`) and never commit or push after a failed test run.
 
 ## How to work
 

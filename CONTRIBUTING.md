@@ -95,3 +95,13 @@ Acceptance criteria pass, a test or reproducible command exists, the PR is revie
 We use Claude and Claude Code. Disclose AI assistance as the course requires and keep the important prompts. Everyone must understand and be able to explain what they submit.
 
 Claude (chat) is for discussion, design, and drafting. Operations on the repo and on GitHub (branches, pull requests, issues, the project board, moving files) are run by Claude Code from task cards. A task card is self-contained and follows docs/task-cards/README.md.
+
+## 12. Dependencies and environments
+
+- Pin exact versions (`==`) for runtime dependencies in `pyproject.toml`. Dev tools such as pytest may use a lower bound.
+- Add a dependency only through an issue, and say in the pull request why it is needed.
+- Before adding or upgrading a package, check its release date and its security advisories. Do not adopt a release in its first 14 days.
+- Install only inside the project virtual environment (`.venv`) and activate it in every terminal session before running anything: `source .venv/bin/activate`.
+- Tools that touch many keys (gateways, proxies, evaluation harnesses) run in their own virtual environment with only the keys they need. The ProofAgent harness goes in `.venv-eval`, held by the evaluation owner.
+- LiteLLM is not a dependency of the main package (two compromised PyPI releases in 2026). The ProofAgent harness uses it, so it lives only in `.venv-eval`, pinned to a checked version.
+- Keep keys in `.env` only. Never paste them into chats, issues, or commits. If a package you installed is reported as compromised, rotate every key that was on that machine.
