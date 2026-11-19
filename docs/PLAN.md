@@ -3,6 +3,7 @@
 > Status: draft. Items marked **[TBD]** need a team decision.
 > Team members are listed as Teammate1-5 for now; replace with real names and GitHub handles.
 > v3: ten Toys & Games sub-categories (3,765 rows); outliers flagged, not removed; one index; one installable package; documentation hierarchy (README, CONTRIBUTING, CLAUDE.md, this plan). Evidence: docs/EDA_SUMMARY.md. Working rules now live in CONTRIBUTING.md.
+> 2026-11-17: the presentation moved to 2026-12-02, so the plan is compressed. The assignment's core is kept; the reranker, streaming speech, a reviews table, UI polish, price per piece beyond puzzles, near-duplicate handling, the five-minute module demos (B15) and the separate README outline (A13) are cut; ProofAgent scenarios go from 15 to 12 and retrieval evaluation queries from 40 to 20.
 
 ---
 
@@ -26,7 +27,7 @@ Flow: `Voice -> ASR -> Router -> Planner -> Retriever (rag.search / web.search v
 | Comparison table columns | Price, Recommended age, Piece count, Price per piece, Brand (extracted), Source, Citation | Replaces Rating / Ingredients |
 | Safety design | Rule-based age and small-parts checks | EDA: only 18 "small parts" and 16 "choking" mentions, so the data cannot be relied on |
 | Brand | Extracted from the product name; "unknown" if it cannot be extracted | `Manufacturer` is present for only a few rows |
-| Schedule | **Feature freeze 12/2, presentation 12/9** | Team decision |
+| Schedule | **Feature freeze 11/29 at 23:59, presentation 12/2** | Team decision |
 | Checkpoints | No submission deadline; their content (architecture, schemas, evaluation plan) is folded into the final docs | Team confirmed |
 
 **Known risks (document in the README)**:
@@ -56,27 +57,29 @@ Flow: `Voice -> ASR -> Router -> Planner -> Retriever (rag.search / web.search v
 
 ---
 
-## 3. Schedule (done by 12/2, present 12/9)
+## 3. Schedule (feature freeze 11/29, present 12/2)
 
 **Time zone: America/Chicago (Central Time, CST = UTC-6 for the whole project).** Every date and time in this document is Central. A due date means 23:59 Central that day. Class is Wednesday 1:30-4:30 pm Central. TA office hours are Monday 4:00-5:00 pm and Friday 5:15-6:15 pm Central.
 
 | Phase | Dates | Goal |
 |---|---|---|
 | **A. Foundation** | Mon 11/16 - Sun 11/22 | repo, contracts and fixtures, `products.parquet` and index, module skeletons (using fake data) |
-| **B. Build** | Mon 11/23 - Sun 11/29 | real `rag.search` and `web.search`, text-only end-to-end agent, voice modules wired to a stub agent, UI on a real trace, evaluation scenarios written |
-| **C. Integrate and freeze** | Mon 11/30 - Wed 12/2 | voice end-to-end, guardrails, ProofAgent run, bug fixes. **Feature freeze on 12/2** |
-| **D. Polish** | Thu 12/3 - Tue 12/8 | failure analysis, README, `prompts/`, slides, at least two rehearsals. **No new features** |
-| **Presentation** | Wed 12/9 | demo |
+| **B. Build** | Mon 11/23 - Fri 11/27 | real `rag.search` and `web.search`, text-only end-to-end agent, voice modules wired to a stub agent, UI on a real trace, evaluation scenarios written |
+| **C. Integrate and freeze** | Sat 11/28 - Sun 11/29 | voice end-to-end, ProofAgent round 1, bug fixes. **Feature freeze on 11/29 at 23:59** |
+| **D. Polish** | Mon 11/30 - Tue 12/1 | final ProofAgent run, failure analysis, documentation, `prompts/`, slides and the 7-minute script finished on 11/30; timed rehearsal, backup recording, repo cleanup, release tag on 12/1. **No new features** |
+| **Presentation** | Wed 12/2 | demo |
+
+**Day by day**: Thu 11/19 team meeting; Sun 11/22 Gate 1; Wed 11/25 real `rag.search`, router, planner, filters done; Thu 11/26 Thanksgiving, no meeting; Fri 11/27 Gate 2, text-only end to end; Sat 11/28 voice end to end and ProofAgent round 1; Sun 11/29 fixes and feature freeze at 23:59; Mon 11/30 final ProofAgent run, failure analysis, docs, prompts folder, slides and script finished; Tue 12/1 timed rehearsal, backup recording, repo cleanup, release tag; Wed 12/2 presentation.
 
 **Gates** (if one is missed, cut scope immediately):
 
 | Date | Must be true |
 |---|---|
-| Sun 11/22 | `products.parquet` and index available; contracts and fixtures merged |
-| Sun 11/29 | **Text-only end-to-end works** (text in, recommendation with citations out) |
-| Wed 12/2 | Voice end-to-end works, ProofAgent has been run at least once, features frozen |
+| Sun 11/22 | `products.parquet` and index available; contracts and fixtures merged; module skeletons run on fake data |
+| Fri 11/27 | **Text-only end-to-end works** (text in, recommendation with citations out) |
+| Sun 11/29 | Voice end-to-end works, ProofAgent round 1 has been run and its top failures fixed, features frozen at 23:59 |
 
-12/2 is a class day, so any last questions can be asked in class.
+12/2 is a class day, so the presentation takes place in class.
 
 ### Phase details
 
@@ -94,8 +97,8 @@ Flow: `Voice -> ASR -> Router -> Planner -> Retriever (rag.search / web.search v
 - T2: `rag.search` on the real index, `web.search` on the chosen search API, cache, rate limit, logs
 - T3: four nodes on the real LLM and tools, with grounding check and rule-based age safety
 - T4: voice functions connected to the agent interface; UI shows real step log, comparison table, citations
-- T5: at least 15 evaluation scenarios (including adversarial ones)
-- T1: retrieval evaluation set; help with hybrid retrieval
+- T5: at least 12 evaluation scenarios (including adversarial ones)
+- T1: retrieval evaluation set (at least 20 queries); help with hybrid retrieval
 
 **C. Integrate and freeze**
 - Everyone: end-to-end debugging
@@ -148,12 +151,12 @@ The working rules (flow, issues, pull requests, review, pull order, limits, code
 
 ## 6. Issues
 
-The full issue list (39 issues across Phases A-D, with owners, due dates, dependencies, acceptance criteria, deliverable paths, and a rubric coverage check) is in `ISSUE_DRAFTS.md`.
+The full issue list (40 issues across Phases A-D, two of them cut, with owners, due dates, dependencies, acceptance criteria, deliverable paths, and a rubric coverage check) is in `ISSUE_DRAFTS.md`.
 
 - Issues carry a stable code in the title (for example `[B3]`) because GitHub issues and PRs share one number sequence.
-- Phase A and B issues exist. Phase C and D issues are created on 2026-11-29 from `ISSUE_DRAFTS.md`, after the text-only gate.
+- Phase A and B issues exist. Phase C and D issues are created on 2026-11-19 from `ISSUE_DRAFTS.md`.
 - Deliverable paths for every issue are defined in `ISSUE_DRAFTS.md` ("Deliverable paths"); each issue body has a `Deliverable:` line.
-- GitHub issues have no built-in due date, so each issue body starts with `Due: YYYY-MM-DD CST`, and each phase has a milestone with a due date: Phase A 11/22, Phase B 11/29, Phase C 12/2, Phase D 12/8.
+- GitHub issues have no built-in due date, so each issue body starts with `Due: YYYY-MM-DD CST`, and each phase has a milestone with a due date: Phase A 11/22, Phase B 11/27, Phase C 11/29, Phase D 12/1.
 - All due dates are America/Chicago; a due date means 23:59 Central. Dates are proposals until the team agrees.
 
 ---
@@ -207,7 +210,7 @@ The full issue list (39 issues across Phases A-D, with owners, due dates, depend
 
 1. **About 16 days total**, with no slack for large redesigns, so the gates and cut-scope rule must be enforced.
 2. **Teammate3's load**: critical path; others must support once the index or MCP work is finished.
-3. **Integration failure**: if interfaces are not agreed, integration before 11/29 will be painful.
+3. **Integration failure**: if interfaces are not agreed, integration before 11/27 will be painful.
 4. **Framework API drift**: LangGraph, the MCP SDK, and ProofAgent details change; AI-generated code can look correct and still fail, so acceptance uses executable tests.
 5. **API cost and quota**: five people developing and testing will burn quota; prefer caching and fake data during development.
 6. **Data limits**: without rating and ingredients, we must build our own basis for judging recommendation quality.

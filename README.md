@@ -2,11 +2,11 @@
 
 An agentic voice-to-voice shopping assistant. You ask for a toy out loud ("a science kit for a 9-year-old under $30"). A multi-agent workflow finds grounded matches in a private product catalog, optionally checks live web information, and replies with a short spoken answer. The screen shows the comparison table, the citations, and every step the agents took.
 
-> **Status:** work in progress. Feature freeze 2026-12-02, final presentation 2026-12-09.
+> **Status:** work in progress. Feature freeze 2026-11-29, final presentation 2026-12-02.
 
 ## Demo
 
-_Demo video and screenshots will be added after the text-only milestone (target 2026-11-29) and the voice end-to-end milestone (2026-12-02)._
+_Demo video and screenshots will be added after the text-only milestone (target 2026-11-27) and the voice end-to-end milestone (2026-11-29)._
 
 ## How it works
 
