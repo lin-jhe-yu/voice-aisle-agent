@@ -24,3 +24,4 @@ A task card is a self-contained instruction block that a person pastes into Clau
 5. After a card runs, the person checks the pull request or the result before merging.
 6. Run every test command inside the project environment, in the same command: `. .venv/bin/activate && python -m pytest`. Each command starts a fresh shell, so an earlier activation does not carry over.
 7. Chain commit and push after the tests with `&&`. Never commit or push after a failed test run.
+8. Before committing, run `git diff --stat` and read the diff of every changed file. If a file lost lines that the card did not ask you to remove, stop and do not commit.

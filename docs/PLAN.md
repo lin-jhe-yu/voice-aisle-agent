@@ -210,7 +210,7 @@ The full issue list (40 issues across Phases A-D, two of them cut, with owners, 
 
 ## 9. Risks
 
-1. **About 16 days total**, with no slack for large redesigns, so the gates and cut-scope rule must be enforced.
+1. **About 14 days total**, with no slack for large redesigns, so the gates and cut-scope rule must be enforced.
 2. **Teammate3's load**: critical path; others must support once the index or MCP work is finished.
 3. **Integration failure**: if interfaces are not agreed, integration before 11/27 will be painful.
 4. **Framework API drift**: LangGraph, the MCP SDK, and ProofAgent details change; AI-generated code can look correct and still fail, so acceptance uses executable tests.
