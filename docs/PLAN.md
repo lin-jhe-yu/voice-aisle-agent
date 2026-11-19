@@ -64,51 +64,24 @@ Flow: `Voice -> ASR -> Router -> Planner -> Retriever (rag.search / web.search v
 | Phase | Dates | Goal |
 |---|---|---|
 | **A. Foundation** | Mon 11/16 - Sun 11/22 | repo, contracts and fixtures, `products.parquet` and index, module skeletons (using fake data) |
-| **B. Build** | Mon 11/23 - Fri 11/27 | real `rag.search` and `web.search`, text-only end-to-end agent, voice modules wired to a stub agent, UI on a real trace, evaluation scenarios written |
-| **C. Integrate and freeze** | Sat 11/28 - Sun 11/29 | voice end-to-end, ProofAgent round 1, bug fixes. **Feature freeze on 11/29 at 23:59** |
-| **D. Polish** | Mon 11/30 - Tue 12/1 | final ProofAgent run, failure analysis, documentation, `prompts/`, slides and the 7-minute script finished on 11/30; timed rehearsal, backup recording, repo cleanup, release tag on 12/1. **No new features** |
-| **Presentation** | Wed 12/2 | demo |
+| **B. Build** (due 11/24 to 11/27; Gate 2 on 11/27)
+- T2: B1 `rag.search` on the real index (11/24); B2 `web.search` on the chosen search API with cache, rate limit, and logs (11/25)
+- T3: B3 router (11/24), B4 planner (11/25), B5 retriever with T1 (11/26), B6 answerer/critic with grounding check (11/27), B7 rule-based age safety (11/27)
+- T1: B8 metadata filters (11/24); B9 retrieval evaluation set with at least 20 queries (11/26); help with the hybrid retrieval in B5
+- T4: B10 voice functions connected to the agent interface (11/26); B11 UI shows the real step log, comparison table, and citations (11/27)
+- T5: B12 at least 12 evaluation scenarios, including adversarial ones (11/26); B13 ProofAgent harness (11/27)
+- Gate: B14 text-only end to end, five scripted queries (11/27). B15 (module demos) is cut; the B14 gate demo replaces it
 
-**Day by day**: Thu 11/19 team meeting; Sun 11/22 Gate 1; Wed 11/25 real `rag.search`, router, planner, filters done; Thu 11/26 Thanksgiving, no meeting; Fri 11/27 Gate 2, text-only end to end; Sat 11/28 voice end to end and ProofAgent round 1; Sun 11/29 fixes and feature freeze at 23:59; Mon 11/30 final ProofAgent run, failure analysis, docs, prompts folder, slides and script finished; Tue 12/1 timed rehearsal, backup recording, repo cleanup, release tag; Wed 12/2 presentation.
+**C. Integrate and freeze** (11/28 to 11/29)
+- C1 voice end-to-end (11/28); C2 ProofAgent round 1 and scorecard (11/28)
+- C3 fix the top failures from round 1 (11/29)
+- C4 feature freeze on 11/29 at 23:59: tag a release and verify setup from scratch
+- After the freeze: fixes only
 
-**Gates** (if one is missed, cut scope immediately):
-
-| Date | Must be true |
-|---|---|
-| Sun 11/22 | `products.parquet` and index available; contracts and fixtures merged; module skeletons run on fake data |
-| Fri 11/27 | **Text-only end-to-end works** (text in, recommendation with citations out) |
-| Sun 11/29 | Voice end-to-end works, ProofAgent round 1 has been run and its top failures fixed, features frozen at 23:59 |
-
-12/2 is a class day, so the presentation takes place in class.
-
-### Phase details
-
-**A. Foundation**
-- Meeting (11/19): decide slice, roles, rules, tech choices
-- T5: repo skeleton, project board
-- T3: `docs/contracts/` v0 and fixtures
-- T1: ingestion notebook v1, brand / age / piece-count extraction, build index
-- T2: MCP skeleton and tool discovery (using fixtures)
-- T3: LangGraph skeleton (fake LLM, fake tools)
-- T4: ASR/TTS functions, Streamlit skeleton reading a fixed trace
-- T5: audit of reusable ProofAgent code
-
-**B. Build**
-- T2: `rag.search` on the real index, `web.search` on the chosen search API, cache, rate limit, logs
-- T3: four nodes on the real LLM and tools, with grounding check and rule-based age safety
-- T4: voice functions connected to the agent interface; UI shows real step log, comparison table, citations
-- T5: at least 12 evaluation scenarios (including adversarial ones)
-- T1: retrieval evaluation set (at least 20 queries); help with hybrid retrieval
-
-**C. Integrate and freeze**
-- Everyone: end-to-end debugging
-- T5: run ProofAgent and collect the scorecard
-- After the freeze: bug fixes only
-
-**D. Polish**
-- Analyze at least two failure cases and propose improvements
-- README, `.env.example`, index/start scripts, `prompts/`
-- 7-minute demo script and rehearsals
+**D. Polish** (11/30 to 12/1)
+- 11/30: D7 final ProofAgent run on the frozen release; D1 failure analysis (at least two cases); D2 documentation (A13 is cut and merged into D2); D3 `prompts/` folder; D4 slides and the 7-minute script
+- 12/1: D5 repo cleanup and run/build scripts; D6 two timed rehearsals (backup recording included)
+- No new features
 
 ---
 
