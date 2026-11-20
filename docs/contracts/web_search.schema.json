@@ -1,0 +1,115 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://voice-aisle-agent.example/schemas/web_search.schema.json",
+  "title": "web.search tool",
+  "description": "Request and response of the live web search. MCP tool name: web.search (kept from the assignment). If the LLM function-calling layer rejects dots in tool names, expose the alias web_search; verify in issue A7. DRAFT for issue A3.",
+  "$defs": {
+    "request": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "query"
+      ],
+      "properties": {
+        "query": {
+          "type": "string",
+          "minLength": 1
+        },
+        "max_results": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 10,
+          "default": 5
+        },
+        "domains": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Optional allowlist of domains."
+        }
+      }
+    },
+    "response": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "request_id",
+        "provider",
+        "cached",
+        "results",
+        "latency_ms"
+      ],
+      "properties": {
+        "request_id": {
+          "type": "string"
+        },
+        "provider": {
+          "type": "string"
+        },
+        "cached": {
+          "type": "boolean",
+          "description": "True when served from the TTL cache."
+        },
+        "results": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "title",
+              "url",
+              "snippet",
+              "price",
+              "availability",
+              "source_domain",
+              "retrieved_at"
+            ],
+            "properties": {
+              "title": {
+                "type": "string"
+              },
+              "url": {
+                "type": "string",
+                "format": "uri"
+              },
+              "snippet": {
+                "type": "string"
+              },
+              "price": {
+                "type": [
+                  "number",
+                  "null"
+                ],
+                "minimum": 0
+              },
+              "availability": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "enum": [
+                  "in_stock",
+                  "out_of_stock",
+                  "unknown",
+                  null
+                ]
+              },
+              "source_domain": {
+                "type": "string"
+              },
+              "retrieved_at": {
+                "type": "string",
+                "format": "date-time"
+              }
+            }
+          }
+        },
+        "latency_ms": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    }
+  }
+}

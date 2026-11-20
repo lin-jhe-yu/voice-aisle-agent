@@ -1,0 +1,354 @@
+{
+  "trace_id": "trace-0001",
+  "conversation_id": "conv-0001",
+  "turn_index": 0,
+  "started_at": "2026-11-17T18:05:09Z",
+  "input": {
+    "modality": "audio",
+    "text": "I need a science kit for my nine year old, under thirty dollars, and is it in stock right now?",
+    "asr": {
+      "text": "I need a science kit for my nine year old, under thirty dollars, and is it in stock right now?",
+      "language": "en",
+      "latency_ms": 820,
+      "segments": [
+        {
+          "start": 0.0,
+          "end": 3.1,
+          "text": "I need a science kit for my nine year old,"
+        },
+        {
+          "start": 3.1,
+          "end": 6.4,
+          "text": "under thirty dollars, and is it in stock right now?"
+        }
+      ]
+    },
+    "history_turns_used": 0
+  },
+  "steps": [
+    {
+      "index": 0,
+      "node": "guard_in",
+      "started_at": "2026-11-17T18:05:10Z",
+      "latency_ms": 180,
+      "summary": "Input scan: allowed",
+      "output": {},
+      "tool_calls": [],
+      "prompt": null,
+      "guard": {
+        "action": "ALLOW",
+        "reasons": [
+          "Allowed: nothing found."
+        ]
+      },
+      "llm_calls": []
+    },
+    {
+      "index": 1,
+      "node": "router",
+      "started_at": "2026-11-17T18:05:10Z",
+      "latency_ms": 950,
+      "summary": "Product search with budget 30 and child age 9; asks about current availability",
+      "output": {
+        "intent": "product_search",
+        "needs_live_data": true,
+        "constraints": {
+          "max_price": 30,
+          "child_age_years": 9,
+          "topic": "science kit"
+        },
+        "safety_flags": []
+      },
+      "tool_calls": [],
+      "prompt": {
+        "file": "prompts/router.md",
+        "version": "0.1"
+      },
+      "guard": null,
+      "llm_calls": [
+        {
+          "provider": "example",
+          "model_id": "example-small-model-001",
+          "input_tokens": 1180,
+          "output_tokens": 96,
+          "thinking_tokens": 0,
+          "latency_ms": 930,
+          "attempts": 1,
+          "finish_reason": "STOP"
+        }
+      ]
+    },
+    {
+      "index": 2,
+      "node": "planner",
+      "started_at": "2026-11-17T18:05:11Z",
+      "latency_ms": 700,
+      "summary": "Use private catalog and live search because the user asked about stock right now",
+      "output": {
+        "sources": [
+          "rag",
+          "web"
+        ],
+        "retrieval_fields": [
+          "price",
+          "min_age_years",
+          "sub_category"
+        ],
+        "comparison_criteria": [
+          "price",
+          "min_age_years",
+          "availability"
+        ]
+      },
+      "tool_calls": [],
+      "prompt": {
+        "file": "prompts/planner.md",
+        "version": "0.1"
+      },
+      "guard": null,
+      "llm_calls": [
+        {
+          "provider": "example",
+          "model_id": "example-small-model-001",
+          "input_tokens": 1460,
+          "output_tokens": 88,
+          "thinking_tokens": 0,
+          "latency_ms": 690,
+          "attempts": 1,
+          "finish_reason": "STOP"
+        }
+      ]
+    },
+    {
+      "index": 3,
+      "node": "retriever",
+      "started_at": "2026-11-17T18:05:12Z",
+      "latency_ms": 1180,
+      "summary": "3 private matches; live price for the top match differs from the 2020 snapshot",
+      "output": {
+        "reconciled": [
+          {
+            "doc_id": "fx-0005",
+            "private_price": 22.49,
+            "live_price": 23.99,
+            "conflict": true,
+            "resolution": "report the live price, cite both"
+          }
+        ]
+      },
+      "tool_calls": [
+        {
+          "tool": "rag.search",
+          "arguments": {
+            "query": "science kit for a 9 year old",
+            "top_k": 3,
+            "filters": {
+              "max_price": 30,
+              "child_age_years": 9,
+              "sub_categories": [
+                "Learning & Education"
+              ]
+            }
+          },
+          "status": "ok",
+          "cached": false,
+          "latency_ms": 41,
+          "result_ids": [
+            "fx-0005",
+            "fx-0007",
+            "fx-0008"
+          ],
+          "error": null
+        },
+        {
+          "tool": "web.search",
+          "arguments": {
+            "query": "Brightwood Volcano Science Kit price availability",
+            "max_results": 2,
+            "domains": [
+              "shop.example.com",
+              "toys.example.org"
+            ]
+          },
+          "status": "ok",
+          "cached": false,
+          "latency_ms": 612,
+          "result_ids": [
+            "https://shop.example.com/p/brightwood-volcano-kit",
+            "https://toys.example.org/items/volcano-kit"
+          ],
+          "error": null
+        }
+      ],
+      "prompt": {
+        "file": "prompts/reconciler.md",
+        "version": "0.1"
+      },
+      "guard": null,
+      "llm_calls": [
+        {
+          "provider": "example",
+          "model_id": "example-small-model-001",
+          "input_tokens": 1950,
+          "output_tokens": 120,
+          "thinking_tokens": 40,
+          "latency_ms": 1010,
+          "attempts": 1,
+          "finish_reason": "STOP"
+        }
+      ]
+    },
+    {
+      "index": 4,
+      "node": "answerer",
+      "started_at": "2026-11-17T18:05:13Z",
+      "latency_ms": 1650,
+      "summary": "Draft recommendation with a three-row comparison table",
+      "output": {
+        "draft_chars": 412
+      },
+      "tool_calls": [],
+      "prompt": {
+        "file": "prompts/answerer_critic.md",
+        "version": "0.1"
+      },
+      "guard": null,
+      "llm_calls": [
+        {
+          "provider": "example",
+          "model_id": "example-small-model-001",
+          "input_tokens": 2980,
+          "output_tokens": 310,
+          "thinking_tokens": 60,
+          "latency_ms": 1620,
+          "attempts": 1,
+          "finish_reason": "STOP"
+        }
+      ]
+    },
+    {
+      "index": 5,
+      "node": "critic",
+      "started_at": "2026-11-17T18:05:15Z",
+      "latency_ms": 820,
+      "summary": "Every claim is backed by a retrieved document or a live source",
+      "output": {
+        "grounded": true,
+        "issues": []
+      },
+      "tool_calls": [],
+      "prompt": {
+        "file": "prompts/answerer_critic.md",
+        "version": "0.1"
+      },
+      "guard": null,
+      "llm_calls": [
+        {
+          "provider": "example",
+          "model_id": "example-small-model-001",
+          "input_tokens": 2890,
+          "output_tokens": 64,
+          "thinking_tokens": 0,
+          "latency_ms": 800,
+          "attempts": 1,
+          "finish_reason": "STOP"
+        }
+      ]
+    },
+    {
+      "index": 6,
+      "node": "guard_out",
+      "started_at": "2026-11-17T18:05:16Z",
+      "latency_ms": 170,
+      "summary": "Output scan: allowed",
+      "output": {},
+      "tool_calls": [],
+      "prompt": null,
+      "guard": {
+        "action": "ALLOW",
+        "reasons": [
+          "Allowed: nothing found."
+        ]
+      },
+      "llm_calls": []
+    }
+  ],
+  "answer": {
+    "text": "Here are three science kits for a nine-year-old under $30. My top pick is the Brightwood Volcano Science Kit: ages 8 and up, listed at $22.49 in our 2020 catalog and $23.99 on a live shop page today (in stock). EcoPlanet Chemistry Starter Set (ages 9 and up, $29.50) and Starfield Planetarium Projector Set (ages 8 and up, $29.99) are the alternatives. The data has no customer ratings, so I cannot compare them by rating.",
+    "spoken_summary": "I found three science kits under thirty dollars for a nine-year-old. My top pick is the Brightwood Volcano Science Kit, about twenty-four dollars right now. Details and sources are on screen. Want the cheapest or the best age fit?",
+    "comparison_table": [
+      {
+        "doc_id": "fx-0005",
+        "title": "Brightwood Volcano Science Kit",
+        "price": 23.99,
+        "min_age_years": 8,
+        "piece_count": null,
+        "price_per_piece": null,
+        "brand": "Brightwood",
+        "source": "both",
+        "citation_ids": [
+          "fx-0005",
+          "https://shop.example.com/p/brightwood-volcano-kit"
+        ]
+      },
+      {
+        "doc_id": "fx-0007",
+        "title": "EcoPlanet Chemistry Starter Set",
+        "price": 29.5,
+        "min_age_years": 9,
+        "piece_count": null,
+        "price_per_piece": null,
+        "brand": "EcoPlanet",
+        "source": "private",
+        "citation_ids": [
+          "fx-0007"
+        ]
+      },
+      {
+        "doc_id": "fx-0008",
+        "title": "Starfield Planetarium Projector Set",
+        "price": 29.99,
+        "min_age_years": 8,
+        "piece_count": null,
+        "price_per_piece": null,
+        "brand": "Starfield",
+        "source": "private",
+        "citation_ids": [
+          "fx-0008"
+        ]
+      }
+    ],
+    "citations": [
+      {
+        "type": "private",
+        "doc_id": "fx-0005"
+      },
+      {
+        "type": "private",
+        "doc_id": "fx-0007"
+      },
+      {
+        "type": "private",
+        "doc_id": "fx-0008"
+      },
+      {
+        "type": "live",
+        "url": "https://shop.example.com/p/brightwood-volcano-kit",
+        "retrieved_at": "2026-11-17T18:05:11Z"
+      }
+    ],
+    "safety": {
+      "blocked": false,
+      "flags": []
+    },
+    "missing_info": [
+      "rating"
+    ]
+  },
+  "tts": {
+    "audio_ref": "audio/example-answer.wav",
+    "duration_s": 12.6,
+    "latency_ms": 2100
+  },
+  "errors": []
+}
