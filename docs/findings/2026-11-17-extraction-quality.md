@@ -65,6 +65,8 @@ Rules (see `config/slice.yaml`): a single first word is a brand only if it is in
 
 10 random products without a brand: 6 are real brands that start fewer than 5 titles or are not in the curated list (Think Fun, Ivy Lane Design, Faber-Castell, Hauck, WordSpiel, me & my BIG ideas) and 4 are not brand-led titles. The rules prefer an unknown brand to a wrong one.
 
+Brand in the 150-title manual check (slice-quality note, confirmed by Diana on 2026-11-20): 81 of 150 titles have a brand. No brand was a wrong maker, but 39 titles with no brand start with a clear maker the rules missed (for example Klutz, Perler, Mega Bloks, Plus-Plus, Schleich, Estes, Scalextric, Maisto, Steve Jackson Games, AmazonBasics), and 12 brands are a licence, not the maker (Avengers, DC, Disney, Star Wars, Transformers, WWE, My Little Pony). Whether a licence may stand as the brand in the comparison table is a team decision; until then these stay as they are.
+
 ### Piece count
 
 Counts taken from About Product were wrong too often: in a sample of 25, 6 were cross-sold products ("add the 48-piece puzzle"), component counts ("12-piece puzzle" inside a set of 5 puzzles, "18 pieces of track"), or marketing text ("300, 550, or 1,500 piece puzzles"). They are no longer used; only the title counts (13.2%). 20 random title-based counts all read as plausible (puzzles, LEGO sets, sticker packs), but none was checked against the product page.
