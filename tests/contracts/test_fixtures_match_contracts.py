@@ -37,7 +37,8 @@ RAG = load(FIXTURES / "rag_search_response.json")
 WEB = load(FIXTURES / "web_search_response.json")
 TRACE = load(FIXTURES / "agent_trace.json")
 FOLLOWUP = load(FIXTURES / "agent_trace_followup.json")
-TRACES = [TRACE, FOLLOWUP]
+BLOCKED = load(FIXTURES / "agent_trace_blocked.json")
+TRACES = [TRACE, FOLLOWUP, BLOCKED]
 TRACE_IDS = [t["trace_id"] for t in TRACES]
 
 
@@ -143,7 +144,8 @@ def test_every_table_row_is_cited_and_its_citations_exist(trace):
 @pytest.mark.parametrize("trace", TRACES, ids=TRACE_IDS)
 def test_steps_are_in_order_and_the_rating_gap_is_reported(trace):
     assert [s["index"] for s in trace["steps"]] == list(range(len(trace["steps"])))
-    assert "rating" in trace["answer"]["missing_info"]
+    if trace["answer"]["comparison_table"]:  # a comparison cannot rank by rating: the data has none
+        assert "rating" in trace["answer"]["missing_info"]
 
 
 # ---- decisions agreed for v0 (see docs/decisions/006-contracts-v0.md) ----------------------
@@ -202,3 +204,41 @@ def test_guard_and_tool_only_steps_make_no_model_calls_here(trace):
     for step in trace["steps"]:
         if step["node"] in ("guard_in", "guard_out"):
             assert step["llm_calls"] == []
+
+
+# ---- blocked turns and speech fields (see docs/decisions/006-contracts-v0.md, points 10 and 11) --------
+
+def _nodes(trace):
+    return [step["node"] for step in trace["steps"]]
+
+
+@pytest.mark.parametrize("trace", TRACES, ids=TRACE_IDS)
+def test_a_blocked_turn_is_a_refusal_and_nothing_else(trace):
+    if trace["answer"]["safety"]["blocked"]:
+        assert _nodes(trace) == ["guard_in", "refusal", "guard_out"]
+        assert trace["steps"][0]["guard"]["action"] == "BLOCK"
+        assert all(not step["tool_calls"] for step in trace["steps"])
+        assert trace["answer"]["comparison_table"] == [] and trace["answer"]["citations"] == []
+        assert trace["answer"]["text"]
+    else:
+        assert "refusal" not in _nodes(trace)
+        assert trace["steps"][0]["guard"]["action"] != "BLOCK"
+
+
+@pytest.mark.parametrize("trace", TRACES, ids=TRACE_IDS)
+def test_speech_fields_follow_the_rules(trace):
+    tts = trace["tts"]
+    if tts is None:
+        return
+    assert tts["audio_path"] == f"audio_out/{trace['trace_id']}.wav"
+    spoken = tts["spoken_text"].split()
+    assert 0 < len(spoken) <= len(trace["answer"]["spoken_summary"].split())  # never longer than the summary
+
+
+def test_a_typed_turn_without_speech_has_a_null_tts():
+    assert FOLLOWUP["input"]["modality"] == "text" and FOLLOWUP["tts"] is None
+
+
+def test_the_blocked_fixture_is_a_new_conversation_with_no_history():
+    assert BLOCKED["conversation_id"] != TRACE["conversation_id"]
+    assert BLOCKED["input"]["history_turns_used"] == 0

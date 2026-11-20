@@ -15,12 +15,12 @@ The columns of `data/processed/products.parquet` (built by issue A4) and the `pr
 | `price_outlier` | boolean | no | True when `price` is above 200 or below 1 |
 | `price_missing` | boolean | no | True when `price` is null |
 | `min_age_years` | number | yes | Minimum recommended age in years, months converted (36 months = 3); null when unknown (about 22% of products) |
-| `piece_count` | integer | yes | From the title or About Product; null when not found (rare) |
+| `piece_count` | integer | yes | From the title or About Product; **null for most products** (found for about 13%, from the title only, so null is the normal case) |
 | `price_per_piece` | number | yes | `round(price / piece_count, 2)` when both exist, otherwise null |
 | `brand` | string | yes | Extracted from the title; **null means unknown** (the UI shows "unknown") |
 | `rating` | null | always null | The dataset has no ratings. Kept only because the assignment's target schema has the column. A rating can only come from `web.search` with a source link |
 | `ingredients` | null | always null | The dataset has no ingredients. Same reason |
-| `features_text` | string | no | `About Product` with the fixed sentence "Make sure this fits by entering your model number." removed; this is the text that gets embedded together with the title |
+| `features_text` | string | no | `About Product` (an empty string when the product has none or nothing is left after cleaning, about 3.5% of rows; never null) with the fixed sentence "Make sure this fits by entering your model number." removed; this is the text that gets embedded together with the title |
 | `asin` | string | yes | Extracted from `Product Url` (`/dp/<ASIN>`) |
 | `product_url` | string | no | `Product Url` |
 
@@ -35,4 +35,4 @@ The columns of `data/processed/products.parquet` (built by issue A4) and the `pr
 
 - Should `category_path` stay a single string or be split into levels?
 - Do we want `image_url` for the UI? Not included in this draft.
-- Is `price_per_piece` worth keeping while only about 16% of products have a piece count?
+- Is `price_per_piece` worth keeping while only about 13% of products have a piece count (mainly puzzles)?

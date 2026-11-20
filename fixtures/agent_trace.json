@@ -346,7 +346,8 @@
     ]
   },
   "tts": {
-    "audio_ref": "audio/example-answer.wav",
+    "audio_path": "audio_out/trace-0001.wav",
+    "spoken_text": "I found three science kits under thirty dollars for a nine-year-old. My top pick is the Brightwood Volcano Science Kit, about twenty-four dollars right now. Details and sources are on screen. Want the cheapest or the best age fit?",
     "duration_s": 12.6,
     "latency_ms": 2100
   },

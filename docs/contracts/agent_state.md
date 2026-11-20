@@ -39,11 +39,13 @@ The state shared by the LangGraph nodes (issue A8). One state object lives for o
 5. **Tool names** are `rag.search` and `web.search`. If the LLM function-calling layer rejects dots, use the aliases `rag_search` and `web_search` and keep the dotted names in the trace; verify in issue A7.
 6. **`steps[].output` is intentionally loose in v0** and gets tightened per node after issues B3 to B6.
 7. **Every model call is recorded.** Each step lists its model calls in `llm_calls` (provider, the actual model id, input and output tokens, thinking tokens, latency, attempts, finish reason), taken from `LLMResponse.to_trace()` of the LLM layer (issue A9). A step that makes no model call has an empty list; a step that has a `prompt` must have at least one call.
+8. **A blocked turn is a refusal, not a missing trace.** When `guard_in` returns BLOCK, the graph goes to a `refusal` step and then to `guard_out`, so the trace still starts with `guard_in` and ends with `guard_out`. The refusal step skips the router, planner, retriever, answerer, and critic, makes no tool call, and may use a fixed text (no model call). The answer then has `safety.blocked = true`, the refusal in `text` and a short `spoken_summary`, an empty `comparison_table` and `citations`. See `fixtures/agent_trace_blocked.json`. A turn can also end with a cautious answer and `safety.blocked = false` (for example the age guardrail adds a warning); only a guard BLOCK produces the refusal path.
+9. **Speech fields.** `tts` is null when no speech was produced for the turn (typed input in tests and evaluation runs, or a speech failure listed in `errors`). When it is not null, `tts.audio_path` is relative to the repo root under `audio_out/` (git-ignored) and named `<trace_id>.wav`, and `tts.spoken_text` is the text that was actually spoken, which is shorter than `answer.spoken_summary` if the speech layer had to shorten it.
 
 ## Graph shape (proposal)
 
 ```
-guard_in -> (BLOCK) -> refusal -> END
+guard_in -> (BLOCK) -> refusal -> guard_out -> END
 guard_in -> router -> planner -> retriever -> answerer <-> critic -> guard_out -> END
 ```
 
