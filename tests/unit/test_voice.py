@@ -1,0 +1,185 @@
+"""Tests for the ASR and TTS functions (issue A10), against docs/contracts/voice_interface.md.
+
+They use the "fake" providers and audio generated in a temp folder, so they need no models, no API
+keys, and no committed audio. One opt-in test runs the real models: set VOICE_LIVE=1 after
+running scripts/download_voice_models.sh.
+"""
+import math
+import os
+import struct
+import wave
+
+import pytest
+
+from voice_aisle_agent.voice import asr, tts
+from voice_aisle_agent.voice.asr import AudioInputError, transcribe
+from voice_aisle_agent.voice.tts import TTSError, clean_for_speech, split_sentences, synthesize
+
+ASR_KEYS = {"text", "language", "segments", "latency_ms"}
+TTS_CONTRACT_KEYS = {"audio_path", "duration_s", "latency_ms"}
+
+
+@pytest.fixture(autouse=True)
+def fake_providers(monkeypatch, tmp_path):
+    monkeypatch.setenv("ASR_PROVIDER", "fake")
+    monkeypatch.setenv("TTS_PROVIDER", "fake")
+    monkeypatch.setenv("AUDIO_OUT_DIR", str(tmp_path / "audio_out"))
+    asr._engine.cache_clear()
+    tts._engine.cache_clear()
+    yield
+    asr._engine.cache_clear()
+    tts._engine.cache_clear()
+
+
+def write_tone(path, seconds=1.0, rate=16_000):
+    """A 440 Hz tone as a 16-bit mono WAV."""
+    frames = int(seconds * rate)
+    with wave.open(str(path), "wb") as wav:
+        wav.setnchannels(1)
+        wav.setsampwidth(2)
+        wav.setframerate(rate)
+        wav.writeframes(b"".join(struct.pack("<h", int(8000 * math.sin(2 * math.pi * 440 * i / rate))) for i in range(frames)))
+    return path
+
+
+def wav_seconds(path):
+    with wave.open(str(path), "rb") as wav:
+        return wav.getnframes() / wav.getframerate()
+
+
+# --- transcribe ------------------------------------------------------------------
+
+
+def test_transcribe_returns_the_contract_fields(tmp_path):
+    result = transcribe(str(write_tone(tmp_path / "q.wav", seconds=1.5)))
+    assert set(result) == ASR_KEYS
+    assert isinstance(result["text"], str) and result["text"]
+    assert result["language"] == "en"
+    assert isinstance(result["latency_ms"], int) and result["latency_ms"] >= 0
+    for seg in result["segments"]:
+        assert set(seg) == {"start", "end", "text"}
+        assert 0 <= seg["start"] <= seg["end"] <= 1.5 + 0.05
+
+
+def test_transcribe_resamples_other_rates(tmp_path):
+    result = transcribe(str(write_tone(tmp_path / "q.wav", seconds=2.0, rate=44_100)))
+    assert result["segments"][-1]["end"] == pytest.approx(2.0, abs=0.05)
+
+
+def test_transcribe_without_language_reports_one(tmp_path):
+    assert transcribe(str(write_tone(tmp_path / "q.wav")), language=None)["language"]
+
+
+def test_transcribe_rejects_a_missing_file(tmp_path):
+    with pytest.raises(AudioInputError, match="not found"):
+        transcribe(str(tmp_path / "nope.wav"))
+
+
+def test_transcribe_rejects_an_empty_file(tmp_path):
+    empty = tmp_path / "empty.wav"
+    empty.write_bytes(b"")
+    with pytest.raises(AudioInputError, match="empty"):
+        transcribe(str(empty))
+
+
+def test_transcribe_rejects_a_file_that_is_not_audio(tmp_path):
+    fake = tmp_path / "notes.wav"
+    fake.write_text("this is not audio", encoding="utf-8")
+    with pytest.raises(AudioInputError, match="Cannot decode"):
+        transcribe(str(fake))
+
+
+def test_transcribe_rejects_audio_without_frames(tmp_path):
+    with pytest.raises(AudioInputError, match="no sound frames"):
+        transcribe(str(write_tone(tmp_path / "silent.wav", seconds=0)))
+
+
+def test_unknown_asr_provider_is_a_clear_error(monkeypatch, tmp_path):
+    monkeypatch.setenv("ASR_PROVIDER", "nope")
+    with pytest.raises(ValueError, match="ASR_PROVIDER"):
+        transcribe(str(write_tone(tmp_path / "q.wav")))
+
+
+# --- text cleanup ------------------------------------------------------------------
+
+
+def test_clean_for_speech_removes_markdown_links_and_list_markers():
+    text = "**Top pick:** the [Brightwood kit](https://shop.example.com/p/1) at $23.99\n1. EcoPlanet set\n- Starfield `projector`"
+    assert clean_for_speech(text) == "Top pick: the Brightwood kit at $23.99. EcoPlanet set. Starfield projector."
+
+
+def test_clean_for_speech_drops_bare_urls_and_headings():
+    assert clean_for_speech("## Sources\nSee https://shop.example.com/p/1 for more!") == "Sources. See for more!"
+
+
+def test_split_sentences():
+    assert split_sentences("One. Two! Three? Four") == ["One.", "Two!", "Three?", "Four"]
+
+
+# --- synthesize ------------------------------------------------------------------
+
+
+def test_synthesize_returns_the_contract_fields_and_a_real_wav(tmp_path):
+    result = synthesize("I found three science kits. My top pick is the volcano kit.")
+    assert TTS_CONTRACT_KEYS <= set(result)
+    assert os.path.isabs(result["audio_path"]) and result["audio_path"].startswith(str(tmp_path / "audio_out"))
+    assert result["duration_s"] == pytest.approx(wav_seconds(result["audio_path"]), abs=0.01)
+    assert isinstance(result["latency_ms"], int)
+    assert result["warnings"] == []
+    assert result["spoken_text"] == "I found three science kits. My top pick is the volcano kit."
+
+
+def test_synthesize_writes_to_out_path(tmp_path):
+    target = tmp_path / "trace-0001.wav"
+    result = synthesize("Hello there.", out_path=target)
+    assert result["audio_path"] == str(target) and target.is_file()
+
+
+def test_synthesize_keeps_whole_sentences_that_fit():
+    # Fake voice: 0.4 s per word. Ten words is 4 s; adding the second sentence would pass 5 s.
+    sentence = "one two three four five six seven eight nine ten."
+    result = synthesize(f"{sentence} {sentence} {sentence}", max_seconds=5)
+    assert result["spoken_text"] == sentence
+    assert result["duration_s"] <= 5
+    assert result["warnings"] == ["Spoken summary shortened to fit 5 s"]
+
+
+def test_synthesize_trims_a_first_sentence_that_is_too_long():
+    words = " ".join(f"w{i}" for i in range(20))  # 8 s with the fake voice
+    result = synthesize(words + ".", max_seconds=5)
+    assert result["duration_s"] <= 5
+    assert result["spoken_text"].split()[0] == "w0"
+    assert len(result["spoken_text"].split()) < 20
+    assert result["warnings"]
+
+
+def test_synthesize_rejects_text_with_nothing_to_say():
+    with pytest.raises(ValueError, match="empty"):
+        synthesize("** - `` **")
+
+
+def test_unknown_tts_provider_is_a_clear_error(monkeypatch):
+    monkeypatch.setenv("TTS_PROVIDER", "nope")
+    with pytest.raises(ValueError, match="TTS_PROVIDER"):
+        synthesize("Hello.")
+
+
+def test_piper_without_voice_files_explains_how_to_get_them(monkeypatch, tmp_path):
+    monkeypatch.setenv("TTS_PROVIDER", "piper")
+    monkeypatch.setenv("VOICE_MODEL_DIR", str(tmp_path / "no-voices"))
+    with pytest.raises(TTSError, match="download_voice_models.sh"):
+        synthesize("Hello.")
+
+
+# --- real models (opt-in) ----------------------------------------------------------
+
+
+@pytest.mark.skipif(os.environ.get("VOICE_LIVE") != "1", reason="set VOICE_LIVE=1 to run the real models")
+def test_live_round_trip_piper_then_whisper(monkeypatch, tmp_path):
+    monkeypatch.setenv("TTS_PROVIDER", "piper")
+    monkeypatch.setenv("ASR_PROVIDER", "faster-whisper")
+    spoken = synthesize("My top pick is the volcano science kit for a nine year old.", out_path=tmp_path / "a.wav")
+    assert 1 < spoken["duration_s"] < 15
+    heard = transcribe(spoken["audio_path"])["text"].lower()
+    for word in ("top pick", "volcano", "science kit"):
+        assert word in heard, heard
