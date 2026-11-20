@@ -39,7 +39,7 @@ The write-up for a piece of work ships in the same pull request as the code, and
 
 | Rule | Detail |
 |---|---|
-| Who | One required reviewer per PR: the owner of the nearest issue that depends on this PR's issue (the first consumer of its output), not the author. If the author is the only consumer, the owner of the nearest issue this one depends on; if there is none, Teammate5. Name the reviewer in the PR description and request them with `gh pr edit <number> --add-reviewer <handle>`. Others may comment; only one approval is needed |
+| Who | One required reviewer per PR: the owner of the nearest issue that depends on this PR's issue (the first consumer of its output), not the author. If the author is the only consumer, the owner of the nearest issue this one depends on; otherwise the backup named in the issue's Reviewer line. Name the reviewer in the PR description and request them with `gh pr edit <number> --add-reviewer <handle>`. Others may comment; only one approval is needed. The issue's `Reviewer:` line names the reviewer; request that person when you open the pull request. |
 | Check | Matches the contract; no secrets; it runs; comments in English; deliverable paths exist |
 | Skip | Naming preferences and style nitpicks |
 | Time | Answer a review request within a day if you can; this is a norm, not a merge trigger. Nothing is merged on silence: if a review is stuck, ping the reviewer in the team chat, and if it is still stuck at the next live check (11-23, 11-28, 11-30, or 12-01), the team picks another reviewer. |
