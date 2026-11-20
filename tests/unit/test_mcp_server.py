@@ -6,6 +6,7 @@ import pytest
 from voice_aisle_agent.mcp_server import calllog
 from voice_aisle_agent.mcp_server.server import Backend, execute_tool, fixture_backends, load_backends
 from voice_aisle_agent.mcp_server.tools import fixture_backends as fx
+from voice_aisle_agent.mcp_server.tools.rag_filters import applied_rag_filters
 
 
 @pytest.fixture(autouse=True)
@@ -49,7 +50,7 @@ def test_unknown_backend_mode_is_rejected():
 
 
 def test_fixture_filters_exclude_flagged_and_respect_price_and_age():
-    filters = fx.applied_rag_filters({"max_price": 15, "child_age_years": 5})
+    filters = applied_rag_filters({"max_price": 15, "child_age_years": 5})
     response = fx.rag_search({"query": "toy", "top_k": 20, "filters": {"max_price": 15, "child_age_years": 5}})
     assert response["applied_filters"] == filters
     for r in response["results"]:

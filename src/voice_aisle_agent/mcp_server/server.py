@@ -14,7 +14,7 @@ What the server guarantees for every call:
    (calllog.py).
 
 Backends are chosen with MCP_BACKEND: `fixtures` serves the invented products in fixtures/ and needs no
-data, index, or key.
+data, index, or key; `real` uses products.parquet and the vector index (B1) and the search API (B2).
 """
 from __future__ import annotations
 
@@ -54,7 +54,21 @@ def fixture_backends() -> dict[str, Backend]:
     return {"rag.search": Backend("fixtures", fx.rag_search), "web.search": Backend("fixtures", fx.web_search)}
 
 
-BACKEND_FACTORIES: dict[str, Callable[[], dict[str, Backend]]] = {"fixtures": fixture_backends}
+def real_backends() -> dict[str, Backend]:
+    """rag.search on the real index (B1). web.search stays on fixtures until B2 lands."""
+    from .tools.rag_search import RagSearch
+
+    backends = fixture_backends()
+    rag = RagSearch()
+    backends["rag.search"] = Backend(rag.source, rag)
+    logger.warning("web.search has no real backend yet (issue B2); serving fixtures")
+    return backends
+
+
+BACKEND_FACTORIES: dict[str, Callable[[], dict[str, Backend]]] = {
+    "fixtures": fixture_backends,
+    "real": real_backends,
+}
 
 
 def load_backends(mode: str | None = None) -> dict[str, Backend]:
@@ -176,6 +190,9 @@ async def serve_stdio(server: Server) -> None:
 
 
 def main() -> None:
+    # faiss and torch each ship their own OpenMP runtime; on macOS two runtimes in one process
+    # segfault on the first multi-threaded call. One query embedding needs one thread anyway.
+    os.environ.setdefault("OMP_NUM_THREADS", "1")
     logging.basicConfig(
         stream=sys.stderr,  # stdout is the protocol channel on stdio
         level=os.environ.get("MCP_LOG_LEVEL", "INFO").upper(),
