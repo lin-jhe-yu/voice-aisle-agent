@@ -1,0 +1,219 @@
+"""Tests for the A11 Streamlit skeleton: trace helpers, and one smoke run of the page per fixture."""
+import json
+from pathlib import Path
+
+import pytest
+
+from voice_aisle_agent.ui import app
+
+ROOT = Path(__file__).resolve().parents[2]
+TRACE_PATH = ROOT / "fixtures" / "agent_trace.json"
+FOLLOWUP_PATH = ROOT / "fixtures" / "agent_trace_followup.json"
+APP_FILE = ROOT / "src" / "voice_aisle_agent" / "ui" / "app.py"
+
+
+@pytest.fixture
+def trace():
+    return app.load_trace(TRACE_PATH)
+
+
+@pytest.fixture
+def followup():
+    return app.load_trace(FOLLOWUP_PATH)
+
+
+# --- loading ---------------------------------------------------------------
+
+
+def test_load_trace_reads_both_fixtures(trace, followup):
+    assert trace["trace_id"] and followup["trace_id"]
+
+
+def test_load_trace_reports_missing_fields(tmp_path):
+    bad = tmp_path / "trace.json"
+    bad.write_text(json.dumps({"trace_id": "t"}), encoding="utf-8")
+    with pytest.raises(ValueError, match="missing fields: conversation_id"):
+        app.load_trace(bad)
+
+
+def test_load_trace_reports_missing_file(tmp_path):
+    with pytest.raises(ValueError, match="not found"):
+        app.load_trace(tmp_path / "nope.json")
+
+
+def test_load_trace_reports_bad_json(tmp_path):
+    bad = tmp_path / "trace.json"
+    bad.write_text("{not json", encoding="utf-8")
+    with pytest.raises(ValueError, match="not valid JSON"):
+        app.load_trace(bad)
+
+
+def test_list_trace_files_puts_default_first():
+    files = app.list_trace_files()
+    assert files[0].name == "agent_trace.json"
+    assert {"agent_trace.json", "agent_trace_followup.json"} <= {f.name for f in files}
+
+
+# --- transcript and steps ----------------------------------------------------
+
+
+def test_transcript_shows_asr_segments_for_audio(trace):
+    view = app.transcript_view(trace)
+    assert view["modality"] == "audio"
+    assert len(view["segments"]) == len(trace["input"]["asr"]["segments"])
+    assert view["segments"][0].startswith("[0.0s - 3.1s]")
+
+
+def test_transcript_for_typed_input_has_no_segments(followup):
+    view = app.transcript_view(followup)
+    assert view["modality"] == "text"
+    assert view["segments"] == [] and view["language"] is None
+
+
+def test_step_rows_follow_execution_order(trace):
+    rows = app.step_rows(trace)
+    assert [r["Node"] for r in rows] == [s["node"] for s in sorted(trace["steps"], key=lambda s: s["index"])]
+
+
+def test_step_rows_list_tools_prompts_and_guards(trace):
+    by_node = {r["Node"]: r for r in app.step_rows(trace)}
+    assert by_node["retriever"]["Tools"] == "rag.search, web.search"
+    assert by_node["router"]["Prompt"] == "prompts/router.md v0.1"
+    assert by_node["guard_in"]["Guard"] == "ALLOW"
+    assert by_node["guard_in"]["LLM tokens"] == "-"
+
+
+def test_tool_call_rows_keep_request_and_result_ids(trace):
+    retriever = next(s for s in trace["steps"] if s["node"] == "retriever")
+    rows = app.tool_call_rows(retriever)
+    assert rows[0]["Tool"] == "rag.search"
+    assert json.loads(rows[0]["Arguments"]) == retriever["tool_calls"][0]["arguments"]
+    assert rows[0]["Result ids"] == ", ".join(retriever["tool_calls"][0]["result_ids"])
+
+
+# --- comparison table and citations ----------------------------------------
+
+
+def test_comparison_columns_match_the_agreed_table(trace):
+    rows = app.comparison_rows(trace)
+    assert list(rows[0]) == [
+        "Product",
+        "Price",
+        "Recommended age",
+        "Pieces",
+        "Price per piece",
+        "Brand",
+        "Source",
+        "Citations",
+    ]
+
+
+def test_comparison_shows_unknown_instead_of_inventing_values(trace):
+    item = dict(trace["answer"]["comparison_table"][0])
+    item.update(price=None, min_age_years=None, piece_count=None, price_per_piece=None, brand=None)
+    row = app.comparison_rows({"answer": {"comparison_table": [item]}})[0]
+    for column in ("Price", "Recommended age", "Pieces", "Price per piece", "Brand"):
+        assert row[column] == "unknown"
+
+
+def test_comparison_formats_values_and_keeps_citations(trace):
+    row = app.comparison_rows(trace)[0]
+    source = trace["answer"]["comparison_table"][0]
+    assert row["Price"] == f"${source['price']:,.2f}"
+    assert row["Recommended age"] == f"{int(source['min_age_years'])}+ years"
+    assert row["Citations"] == ", ".join(source["citation_ids"])
+    assert all(isinstance(v, str) for r in app.comparison_rows(trace) for v in r.values())
+
+
+def test_citations_use_doc_id_for_private_and_url_for_live(trace):
+    rows = app.citation_rows(trace)
+    for row, citation in zip(rows, trace["answer"]["citations"]):
+        assert row["type"] == citation["type"]
+        assert row["ref"] == (citation["doc_id"] if citation["type"] == "private" else citation["url"])
+
+
+# --- audio -------------------------------------------------------------------
+
+
+def test_resolve_audio_without_tts(followup):
+    path, reason = app.resolve_audio(followup)
+    assert path is None and "text-only" in reason
+
+
+def test_resolve_audio_missing_file(trace, tmp_path):
+    path, reason = app.resolve_audio(trace, root=tmp_path)
+    assert path is None and "not found" in reason
+
+
+def test_resolve_audio_finds_existing_file(trace, tmp_path):
+    audio = tmp_path / trace["tts"]["audio_ref"]
+    audio.parent.mkdir(parents=True)
+    audio.write_bytes(b"RIFF")  # placeholder bytes; created in a temp folder, never committed
+    path, reason = app.resolve_audio(trace, root=tmp_path)
+    assert path == audio and reason is None
+
+
+# --- cards, timeline, and HTML safety ----------------------------------------
+
+
+def test_product_cards_match_the_comparison_table(trace):
+    cards = app.product_cards(trace)
+    table = trace["answer"]["comparison_table"]
+    assert [c["title"] for c in cards] == [item["title"] for item in table]
+    assert cards[0]["citations"] == "fx-0005, shop.example.com"
+
+
+def test_product_cards_say_unknown_for_missing_values(trace):
+    item = dict(trace["answer"]["comparison_table"][0])
+    item.update(price=None, min_age_years=None, brand=None)
+    card = app.product_cards({"answer": {"comparison_table": [item]}})[0]
+    assert (card["price"], card["age"], card["brand"]) == ("Price unknown", "Age unknown", "Brand unknown")
+
+
+def test_timeline_has_one_entry_per_step(trace):
+    html = app.timeline_html(trace)
+    assert html.count('class="va-step"') == len(trace["steps"])
+    assert "rag.search" in html and "web.search" in html
+
+
+def test_html_pieces_escape_trace_text(trace):
+    evil = '<script>alert(1)</script>'
+    view = dict(app.transcript_view(trace), text=evil)
+    assert "<script>" not in app.bubble_html(view)
+    assert "&lt;script&gt;" in app.bubble_html(view)
+    card = dict(app.product_cards(trace)[0], title=evil)
+    assert "<script>" not in app.product_card_html(card)
+    step = dict(trace["steps"][0], summary=evil)
+    assert "<script>" not in app.timeline_html({"steps": [step]})
+    assert "<script>" not in app.note_html(evil)
+
+
+def test_source_chips_link_only_web_urls():
+    rows = [
+        {"type": "live", "ref": "https://shop.example.com/p/kit", "retrieved_at": "2026-11-17T18:05:11Z"},
+        {"type": "live", "ref": "javascript:alert(1)", "retrieved_at": ""},
+        {"type": "private", "ref": "fx-0005", "retrieved_at": ""},
+    ]
+    html = app.source_chips_html(rows)
+    assert 'href="https://shop.example.com/p/kit"' in html
+    assert 'rel="noopener noreferrer"' in html
+    assert "href=\"javascript" not in html
+    assert html.count("<a ") == 1
+
+
+# --- page smoke test -----------------------------------------------------------
+
+
+@pytest.mark.parametrize("trace_name", ["agent_trace.json", "agent_trace_followup.json"])
+def test_page_renders_without_errors(trace_name):
+    testing = pytest.importorskip("streamlit.testing.v1")
+    at = testing.AppTest.from_file(str(APP_FILE), default_timeout=30).run()
+    at.selectbox[0].select(ROOT / "fixtures" / trace_name).run()
+    assert not at.exception, at.exception
+    trace = app.load_trace(ROOT / "fixtures" / trace_name)
+    html = "".join(element.proto.body for element in at.get("html"))
+    for section in ("Answer", "Spoken summary", "Recommended products", "Comparison", "Sources", "How I got here"):
+        assert f'<div class="va-section">{section}</div>' in html
+    assert trace["trace_id"] in html
+    assert html.count('class="va-card"') == len(trace["answer"]["comparison_table"])
+    assert len(at.dataframe) >= 1  # the comparison table

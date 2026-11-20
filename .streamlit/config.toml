@@ -1,0 +1,25 @@
+# Streamlit settings for the Voice Aisle UI (issue A11).
+# Streamlit reads this file from the folder it is started in; scripts/run_ui.sh starts it from the
+# repo root. Do not put secrets here (Streamlit secrets go in .streamlit/secrets.toml, never committed).
+
+[browser]
+gatherUsageStats = false
+
+[client]
+# Hide the deploy, rerun, and clear-cache developer buttons.
+toolbarMode = "viewer"
+
+[theme]
+base = "light"
+primaryColor = "#E4572E"
+backgroundColor = "#FFFBF5"
+secondaryBackgroundColor = "#F5EEE6"
+textColor = "#2B2D42"
+linkColor = "#C2410C"
+borderColor = "#EADFD3"
+dataframeBorderColor = "#EADFD3"
+dataframeHeaderBackgroundColor = "#F5EEE6"
+# System fonts only, so the demo works offline and the browser fetches nothing from font services.
+font = "Avenir Next, Segoe UI, Helvetica Neue, sans-serif"
+baseRadius = "0.9rem"
+showWidgetBorder = true

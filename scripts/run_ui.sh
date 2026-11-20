@@ -1,0 +1,21 @@
+#!/usr/bin/env bash
+# Start the Streamlit UI (issue A11). Extra arguments go to `streamlit run`, for example:
+#   scripts/run_ui.sh --server.port 8502
+set -euo pipefail
+
+cd "$(dirname "$0")/.."
+
+if [ -z "${VIRTUAL_ENV:-}" ] && [ -f .venv/bin/activate ]; then
+  # shellcheck disable=SC1091
+  . .venv/bin/activate
+fi
+
+if ! python -c "import streamlit" 2>/dev/null; then
+  echo "Streamlit is not installed in this environment ($(command -v python))." >&2
+  echo "From the repo folder run: source .venv/bin/activate && pip install -e \".[dev]\"" >&2
+  exit 1
+fi
+
+# Usage statistics are off so the app sends nothing to Streamlit.
+exec python -m streamlit run src/voice_aisle_agent/ui/app.py \
+  --browser.gatherUsageStats false "$@"

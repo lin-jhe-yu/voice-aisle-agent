@@ -13,7 +13,7 @@ mcp:
 	@echo "TODO (issue A7): start the MCP server"
 
 demo:
-	@echo "TODO (issue A11): start the Streamlit app"
+	./scripts/run_ui.sh
 
 test:
 	python -m pytest
