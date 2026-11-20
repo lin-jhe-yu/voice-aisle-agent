@@ -150,7 +150,7 @@ The budget counter is persistent: `$LOG_DIR/web_search_usage.json` (`total` and 
 - No clause on caching or on using results to evaluate AI systems was found. We still keep the cache short (180 s, in memory only, never on disk), as decision 001 decided.
 - Third-party content in results stays the responsibility of its owners. We show snippets as quotes with links, not as our facts.
 
-**Not verified yet:** no live Serper call has been made from this repo (no key on the build machine). The endpoint, header, and field names (`organic[].title/link/snippet`, optional `price`, `attributes`) follow Serper's public examples and are covered by the normalizer tests with an invented payload. The first live call should be checked against `normalize_serper` (see the PR).
+**Verified live on 2026-11-20** (one query, "Melissa & Doug wooden jigsaw puzzle price"): Serper's `/search` returns `organic[]` with `title`, `link`, `snippet`, `position`, `date`, `displayedLink`, `rating`, `ratingCount`, matching the normalizer. 9 hits came back and 6 were kept after the allow-list (melissaanddoug.com, amazon.com, target.com; ebay.com, dollargeneral.com, and schoolspecialty.com were dropped). 3 of the 6 had a USD price stated in the snippet, and the repeat call was served from the cache. Serper also returns `rating`/`ratingCount` per hit; the contract has no field for them, so they are not passed on (a possible contract change if the answerer needs live ratings).
 
 ## Files
 
