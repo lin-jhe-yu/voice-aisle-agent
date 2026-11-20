@@ -1,0 +1,524 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://voice-aisle-agent.example/schemas/trace.schema.json",
+  "title": "Agent trace",
+  "description": "One complete agent turn. Feeds the UI step panel and the ProofAgent adapter. DRAFT for issue A3.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "trace_id",
+    "conversation_id",
+    "turn_index",
+    "started_at",
+    "input",
+    "steps",
+    "answer",
+    "tts",
+    "errors"
+  ],
+  "properties": {
+    "trace_id": {
+      "type": "string"
+    },
+    "conversation_id": {
+      "type": "string"
+    },
+    "turn_index": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "started_at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "input": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "modality",
+        "text",
+        "asr",
+        "history_turns_used"
+      ],
+      "properties": {
+        "modality": {
+          "enum": [
+            "text",
+            "audio"
+          ]
+        },
+        "text": {
+          "type": "string"
+        },
+        "asr": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "additionalProperties": false,
+          "required": [
+            "text",
+            "language",
+            "latency_ms",
+            "segments"
+          ],
+          "properties": {
+            "text": {
+              "type": "string"
+            },
+            "language": {
+              "type": "string"
+            },
+            "latency_ms": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "segments": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "start",
+                  "end",
+                  "text"
+                ],
+                "properties": {
+                  "start": {
+                    "type": "number"
+                  },
+                  "end": {
+                    "type": "number"
+                  },
+                  "text": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "history_turns_used": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "How many earlier turns of this conversation the agent saw (0 for the first turn)."
+        }
+      }
+    },
+    "steps": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "index",
+          "node",
+          "started_at",
+          "latency_ms",
+          "summary",
+          "output",
+          "tool_calls",
+          "prompt",
+          "guard",
+          "llm_calls"
+        ],
+        "properties": {
+          "index": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "node": {
+            "enum": [
+              "guard_in",
+              "router",
+              "planner",
+              "retriever",
+              "answerer",
+              "critic",
+              "refusal",
+              "guard_out"
+            ],
+            "description": "refusal appears only on a blocked turn: guard_in, refusal, guard_out."
+          },
+          "started_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "latency_ms": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "summary": {
+            "type": "string",
+            "description": "One line for the UI step panel."
+          },
+          "output": {
+            "type": "object",
+            "description": "Intentionally loose in v0. Tighten per node after issues B3 to B6 are done."
+          },
+          "tool_calls": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "tool",
+                "arguments",
+                "status",
+                "cached",
+                "latency_ms",
+                "result_ids",
+                "error"
+              ],
+              "properties": {
+                "tool": {
+                  "enum": [
+                    "rag.search",
+                    "web.search"
+                  ]
+                },
+                "arguments": {
+                  "type": "object"
+                },
+                "status": {
+                  "enum": [
+                    "ok",
+                    "error"
+                  ]
+                },
+                "cached": {
+                  "type": "boolean"
+                },
+                "latency_ms": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "result_ids": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  },
+                  "description": "doc_ids for rag.search, URLs for web.search."
+                },
+                "error": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              }
+            }
+          },
+          "prompt": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "additionalProperties": false,
+            "required": [
+              "file",
+              "version"
+            ],
+            "properties": {
+              "file": {
+                "type": "string"
+              },
+              "version": {
+                "type": "string"
+              }
+            }
+          },
+          "guard": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "additionalProperties": false,
+            "required": [
+              "action",
+              "reasons"
+            ],
+            "properties": {
+              "action": {
+                "enum": [
+                  "ALLOW",
+                  "MASK",
+                  "REVIEW",
+                  "BLOCK"
+                ]
+              },
+              "reasons": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "llm_calls": {
+            "type": "array",
+            "description": "One record per model call made by this step (empty when the step makes none). Filled from LLMResponse.to_trace() of the LLM layer (issue A9).",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "provider",
+                "model_id",
+                "input_tokens",
+                "output_tokens",
+                "thinking_tokens",
+                "latency_ms",
+                "attempts",
+                "finish_reason"
+              ],
+              "properties": {
+                "provider": {
+                  "type": "string"
+                },
+                "model_id": {
+                  "type": "string",
+                  "minLength": 1,
+                  "description": "The model id the provider actually answered with."
+                },
+                "input_tokens": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "output_tokens": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "description": "All billed output tokens, thinking included."
+                },
+                "thinking_tokens": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "description": "The part of output_tokens spent on thinking."
+                },
+                "latency_ms": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "attempts": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "description": "1 means no retry."
+                },
+                "finish_reason": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
+      "description": "Always starts with guard_in and ends with guard_out. When no guard is configured, record the step with action ALLOW and the reason 'guard disabled'."
+    },
+    "answer": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "text",
+        "spoken_summary",
+        "comparison_table",
+        "citations",
+        "safety",
+        "missing_info"
+      ],
+      "properties": {
+        "text": {
+          "type": "string"
+        },
+        "spoken_summary": {
+          "type": "string",
+          "description": "About 15 seconds of speech; at most 40 words (to be confirmed with real TTS timings)."
+        },
+        "comparison_table": {
+          "type": "array",
+          "maxItems": 3,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "doc_id",
+              "title",
+              "price",
+              "min_age_years",
+              "piece_count",
+              "price_per_piece",
+              "brand",
+              "source",
+              "citation_ids"
+            ],
+            "properties": {
+              "doc_id": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "title": {
+                "type": "string"
+              },
+              "price": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "min_age_years": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "piece_count": {
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "price_per_piece": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "brand": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "source": {
+                "enum": [
+                  "private",
+                  "live",
+                  "both"
+                ]
+              },
+              "citation_ids": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "minItems": 1
+              }
+            }
+          }
+        },
+        "citations": {
+          "type": "array",
+          "items": {
+            "oneOf": [
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "type",
+                  "doc_id"
+                ],
+                "properties": {
+                  "type": {
+                    "const": "private"
+                  },
+                  "doc_id": {
+                    "type": "string"
+                  }
+                }
+              },
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "type",
+                  "url",
+                  "retrieved_at"
+                ],
+                "properties": {
+                  "type": {
+                    "const": "live"
+                  },
+                  "url": {
+                    "type": "string",
+                    "format": "uri"
+                  },
+                  "retrieved_at": {
+                    "type": "string",
+                    "format": "date-time"
+                  }
+                }
+              }
+            ]
+          }
+        },
+        "safety": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "blocked",
+            "flags"
+          ],
+          "properties": {
+            "blocked": {
+              "type": "boolean"
+            },
+            "flags": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        "missing_info": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "What the data could not provide, for example rating."
+        }
+      }
+    },
+    "tts": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "additionalProperties": false,
+      "description": "null when no speech was produced for the turn: typed input in tests and evaluation runs, or a speech failure that is listed in errors.",
+      "required": [
+        "audio_path",
+        "spoken_text",
+        "duration_s",
+        "latency_ms"
+      ],
+      "properties": {
+        "audio_path": {
+          "type": "string",
+          "pattern": "^audio_out/[A-Za-z0-9._-]+\\.wav$",
+          "description": "Relative to the repo root, always under audio_out/ (git-ignored), named <trace_id>.wav. Same value as synthesize() returns."
+        },
+        "spoken_text": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The text that was actually spoken. It is shorter than answer.spoken_summary when the speech layer had to shorten it."
+        },
+        "duration_s": {
+          "type": "number",
+          "minimum": 0
+        },
+        "latency_ms": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "errors": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    }
+  }
+}
