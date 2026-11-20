@@ -4,6 +4,8 @@
 
 Closes #
 
+Reviewer (named in the issue's Reviewer line): 
+
 ## Reviewer checklist
 
 - [ ] Matches the contract in `docs/contracts/`
