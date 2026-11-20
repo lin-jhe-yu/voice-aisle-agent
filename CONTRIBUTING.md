@@ -42,10 +42,10 @@ The write-up for a piece of work ships in the same pull request as the code, and
 | Who | One required reviewer per PR: the owner of the nearest issue that depends on this PR's issue (the first consumer of its output), not the author. If the author is the only consumer, the owner of the nearest issue this one depends on; if there is none, Teammate5. Name the reviewer in the PR description and request them with `gh pr edit <number> --add-reviewer <handle>`. Others may comment; only one approval is needed |
 | Check | Matches the contract; no secrets; it runs; comments in English; deliverable paths exist |
 | Skip | Naming preferences and style nitpicks |
-| Time | Answer a review request within a day if you can; this is a norm, not a merge trigger. Nothing is merged on silence: if a review is stuck, ping the reviewer in the team chat, and if it is still stuck at the next Monday or Thursday sync, the team picks another reviewer. |
+| Time | Answer a review request within a day if you can; this is a norm, not a merge trigger. Nothing is merged on silence: if a review is stuck, ping the reviewer in the team chat, and if it is still stuck at the next live check (11-23, 11-28, 11-30, or 12-01), the team picks another reviewer. |
 | No review needed | Documentation typos and fixture updates |
 | Review required | Any change to `docs/contracts/` needs the main consumer's explicit approval (as in the "Who" row). Every other module owner is @mentioned and may raise concerns at any time; a concern after merge becomes a `contract-change` issue. Open a `contract-change` issue first |
-| Emergency | In the last 24 hours before 2026-12-02 the author may merge first after asking for a review, and the review follows afterwards. This never applies to changes in `docs/contracts/`, which always need the main consumer's explicit approval |
+| Emergency | After the feature freeze (2026-11-29 at 23:59) only fixes are merged. The author may merge first after asking for a review, and the review follows afterwards. This never applies to changes in `docs/contracts/`, which always need the main consumer's explicit approval |
 
 ## 6. When you finish an issue
 
@@ -57,13 +57,13 @@ Take work in this order:
 4. Do stretch tasks for your own module.
 5. Add tests, docs, and prompt disclosure.
 
-Do not invent features. Put new ideas in an issue labeled `backlog-optional`; the weekly meeting decides.
+Do not invent features. Put new ideas in an issue labeled `backlog-optional`; the team decides at the next live check, or in the issue.
 
 ## 7. Limits
 
 - At most two issues In progress per person.
 - Blocked? Add the `blocked` label and say who or what you are waiting for.
-- Items labeled `backlog-optional` do not start before the 2026-11-29 gate.
+- Issues labeled `stretch` or `backlog-optional` do not start until every `must` issue is in review.
 
 ## 8. Code rules
 
@@ -81,10 +81,10 @@ Do not invent features. Put new ideas in an issue labeled `backlog-optional`; th
 
 All dates and times are America/Chicago. A `Due:` date means 23:59 Central that day.
 
-- Thursday 15:00: board review (what is Done, what is blocked, next Ready list).
-- Monday, 15 minutes: gate check; cut scope if a gate is at risk.
-- Each person leaves a one-line status on their own issue on Tuesdays.
-- Gates: 2026-11-22 (data, index, and contracts ready), 2026-11-29 (text-only end to end), 2026-12-02 (voice end to end, ProofAgent run once, features frozen). Presentation: 2026-12-09.
+- Team meeting: Thursday 2026-11-19, 3:00 pm. After that there are no weekly meetings; work is asynchronous.
+- Daily status: from 2026-11-23 to 2026-12-01, leave one line on your own issue each day.
+- Live 15-minute checks, online: Monday 11-23, Saturday 11-28, Monday 11-30, Tuesday 12-01. No meeting on Thanksgiving, 11-26.
+- Gates: 2026-11-22 (data, index, contracts, skeletons), 2026-11-27 (text-only end to end), 2026-11-29 (voice end to end, ProofAgent round 1, fixes; feature freeze at 23:59). Slides finished 2026-11-30. Presentation: Wednesday 2026-12-02.
 
 ## 10. Definition of Done
 

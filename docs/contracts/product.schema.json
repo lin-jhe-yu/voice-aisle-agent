@@ -1,0 +1,127 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://voice-aisle-agent.example/schemas/product.schema.json",
+  "title": "Product",
+  "description": "One product as stored in products.parquet and returned by rag.search. DRAFT for issue A3.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "doc_id",
+    "title",
+    "sub_category",
+    "category_path",
+    "price",
+    "price_outlier",
+    "price_missing",
+    "min_age_years",
+    "piece_count",
+    "price_per_piece",
+    "brand",
+    "rating",
+    "ingredients",
+    "features_text",
+    "asin",
+    "product_url"
+  ],
+  "properties": {
+    "doc_id": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Citation id: the dataset's Uniq Id (fixtures use an fx- prefix)."
+    },
+    "title": {
+      "type": "string",
+      "minLength": 1
+    },
+    "sub_category": {
+      "type": "string",
+      "enum": [
+        "Games & Accessories",
+        "Arts & Crafts",
+        "Learning & Education",
+        "Puzzles",
+        "Baby & Toddler Toys",
+        "Building Toys",
+        "Stuffed Animals & Plush Toys",
+        "Toy Figures & Playsets",
+        "Dolls & Accessories",
+        "Play Vehicles"
+      ],
+      "description": "Level 1 of the category path inside Toys & Games."
+    },
+    "category_path": {
+      "type": "string",
+      "description": "Full category string from the dataset."
+    },
+    "price": {
+      "type": [
+        "number",
+        "null"
+      ],
+      "minimum": 0,
+      "description": "Selling Price in USD, null when missing."
+    },
+    "price_outlier": {
+      "type": "boolean",
+      "description": "True when price > 200 or price < 1."
+    },
+    "price_missing": {
+      "type": "boolean",
+      "description": "True when price is null."
+    },
+    "min_age_years": {
+      "type": [
+        "number",
+        "null"
+      ],
+      "minimum": 0,
+      "maximum": 18,
+      "description": "Minimum recommended age in years (months converted), null when unknown."
+    },
+    "piece_count": {
+      "type": [
+        "integer",
+        "null"
+      ],
+      "minimum": 1
+    },
+    "price_per_piece": {
+      "type": [
+        "number",
+        "null"
+      ],
+      "minimum": 0,
+      "description": "round(price / piece_count, 2) when both exist, else null."
+    },
+    "brand": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "description": "Extracted from the title; null means unknown."
+    },
+    "rating": {
+      "type": "null",
+      "description": "Always null: the dataset has no ratings."
+    },
+    "ingredients": {
+      "type": "null",
+      "description": "Always null: the dataset has no ingredients."
+    },
+    "features_text": {
+      "type": "string",
+      "description": "About Product with the fixed boilerplate sentence removed."
+    },
+    "asin": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "pattern": "^[A-Z0-9]{10}$"
+    },
+    "product_url": {
+      "type": "string",
+      "format": "uri"
+    }
+  }
+}

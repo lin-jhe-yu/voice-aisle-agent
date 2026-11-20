@@ -23,7 +23,7 @@ Flow: Voice -> ASR -> LangGraph agents (Router -> Planner -> Retriever -> Answer
 - Safety is rule-based on recommended age and small parts; the data has almost no safety warnings.
 - Architecture: one installable package `src/voice_aisle_agent/`; the agent reaches both tools through an MCP client; MCP transport is stdio by default (the agent starts the server as a subprocess), HTTP optional; prompts live in `prompts/*.md` and are read at runtime; JSON Schema contracts in `docs/contracts/` are checked by tests in `tests/contracts/`; one shared `trace` structure feeds the UI step panel and the ProofAgent adapter (`eval/adapter.py`).
 - Time zone America/Chicago (CST, UTC-6). A `Due:` date means 23:59 Central that day.
-- Schedule: feature freeze 2026-12-02, presentation 2026-12-09. Gate: text-only end to end by 2026-11-29. Optional items (reranker, streaming ASR/TTS, `reviews.parquet`, UI polish) wait until after that gate.
+- Schedule: feature freeze 2026-11-29 at 23:59, slides finished 2026-11-30, presentation 2026-12-02; gates 2026-11-22 (data, index, contracts, skeletons), 2026-11-27 (text-only end to end), 2026-11-29 (voice end to end, ProofAgent round 1, fixes, freeze). Optional items (reranker, streaming ASR/TTS, `reviews.parquet`, UI polish) are cut or wait until every `must` issue is in review.
 - Reuse code from earlier course assignments (secure RAG agent with LangGraph and ProofAgent; offline speech-to-speech) where it fits the contracts.
 
 ## Hard rules

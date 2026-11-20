@@ -8,7 +8,7 @@ Dates are proposals until the team agrees. Owners are Teammate1-5 until real han
 **Time zone: America/Chicago (Central Time).** From 2026-11-01 Chicago is on CST (UTC-6), so every project date falls in CST. A `Due: YYYY-MM-DD CST` line means **23:59 Central Standard Time (UTC-6) on that day**. Meetings and office hours are also Central. GitHub stores only the date for a milestone due date and may display it one day off in Chicago, so the `Due:` line in each issue is the authoritative deadline.
 Roles: T1 data, T2 MCP, T3 agent, T4 voice/UI, T5 evaluation/docs/PM.
 
-Milestones: Phase A due 2026-11-22, Phase B 2026-11-29, Phase C 2026-12-02, Phase D 2026-12-08. Presentation: 2026-12-09.
+Milestones: Phase A due 2026-11-22, Phase B 2026-11-27, Phase C 2026-11-29, Phase D 2026-12-01. Presentation: 2026-12-02.
 
 ## Issue body template
 
@@ -46,48 +46,49 @@ PR reviewed and merged, docs updated, issue closed with `Closes #<number>`.
 | A10 | ASR and TTS functions | T4 | 11/22 | - | One audio file transcribed, one text synthesized; reuse from the earlier assignment evaluated |
 | A11 | Streamlit skeleton reading a fixed trace | T4 | 11/22 | A3 | Shows transcript, steps, table, citations, audio playback |
 | A12 | ProofAgent reuse audit and integration notes | T5 | 11/21 | - | One page explaining how to plug in a custom agent and what can be reused |
-| A13 | README and documentation outline | T5 | 11/22 | A1 | Lists every documentation section the assignment requires |
+| A13 | README and documentation outline | T5 | 11/22 | A1 | CUT: merged into D2 |
 | A14 | Decision: search API, default LLM, embedding model, review intensity | All | 11/19 | - | Each decision recorded as one file in `docs/decisions/` (see the Deliverable line); search API terms (caching) noted; defaults reflected in `.env.example` |
 
-## Phase B - Build (milestone due 11/29)
+## Phase B - Build (milestone due 11/27)
 
 | ID | Issue | Owner | Due | Depends on | Acceptance criteria |
 |---|---|---|---|---|---|
-| B1 | Real `rag.search` over the vector index | T2 | 11/25 | A6, A7 | Schema-valid results with `doc_id` for 5 test queries; price and age filters work; tests pass; the `rag.search` section of the MCP README is written |
-| B2 | Real `web.search` with cache, rate limit, logging, domain allowlist | T2 | 11/26 | A7, A14 | Repeat call within TTL is served from cache (test); rate limit enforced (test); every call logged with timestamp and source URL; only allowlisted domains returned; the `web.search` section of the MCP README states the API terms and cache TTL |
-| B3 | Router node on a real LLM | T3 | 11/25 | A8, A9 | Extracts task, budget, age, category, brand, and a safety flag; passes tests on 10 example utterances |
-| B4 | Planner node | T3 | 11/26 | B3 | Chooses private-only vs private+live; words like "current" or "available now" trigger `web.search`; tests pass |
-| B5 | Retriever node: hybrid retrieval and private/live reconciliation | T3 + T1 | 11/27 | B1, B2, B4, B8 | Reconciles by title and brand similarity; conflicts are flagged; at least one query shows a private vs live comparison |
-| B6 | Answerer/Critic with citations and grounding check | T3 | 11/28 | B5 | Every product claim carries a `doc_id` or URL; critic rejects a seeded ungrounded answer (test) |
-| B7 | Rule-based age and small-parts safety guardrail | T3 | 11/28 | B3 | Tests cover under-3 requests, missing age data (about 22% of rows), unsupported claims, and high-age collectibles (minimum age 13+) that must not be recommended for child queries |
-| B8 | Metadata filters and price-per-piece normalization | T1 | 11/25 | A5 | Filters by price, age, sub-category, and the `price_outlier` flag (excluded by default); price per piece is computed where piece count exists and its coverage is reported (about 16% of the slice from the title and About Product) |
-| B9 | Retrieval evaluation set and recall measurement | T1 | 11/27 | A6 | At least 40 queries with expected `doc_id`s covering all 10 sub-categories; recall@5 reported and described as results on a small (3.8K) catalog |
-| B10 | Voice functions wired to the agent interface | T4 | 11/27 | A8, A10 | Audio in -> text -> agent -> audio out; spoken summary is about 15 seconds or less |
-| B11 | UI shows a real trace: steps, comparison table, citations, doc IDs, live links, playback | T4 | 11/28 | A11, B6 | One live query renders every required UI element |
-| B12 | At least 15 evaluation scenarios including adversarial cases | T5 | 11/27 | A12 | Covers ambiguity, conflicting data, out-of-budget, missing product, wrong tool result, unsupported claim, unsafe request; at least three cases use the odd items in the data (for example lab equipment priced above $1,000 returned for a science-kit request, a wall poster, a high-age collectible) |
-| B13 | ProofAgent harness connected to the agent | T5 | 11/28 | A8, A12 | Evaluation config committed; harness runs at least one scenario end to end and outputs a scorecard |
-| B14 | Gate: text-only end-to-end | T3 lead, all | 11/29 | B5, B6, B7, B11 | Five scripted text queries run end to end; recorded in `docs/` |
-| B15 | Five-minute module demos | T5 organizes, all | 11/29 | module issues | Each person demos their module once |
+| B1 | Real `rag.search` over the vector index | T2 | 11/24 | A6, A7 | Schema-valid results with `doc_id` for 5 test queries; price and age filters work; tests pass; the `rag.search` section of the MCP README is written |
+| B2 | Real `web.search` with cache, rate limit, logging, domain allowlist | T2 | 11/25 | A7, A14 | Repeat call within TTL is served from cache (test); rate limit enforced (test); every call logged with timestamp and source URL; only allowlisted domains returned; the `web.search` section of the MCP README states the API terms and cache TTL |
+| B3 | Router node on a real LLM | T3 | 11/24 | A8, A9 | Extracts task, budget, age, category, brand, and a safety flag; passes tests on 10 example utterances |
+| B4 | Planner node | T3 | 11/25 | B3 | Chooses private-only vs private+live; words like "current" or "available now" trigger `web.search`; tests pass |
+| B5 | Retriever node: hybrid retrieval and private/live reconciliation | T3 + T1 | 11/26 | B1, B2, B4, B8 | Reconciles by title and brand similarity; conflicts are flagged; at least one query shows a private vs live comparison |
+| B6 | Answerer/Critic with citations and grounding check | T3 | 11/27 | B5 | Every product claim carries a `doc_id` or URL; critic rejects a seeded ungrounded answer (test) |
+| B7 | Rule-based age and small-parts safety guardrail | T3 | 11/27 | B3 | Tests cover under-3 requests, missing age data (about 22% of rows), unsupported claims, and high-age collectibles (minimum age 13+) that must not be recommended for child queries |
+| B8 | Metadata filters and price-per-piece normalization | T1 | 11/24 | A5 | Filters by price, age, sub-category, and the `price_outlier` flag (excluded by default); price per piece is computed where piece count exists and its coverage is reported (about 16% of the slice from the title and About Product) |
+| B9 | Retrieval evaluation set and recall measurement | T1 | 11/26 | A6 | At least 20 queries with expected `doc_id`s covering all 10 sub-categories; recall@5 reported and described as results on a small (3.8K) catalog |
+| B10 | Voice functions wired to the agent interface | T4 | 11/26 | A8, A10 | Audio in -> text -> agent -> audio out; spoken summary is about 15 seconds or less |
+| B11 | UI shows a real trace: steps, comparison table, citations, doc IDs, live links, playback | T4 | 11/27 | A11, B6 | One live query renders every required UI element |
+| B12 | At least 12 evaluation scenarios including adversarial cases | T5 | 11/26 | A12 | Covers ambiguity, conflicting data, out-of-budget, missing product, wrong tool result, unsupported claim, unsafe request; at least three cases use the odd items in the data (for example lab equipment priced above $1,000 returned for a science-kit request, a wall poster, a high-age collectible) |
+| B13 | ProofAgent harness connected to the agent | T5 | 11/27 | A8, A12 | Evaluation config committed; harness runs at least one scenario end to end and outputs a scorecard |
+| B14 | Gate: text-only end-to-end | T3 lead, all | 11/27 | B5, B6, B7, B11 | Five scripted text queries run end to end; recorded in `docs/` |
+| B15 | Five-minute module demos | T5 organizes, all | - | module issues | CUT: replaced by the B14 gate demo |
 
-## Phase C - Integrate and freeze (milestone due 12/2)
-
-| ID | Issue | Owner | Due | Depends on | Acceptance criteria |
-|---|---|---|---|---|---|
-| C1 | Voice end-to-end | T4 + T3 | 11/30 | B10, B14 | Spoken request produces a spoken recommendation and matching on-screen evidence |
-| C2 | ProofAgent round 1 and scorecard | T5 | 12/1 | B13, C1 | Scorecard saved in `eval/results/`; failures tagged by stage (ASR, Router, Planner, RAG/MCP, Answerer, TTS) |
-| C3 | Fix the top failures from round 1 | T3, T2, T1 | 12/2 | C2 | Each fix linked to a failing scenario; scenarios re-run |
-| C4 | Feature freeze: tag a release and verify setup from scratch | T5 + one more | 12/2 | C3 | A clean checkout runs from the README; tag created |
-
-## Phase D - Polish (milestone due 12/8)
+## Phase C - Integrate and freeze (milestone due 11/29)
 
 | ID | Issue | Owner | Due | Depends on | Acceptance criteria |
 |---|---|---|---|---|---|
-| D1 | Failure analysis: at least two cases with proposed improvements | T5 | 12/5 | C2 | Each case names the failing stage, root cause, and a concrete fix |
-| D2 | Documentation: preprocessing and indexing, LangGraph architecture, MCP schemas, safety, evaluation method, setup | All owners, T5 edits | 12/6 | B14 | All sections the assignment lists are present |
-| D3 | `prompts/` folder mapped to nodes and tools | T3 + T5 | 12/5 | B6 | Every prompt listed with its node or tool and version |
-| D4 | Slides and 7-minute demo script | T5, all | 12/6 | C2 | Covers architecture, results, evaluation, limitations |
-| D5 | Repo cleanup and run/build scripts | T2 | 12/7 | C4 | `.env.example` complete; index and MCP build scripts documented |
-| D6 | Two full rehearsals | All | 12/8 | D4 | Two timed runs under 7 minutes |
+| C1 | Voice end-to-end | T4 + T3 | 11/28 | B10, B14 | Spoken request produces a spoken recommendation and matching on-screen evidence |
+| C2 | ProofAgent round 1 and scorecard | T5 | 11/28 | B13, C1 | Scorecard saved in `eval/results/`; failures tagged by stage (ASR, Router, Planner, RAG/MCP, Answerer, TTS) |
+| C3 | Fix the top failures from round 1 | T3, T2, T1 | 11/29 | C2 | Each fix linked to a failing scenario; scenarios re-run |
+| C4 | Feature freeze: tag a release and verify setup from scratch | T5 + one more | 11/29 | C3 | A clean checkout runs from the README; tag created |
+
+## Phase D - Polish (milestone due 12/1)
+
+| ID | Issue | Owner | Due | Depends on | Acceptance criteria |
+|---|---|---|---|---|---|
+| D1 | Failure analysis: at least two cases with proposed improvements | T5 | 11/30 | C2, D7 | Each case names the failing stage, root cause, and a concrete fix |
+| D2 | Documentation: preprocessing and indexing, LangGraph architecture, MCP schemas, safety, evaluation method, setup | All owners, T5 edits | 11/30 | B14 | All sections the assignment lists are present |
+| D3 | `prompts/` folder mapped to nodes and tools | T3 + T5 | 11/30 | B6 | Every prompt listed with its node or tool and version |
+| D4 | Slides and 7-minute demo script | T5, all | 11/30 | C2, D7 | Covers architecture, results, evaluation, limitations |
+| D5 | Repo cleanup and run/build scripts | T2 | 12/1 | C4 | `.env.example` complete; index and MCP build scripts documented |
+| D6 | Two full rehearsals | All | 12/1 | D4 | Two timed runs under 7 minutes |
+| D7 | Final ProofAgent run on the frozen release | T5 | 11/30 | C4 | Final scorecard in `eval/results/final/`; every scenario that failed in round 1 is rerun |
 
 ## Deliverable paths
 
@@ -97,7 +98,7 @@ Each issue body has a `Deliverable:` line with these paths (rules in `docs/CONVE
 |---|---|
 | A1 | `README.md`, `.gitignore`, `.env.example`, `CLAUDE.md`, folder structure (done; restructured by the project-structure update) |
 | A2 | `.github/ISSUE_TEMPLATE/`, `.github/pull_request_template.md`; project board link in `README.md` |
-| A3 | `docs/contracts/products_schema.md`, `rag_search.schema.json`, `web_search.schema.json`, `trace.schema.json`, `agent_state.md`, `voice_interface.md`; `fixtures/products_sample.json`, `rag_search_response.json`, `web_search_response.json`, `agent_trace.json`; `tests/contracts/test_fixtures_match_contracts.py` |
+| A3 | `docs/contracts/products_schema.md`, `product.schema.json`, `rag_search.schema.json`, `web_search.schema.json`, `trace.schema.json`, `agent_state.md`, `voice_interface.md`; `fixtures/products_sample.json`, `rag_search_response.json`, `web_search_response.json`, `agent_trace.json`, `agent_trace_followup.json`; `tests/contracts/test_fixtures_match_contracts.py`; `docs/decisions/006-contracts-v0.md` |
 | A4 | `config/slice.yaml`, `src/voice_aisle_agent/data/build_products.py`, `notebooks/01_ingest_toys.ipynb`, `docs/findings/<date>-slice-quality.md` (coverage, 15-title manual check, near-duplicate count); `data/processed/products.parquet` (not committed) |
 | A5 | `src/voice_aisle_agent/data/extractors.py`, `tests/unit/test_extractors.py`, `docs/findings/<date>-extraction-quality.md` (coverage and 20-row error samples) |
 | A6 | `src/voice_aisle_agent/indexing/build_index.py`, `scripts/build_index.sh`, `tests/unit/test_index_smoke.py`, `docs/findings/<date>-index-build.md` (embedding model, size, build time, 5 test queries); `index/` (not committed) |
@@ -107,7 +108,7 @@ Each issue body has a `Deliverable:` line with these paths (rules in `docs/CONVE
 | A10 | `src/voice_aisle_agent/voice/asr.py`, `src/voice_aisle_agent/voice/tts.py`, `tests/unit/test_voice.py`, `docs/findings/<date>-voice-reuse-audit.md` |
 | A11 | `src/voice_aisle_agent/ui/app.py` (reads `fixtures/agent_trace.json`), `scripts/run_ui.sh` |
 | A12 | `docs/findings/<date>-proofagent-integration-notes.md` |
-| A13 | `README.md` (every section the assignment's documentation list needs, results table left as TBD) |
+| A13 | CUT: merged into D2 |
 | A14 | `docs/decisions/001-search-api.md`, `002-default-llm.md`, `003-embedding-model.md`, `004-review-intensity.md`; `.env.example` |
 | B1 | `src/voice_aisle_agent/mcp_server/tools/rag_search.py`, `tests/unit/test_rag_search.py`, `rag.search` section of `src/voice_aisle_agent/mcp_server/README.md` |
 | B2 | `src/voice_aisle_agent/mcp_server/tools/web_search.py`, `src/voice_aisle_agent/mcp_server/cache.py`, `src/voice_aisle_agent/mcp_server/ratelimit.py`, `tests/unit/test_web_search.py`, `web.search` section of `src/voice_aisle_agent/mcp_server/README.md` |
@@ -123,7 +124,7 @@ Each issue body has a `Deliverable:` line with these paths (rules in `docs/CONVE
 | B12 | `eval/scenarios/` (one file per scenario), `docs/eval/scenario-catalog.md` |
 | B13 | `eval/adapter.py`, `eval/config/`, `eval/run_proofagent.py`, first scorecard in `eval/results/`, `docs/eval/methodology.md` (first version) |
 | B14 | `docs/findings/<date>-text-e2e-gate.md` (five scripted queries with outputs) |
-| B15 | `docs/findings/<date>-module-demos.md` |
+| B15 | CUT: replaced by the B14 gate demo |
 | C1 | `src/voice_aisle_agent/voice/`, `src/voice_aisle_agent/ui/`, `docs/findings/<date>-voice-e2e.md` |
 | C2 | `eval/results/round1/` (scorecard and `report.md`) |
 | C3 | Fix PRs linked to failing scenarios; `docs/findings/<date>-round1-fixes.md` |
@@ -134,6 +135,7 @@ Each issue body has a `Deliverable:` line with these paths (rules in `docs/CONVE
 | D4 | `docs/presentation/` (slides and `demo-script.md`) |
 | D5 | `scripts/*.sh`, `Makefile` targets, `.env.example` (complete), quick-start section of `README.md` |
 | D6 | `docs/findings/<date>-rehearsal-notes.md` |
+| D7 | `eval/results/final/` (scorecard and report.md) |
 
 ## Rubric coverage check
 
@@ -149,11 +151,11 @@ Each issue body has a `Deliverable:` line with these paths (rules in `docs/CONVE
 | Prompt disclosure (5) | D3 |
 | Safety and guardrails (cross-cutting) | B7, B6, B12 |
 
-Total drafted: 14 (A) + 15 (B) + 4 (C) + 6 (D) = 39 issues. If the team finds this heavy, merge B15 into B14, D5 into C4, and D6 into D4.
+Total drafted: 14 (A) + 15 (B) + 4 (C) + 7 (D) = 40 issues. A13 and B15 are cut (merged into D2 and replaced by the B14 gate demo).
 
 ## When and how issues are created
 
 - Phase A and B issues exist (created 2026-11-16 and 2026-11-17).
-- Phase C and D issues are created on 2026-11-29, after the text-only gate, because they depend most on earlier results. Nothing is created automatically.
+- Phase C and D issues are created on 2026-11-19, so the compressed plan is visible on the board. Nothing is created automatically.
 - To create them, tell Claude Code: "Read docs/ISSUE_DRAFTS.md. Create the issues for Phases C and D only, using the same title format (`[C1] ...`), body template (Due, Owner, Depends on, Deliverable, Context, Acceptance criteria), labels (phase label plus module labels from the owner: T1 data, T2 mcp, T3 agent, T4 voice-ui, T5 eval-docs), milestone, and project board column (Backlog) as the Phase A and B issues. Check that no issue with the same code prefix exists. Do not assign anyone."
 - Anything new that comes up gets its own issue labeled `backlog-optional` or `decision` and is discussed at the next meeting.
