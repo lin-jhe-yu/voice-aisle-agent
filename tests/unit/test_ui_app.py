@@ -1,5 +1,6 @@
 """Tests for the A11 Streamlit skeleton: trace helpers, and one smoke run of the page per fixture."""
 import json
+from html import escape
 from pathlib import Path
 
 import pytest
@@ -9,6 +10,7 @@ from voice_aisle_agent.ui import app
 ROOT = Path(__file__).resolve().parents[2]
 TRACE_PATH = ROOT / "fixtures" / "agent_trace.json"
 FOLLOWUP_PATH = ROOT / "fixtures" / "agent_trace_followup.json"
+BLOCKED_PATH = ROOT / "fixtures" / "agent_trace_blocked.json"
 APP_FILE = ROOT / "src" / "voice_aisle_agent" / "ui" / "app.py"
 
 
@@ -22,11 +24,16 @@ def followup():
     return app.load_trace(FOLLOWUP_PATH)
 
 
+@pytest.fixture
+def blocked():
+    return app.load_trace(BLOCKED_PATH)
+
+
 # --- loading ---------------------------------------------------------------
 
 
-def test_load_trace_reads_both_fixtures(trace, followup):
-    assert trace["trace_id"] and followup["trace_id"]
+def test_load_trace_reads_every_fixture(trace, followup, blocked):
+    assert trace["trace_id"] and followup["trace_id"] and blocked["trace_id"]
 
 
 def test_load_trace_reports_missing_fields(tmp_path):
@@ -51,7 +58,9 @@ def test_load_trace_reports_bad_json(tmp_path):
 def test_list_trace_files_puts_default_first():
     files = app.list_trace_files()
     assert files[0].name == "agent_trace.json"
-    assert {"agent_trace.json", "agent_trace_followup.json"} <= {f.name for f in files}
+    assert {"agent_trace.json", "agent_trace_followup.json", "agent_trace_blocked.json"} <= {
+        f.name for f in files
+    }
 
 
 # --- transcript and steps ----------------------------------------------------
@@ -146,11 +155,46 @@ def test_resolve_audio_missing_file(trace, tmp_path):
 
 
 def test_resolve_audio_finds_existing_file(trace, tmp_path):
-    audio = tmp_path / trace["tts"]["audio_ref"]
+    audio = tmp_path / trace["tts"]["audio_path"]
     audio.parent.mkdir(parents=True)
     audio.write_bytes(b"RIFF")  # placeholder bytes; created in a temp folder, never committed
     path, reason = app.resolve_audio(trace, root=tmp_path)
     assert path == audio and reason is None
+
+
+def test_spoken_view_shows_what_was_actually_spoken(trace):
+    view = app.spoken_view(trace)
+    assert view["text"] == trace["tts"]["spoken_text"]
+    assert view["spoken"] and not view["shortened"]
+
+
+def test_spoken_view_flags_shortened_speech(trace):
+    shortened = dict(trace, tts=dict(trace["tts"], spoken_text="I found three science kits."))
+    view = app.spoken_view(shortened)
+    assert view["text"] == "I found three science kits."
+    assert view["shortened"] and view["summary"] == trace["answer"]["spoken_summary"]
+
+
+def test_spoken_view_without_tts_uses_the_summary(followup):
+    view = app.spoken_view(followup)
+    assert view["text"] == followup["answer"]["spoken_summary"]
+    assert not view["spoken"] and not view["shortened"]
+
+
+# --- blocked turn ------------------------------------------------------------
+
+
+def test_block_reasons_come_from_the_blocking_guard(blocked, trace):
+    guard_in = next(s for s in blocked["steps"] if s["node"] == "guard_in")
+    assert app.block_reasons(blocked) == guard_in["guard"]["reasons"]
+    assert app.block_reasons(trace) == []
+
+
+def test_timeline_marks_the_refusal_step(blocked):
+    html = app.timeline_html(blocked)
+    assert html.count('class="va-step"') == 3
+    assert "va-dot-refusal" in html
+    assert "va-guard-BLOCK" in html
 
 
 # --- cards, timeline, and HTML safety ----------------------------------------
@@ -204,16 +248,35 @@ def test_source_chips_link_only_web_urls():
 # --- page smoke test -----------------------------------------------------------
 
 
-@pytest.mark.parametrize("trace_name", ["agent_trace.json", "agent_trace_followup.json"])
-def test_page_renders_without_errors(trace_name):
+def _render_page(trace_name):
     testing = pytest.importorskip("streamlit.testing.v1")
     at = testing.AppTest.from_file(str(APP_FILE), default_timeout=30).run()
     at.selectbox[0].select(ROOT / "fixtures" / trace_name).run()
     assert not at.exception, at.exception
+    return at, "".join(element.proto.body for element in at.get("html"))
+
+
+# Every trace the picker offers, so a new fixture is covered without editing this list.
+@pytest.mark.parametrize("trace_name", [p.name for p in app.list_trace_files()])
+def test_page_renders_without_errors(trace_name):
+    at, html = _render_page(trace_name)
     trace = app.load_trace(ROOT / "fixtures" / trace_name)
-    html = "".join(element.proto.body for element in at.get("html"))
-    for section in ("Answer", "Spoken summary", "Recommended products", "Comparison", "Sources", "How I got here"):
+    for section in ("Answer", "Spoken summary", "Recommended products", "Sources", "How I got here"):
         assert f'<div class="va-section">{section}</div>' in html
     assert trace["trace_id"] in html
     assert html.count('class="va-card"') == len(trace["answer"]["comparison_table"])
-    assert len(at.dataframe) >= 1  # the comparison table
+    if trace["answer"]["comparison_table"]:
+        assert '<div class="va-section">Comparison</div>' in html
+        assert len(at.dataframe) >= 1  # the comparison table
+    if trace["tts"]:
+        assert escape(trace["tts"]["spoken_text"]) in html
+
+
+def test_page_shows_the_blocked_turn(blocked):
+    _, html = _render_page(BLOCKED_PATH.name)
+    assert "This request was blocked by the safety check." in html
+    for reason in app.block_reasons(blocked):
+        assert escape(reason) in html
+    assert "No products: the request was blocked." in html
+    assert '<div class="va-section">Comparison</div>' not in html
+    assert "va-dot-refusal" in html

@@ -218,17 +218,47 @@ def resolve_audio(trace: dict[str, Any], root: Path = REPO_ROOT) -> tuple[Path |
     """Find the spoken answer on disk.
 
     Returns (path, None) when the file exists, or (None, reason) when there is nothing to play.
-    Audio files are never committed, so a fixture's `audio_ref` usually points to a missing file.
+    `tts.audio_path` is relative to the repo root, under audio_out/ (git-ignored). Audio files are
+    never committed, so a fixture's `audio_path` usually points to a missing file.
     """
     tts = trace.get("tts")
     if not tts:
         return None, "No spoken answer in this trace (text-only turn)."
-    path = Path(tts["audio_ref"])
+    path = Path(tts["audio_path"])
     if not path.is_absolute():
         path = root / path
     if not path.is_file():
-        return None, f"Audio file {tts['audio_ref']} not found. It appears once TTS (A10) writes it."
+        return None, f"Audio file {tts['audio_path']} not found. It appears once TTS (A10) writes it."
     return path, None
+
+
+def spoken_view(trace: dict[str, Any]) -> dict[str, Any]:
+    """What the voice said, and whether the speech layer shortened the spoken summary.
+
+    `tts.spoken_text` is the text that was actually spoken. It is shorter than
+    `answer.spoken_summary` when the speech had to fit the time limit. Without speech (`tts` is
+    null) the page shows the spoken summary and says that nothing was spoken.
+    """
+    summary = trace["answer"]["spoken_summary"]
+    tts = trace.get("tts")
+    if not tts:
+        return {"text": summary, "spoken": False, "shortened": False, "summary": summary}
+    return {
+        "text": tts["spoken_text"],
+        "spoken": True,
+        "shortened": tts["spoken_text"] != summary,
+        "summary": summary,
+    }
+
+
+def block_reasons(trace: dict[str, Any]) -> list[str]:
+    """The reasons of every guard that returned BLOCK, in step order."""
+    reasons = []
+    for step in sorted(trace["steps"], key=lambda s: s["index"]):
+        guard = step.get("guard")
+        if guard and guard["action"] == "BLOCK":
+            reasons.extend(guard["reasons"])
+    return reasons
 
 
 def product_cards(trace: dict[str, Any]) -> list[dict[str, str]]:
@@ -335,7 +365,14 @@ def timeline_html(trace: dict[str, Any]) -> str:
         if step.get("guard"):
             action = step["guard"]["action"]
             tags.append(f'<span class="va-tag va-guard-{_e(action)}">{_e(action)}</span>')
-        kind = "guard" if step["node"].startswith("guard") else "tool" if step["tool_calls"] else "llm"
+        if step["node"].startswith("guard"):
+            kind = "guard"
+        elif step["node"] == "refusal":
+            kind = "refusal"
+        elif step["tool_calls"]:
+            kind = "tool"
+        else:
+            kind = "llm"
         items.append(
             f'<div class="va-step"><span class="va-dot va-dot-{kind}"></span>'
             f'<div class="va-step-head"><span class="va-step-node">{_e(step["node"])}</span>'
@@ -394,6 +431,7 @@ header[data-testid="stHeader"] { background: transparent; }
 .va-dot-llm { background: #E4572E; }
 .va-dot-tool { background: #0F766E; }
 .va-dot-guard { background: #B8B0A6; }
+.va-dot-refusal { background: #B91C1C; }
 .va-step-head { display: flex; justify-content: space-between; align-items: baseline; }
 .va-step-node { font-weight: 700; font-size: .92rem; }
 .va-step-ms { color: #8A8FA3; font-size: .78rem; font-variant-numeric: tabular-nums; }
@@ -463,6 +501,8 @@ def _render_conversation(st, trace: dict[str, Any]) -> None:
     st.html(section_html("Answer"))
     if answer["safety"]["blocked"]:
         st.html(note_html("This request was blocked by the safety check.", "danger"))
+        for reason in block_reasons(trace):
+            st.html(note_html(reason, "danger"))
     for flag in answer["safety"]["flags"]:
         st.html(note_html(f"Safety: {flag}", "warn"))
     st.html(f'<div class="va-answer">{_e(answer["text"])}</div>')
@@ -472,7 +512,10 @@ def _render_conversation(st, trace: dict[str, Any]) -> None:
         st.html(note_html("Not in the data: " + ", ".join(answer["missing_info"])))
 
     st.html(section_html("Spoken summary"))
-    st.html(f'<div class="va-spoken">&ldquo;{_e(answer["spoken_summary"])}&rdquo;</div>')
+    spoken = spoken_view(trace)
+    st.html(f'<div class="va-spoken">&ldquo;{_e(spoken["text"])}&rdquo;</div>')
+    if spoken["shortened"]:
+        st.html(note_html("Shortened for speech. Full spoken summary: " + spoken["summary"], "warn"))
     audio_path, reason = resolve_audio(trace)
     if audio_path:
         st.audio(str(audio_path))
@@ -486,7 +529,10 @@ def _render_products(st, trace: dict[str, Any]) -> None:
     cards = product_cards(trace)
     st.html(section_html("Recommended products"))
     if not cards:
-        st.html(note_html("No products to compare in this turn."))
+        if trace["answer"]["safety"]["blocked"]:
+            st.html(note_html("No products: the request was blocked."))
+        else:
+            st.html(note_html("No products to compare in this turn."))
         return
     per_row = 4
     for start in range(0, len(cards), per_row):
