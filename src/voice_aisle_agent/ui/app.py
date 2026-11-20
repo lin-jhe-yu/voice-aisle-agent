@@ -476,7 +476,8 @@ def _render_conversation(st, trace: dict[str, Any]) -> None:
     audio_path, reason = resolve_audio(trace)
     if audio_path:
         st.audio(str(audio_path))
-        st.caption(f"{trace['tts']['duration_s']:.1f} s, synthesized in {trace['tts']['latency_ms']} ms")
+        # The player shows the file's real length; the trace's duration_s could disagree with it.
+        st.caption(f"Synthesized in {trace['tts']['latency_ms']} ms")
     else:
         st.html(note_html(reason))
 
