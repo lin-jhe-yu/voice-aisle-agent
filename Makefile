@@ -4,7 +4,7 @@ setup:
 	python -m pip install -e ".[dev]"
 
 data:
-	@echo "TODO (issue A4): build products.parquet from the dataset"
+	python -m voice_aisle_agent.data.build_products --download
 
 index:
 	@echo "TODO (issue A6): build the vector index"
