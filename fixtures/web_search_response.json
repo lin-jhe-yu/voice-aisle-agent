@@ -1,0 +1,36 @@
+{
+  "request": {
+    "query": "Brightwood Volcano Science Kit price availability",
+    "max_results": 2,
+    "domains": [
+      "shop.example.com",
+      "toys.example.org"
+    ]
+  },
+  "response": {
+    "request_id": "req-web-0001",
+    "provider": "example-provider",
+    "cached": false,
+    "results": [
+      {
+        "title": "Brightwood Volcano Science Kit | Example Shop",
+        "url": "https://shop.example.com/p/brightwood-volcano-kit",
+        "snippet": "Build and erupt your own volcano. Ages 8 and up. In stock.",
+        "price": 23.99,
+        "availability": "in_stock",
+        "source_domain": "shop.example.com",
+        "retrieved_at": "2026-11-17T18:05:11Z"
+      },
+      {
+        "title": "Volcano Science Kit by Brightwood",
+        "url": "https://toys.example.org/items/volcano-kit",
+        "snippet": "Hands-on volcano kit for young scientists.",
+        "price": null,
+        "availability": "unknown",
+        "source_domain": "toys.example.org",
+        "retrieved_at": "2026-11-17T18:05:11Z"
+      }
+    ],
+    "latency_ms": 612
+  }
+}

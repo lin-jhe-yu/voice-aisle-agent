@@ -1,0 +1,204 @@
+"""Contract tests: fixtures must match the schemas in docs/contracts/, and the trace must be internally consistent.
+
+Needs the dev dependency `jsonschema>=4.18` (it brings the `referencing` package).
+"""
+import json
+from pathlib import Path
+
+import jsonschema
+import pytest
+from referencing import Registry, Resource
+
+ROOT = Path(__file__).resolve().parents[2]
+CONTRACTS = ROOT / "docs" / "contracts"
+FIXTURES = ROOT / "fixtures"
+
+MAX_SPOKEN_WORDS = 40  # about 15 seconds at 150-160 words per minute; confirm with real TTS timings
+
+
+def load(path: Path):
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+SCHEMAS = {p.name: load(p) for p in CONTRACTS.glob("*.schema.json")}
+REGISTRY = Registry().with_resources(
+    [(schema["$id"], Resource.from_contents(schema)) for schema in SCHEMAS.values()]
+)
+
+
+def validator(schema_file: str, definition: str | None = None) -> jsonschema.Draft202012Validator:
+    """Validator for a whole schema file, or for one entry of its $defs (request or response)."""
+    ref = SCHEMAS[schema_file]["$id"] + (f"#/$defs/{definition}" if definition else "")
+    return jsonschema.Draft202012Validator({"$ref": ref}, registry=REGISTRY)
+
+
+PRODUCTS = load(FIXTURES / "products_sample.json")
+RAG = load(FIXTURES / "rag_search_response.json")
+WEB = load(FIXTURES / "web_search_response.json")
+TRACE = load(FIXTURES / "agent_trace.json")
+FOLLOWUP = load(FIXTURES / "agent_trace_followup.json")
+TRACES = [TRACE, FOLLOWUP]
+TRACE_IDS = [t["trace_id"] for t in TRACES]
+
+
+# ---- schema validation -------------------------------------------------------------------
+
+@pytest.mark.parametrize("product", PRODUCTS, ids=[p["doc_id"] for p in PRODUCTS])
+def test_each_product_matches_the_product_schema(product):
+    validator("product.schema.json").validate(product)
+
+
+def test_rag_search_request_and_response_match():
+    validator("rag_search.schema.json", "request").validate(RAG["request"])
+    validator("rag_search.schema.json", "response").validate(RAG["response"])
+
+
+def test_web_search_request_and_response_match():
+    validator("web_search.schema.json", "request").validate(WEB["request"])
+    validator("web_search.schema.json", "response").validate(WEB["response"])
+
+
+@pytest.mark.parametrize("trace", TRACES, ids=TRACE_IDS)
+def test_trace_matches_the_trace_schema(trace):
+    validator("trace.schema.json").validate(trace)
+
+
+# ---- product rules -------------------------------------------------------------------
+
+def test_product_ids_are_unique():
+    ids = [p["doc_id"] for p in PRODUCTS]
+    assert len(ids) == len(set(ids))
+
+
+@pytest.mark.parametrize("product", PRODUCTS, ids=[p["doc_id"] for p in PRODUCTS])
+def test_flags_and_derived_fields_follow_the_rules(product):
+    price = product["price"]
+    assert product["price_missing"] == (price is None)
+    expected_outlier = price is not None and (price > 200 or price < 1)
+    assert product["price_outlier"] == expected_outlier
+    if price is not None and product["piece_count"]:
+        assert product["price_per_piece"] == round(price / product["piece_count"], 2)
+    else:
+        assert product["price_per_piece"] is None
+
+
+def test_fixtures_cover_the_required_cases():
+    assert len({p["sub_category"] for p in PRODUCTS}) >= 5
+    assert any(p["price_outlier"] for p in PRODUCTS)
+    assert any(p["min_age_years"] is None for p in PRODUCTS)
+    assert any(p["price_missing"] for p in PRODUCTS)
+
+
+# ---- tool response rules -------------------------------------------------------------
+
+def test_rag_results_are_known_products_and_respect_the_filters():
+    known = {p["doc_id"]: p for p in PRODUCTS}
+    filters = RAG["response"]["applied_filters"]
+    assert RAG["response"]["count"] == len(RAG["response"]["results"])
+    for result in RAG["response"]["results"]:
+        assert result["doc_id"] == result["product"]["doc_id"]
+        assert result["product"] == known[result["doc_id"]]
+        assert result["product"]["price"] <= filters["max_price"]
+        assert result["product"]["min_age_years"] <= filters["child_age_years"]
+        assert not result["product"]["price_outlier"] and not result["product"]["price_missing"]
+
+
+# ---- trace consistency (nothing is cited without evidence) --------------------------------
+
+def _tool_result_ids(trace: dict, tool: str) -> set[str]:
+    return {
+        rid
+        for step in trace["steps"]
+        for call in step["tool_calls"]
+        if call["tool"] == tool and call["status"] == "ok"
+        for rid in call["result_ids"]
+    }
+
+
+@pytest.mark.parametrize("trace", TRACES, ids=TRACE_IDS)
+def test_spoken_summary_is_short_enough(trace):
+    assert len(trace["answer"]["spoken_summary"].split()) <= MAX_SPOKEN_WORDS
+
+
+@pytest.mark.parametrize("trace", TRACES, ids=TRACE_IDS)
+def test_every_citation_points_to_something_that_was_retrieved(trace):
+    private_ids = _tool_result_ids(trace, "rag.search")
+    live_urls = _tool_result_ids(trace, "web.search")
+    for citation in trace["answer"]["citations"]:
+        if citation["type"] == "private":
+            assert citation["doc_id"] in private_ids
+        else:
+            assert citation["url"] in live_urls
+
+
+@pytest.mark.parametrize("trace", TRACES, ids=TRACE_IDS)
+def test_every_table_row_is_cited_and_its_citations_exist(trace):
+    cited = {c.get("doc_id") or c.get("url") for c in trace["answer"]["citations"]}
+    for row in trace["answer"]["comparison_table"]:
+        assert set(row["citation_ids"]) <= cited
+        if row["doc_id"] is not None:
+            assert row["doc_id"] in _tool_result_ids(trace, "rag.search")
+
+
+@pytest.mark.parametrize("trace", TRACES, ids=TRACE_IDS)
+def test_steps_are_in_order_and_the_rating_gap_is_reported(trace):
+    assert [s["index"] for s in trace["steps"]] == list(range(len(trace["steps"])))
+    assert "rating" in trace["answer"]["missing_info"]
+
+
+# ---- decisions agreed for v0 (see docs/decisions/006-contracts-v0.md) ----------------------
+
+@pytest.mark.parametrize("trace", TRACES, ids=TRACE_IDS)
+def test_guard_steps_are_always_first_and_last(trace):
+    nodes = [step["node"] for step in trace["steps"]]
+    assert nodes[0] == "guard_in" and nodes[-1] == "guard_out"
+    for step in trace["steps"]:
+        if step["node"] in ("guard_in", "guard_out"):
+            assert step["guard"] is not None
+
+
+def test_a_private_versus_live_price_conflict_shows_the_live_price_and_cites_both():
+    retriever = next(s for s in TRACE["steps"] if s["node"] == "retriever")
+    reconciled = {r["doc_id"]: r for r in retriever["output"]["reconciled"]}
+    assert any(r["conflict"] for r in reconciled.values())  # the fixture must show a conflict
+    for row in TRACE["answer"]["comparison_table"]:
+        if row["source"] == "both":
+            item = reconciled[row["doc_id"]]
+            if item["conflict"]:
+                assert row["price"] == item["live_price"]
+                assert len(row["citation_ids"]) >= 2
+
+
+def test_the_follow_up_turn_keeps_the_conversation_and_inherits_constraints():
+    assert FOLLOWUP["conversation_id"] == TRACE["conversation_id"]
+    assert FOLLOWUP["turn_index"] == TRACE["turn_index"] + 1
+    assert FOLLOWUP["input"]["history_turns_used"] >= 1
+    first = next(s for s in TRACE["steps"] if s["node"] == "router")["output"]["constraints"]
+    second_out = next(s for s in FOLLOWUP["steps"] if s["node"] == "router")["output"]
+    assert second_out["constraints"] == first
+    assert second_out["inherited_from_turn"] == TRACE["turn_index"]
+
+
+# ---- model calls are recorded (see docs/decisions/006-contracts-v0.md, point 9) ------------
+
+@pytest.mark.parametrize("trace", TRACES, ids=TRACE_IDS)
+def test_a_step_with_a_prompt_records_model_calls_and_others_do_not(trace):
+    for step in trace["steps"]:
+        has_prompt = step["prompt"] is not None
+        assert has_prompt == bool(step["llm_calls"]), f"{step['node']}: prompt and llm_calls disagree"
+
+
+@pytest.mark.parametrize("trace", TRACES, ids=TRACE_IDS)
+def test_model_call_records_are_consistent(trace):
+    for step in trace["steps"]:
+        for call in step["llm_calls"]:
+            assert call["thinking_tokens"] <= call["output_tokens"]
+            assert call["model_id"]
+            assert call["latency_ms"] <= step["latency_ms"], "a call cannot take longer than its step"
+
+
+@pytest.mark.parametrize("trace", TRACES, ids=TRACE_IDS)
+def test_guard_and_tool_only_steps_make_no_model_calls_here(trace):
+    for step in trace["steps"]:
+        if step["node"] in ("guard_in", "guard_out"):
+            assert step["llm_calls"] == []

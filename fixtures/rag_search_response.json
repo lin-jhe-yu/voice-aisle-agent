@@ -1,0 +1,96 @@
+{
+  "request": {
+    "query": "science kit for a 9 year old",
+    "top_k": 3,
+    "filters": {
+      "max_price": 30,
+      "child_age_years": 9,
+      "sub_categories": [
+        "Learning & Education"
+      ]
+    }
+  },
+  "response": {
+    "request_id": "req-rag-0001",
+    "results": [
+      {
+        "doc_id": "fx-0005",
+        "score": 0.82,
+        "product": {
+          "doc_id": "fx-0005",
+          "title": "Brightwood Volcano Science Kit",
+          "sub_category": "Learning & Education",
+          "category_path": "Toys & Games | Learning & Education | Science Kits & Toys",
+          "price": 22.49,
+          "price_outlier": false,
+          "price_missing": false,
+          "min_age_years": 8,
+          "piece_count": null,
+          "price_per_piece": null,
+          "brand": "Brightwood",
+          "rating": null,
+          "ingredients": null,
+          "features_text": "Build and erupt your own volcano. Includes clay, baking soda packets, and guide.",
+          "asin": "FX00050000",
+          "product_url": "https://shop.example.com/dp/FX0005"
+        }
+      },
+      {
+        "doc_id": "fx-0007",
+        "score": 0.79,
+        "product": {
+          "doc_id": "fx-0007",
+          "title": "EcoPlanet Chemistry Starter Set",
+          "sub_category": "Learning & Education",
+          "category_path": "Toys & Games | Learning & Education | Science Kits & Toys",
+          "price": 29.5,
+          "price_outlier": false,
+          "price_missing": false,
+          "min_age_years": 9,
+          "piece_count": null,
+          "price_per_piece": null,
+          "brand": "EcoPlanet",
+          "rating": null,
+          "ingredients": null,
+          "features_text": "Twelve safe experiments with color-changing liquids and test tubes.",
+          "asin": "FX00070000",
+          "product_url": "https://shop.example.com/dp/FX0007"
+        }
+      },
+      {
+        "doc_id": "fx-0008",
+        "score": 0.74,
+        "product": {
+          "doc_id": "fx-0008",
+          "title": "Starfield Planetarium Projector Set",
+          "sub_category": "Learning & Education",
+          "category_path": "Toys & Games | Learning & Education | Science Kits & Toys",
+          "price": 29.99,
+          "price_outlier": false,
+          "price_missing": false,
+          "min_age_years": 8,
+          "piece_count": null,
+          "price_per_piece": null,
+          "brand": "Starfield",
+          "rating": null,
+          "ingredients": null,
+          "features_text": "Projects constellations on the ceiling. Includes 3 discs and a star guide.",
+          "asin": "FX00080000",
+          "product_url": "https://shop.example.com/dp/FX0008"
+        }
+      }
+    ],
+    "applied_filters": {
+      "max_price": 30,
+      "min_price": null,
+      "child_age_years": 9,
+      "exclude_unknown_age": false,
+      "sub_categories": [
+        "Learning & Education"
+      ],
+      "include_flagged": false
+    },
+    "count": 3,
+    "latency_ms": 41
+  }
+}
