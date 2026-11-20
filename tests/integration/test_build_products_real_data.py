@@ -2,7 +2,6 @@
 
 The numbers come from docs/EDA_SUMMARY.md and were reproduced by notebooks/00_eda_amazon_2020.ipynb.
 """
-import glob
 from pathlib import Path
 
 import pandas as pd
@@ -11,14 +10,24 @@ import pytest
 from voice_aisle_agent.data import build_products as bp
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-CSV_FILES = glob.glob(str(REPO_ROOT / "data" / "raw" / "*.csv"))
-pytestmark = pytest.mark.skipif(not CSV_FILES, reason="no CSV in data/raw (run make data)")
+
+
+def _raw_csv() -> Path | None:
+    """The same file the build reads (build_products.find_raw_csv), or None when there is none."""
+    try:
+        return bp.find_raw_csv(REPO_ROOT / "data" / "raw")
+    except FileNotFoundError:
+        return None
+
+
+RAW_CSV = _raw_csv()
+pytestmark = pytest.mark.skipif(RAW_CSV is None, reason="no CSV in data/raw (run make data)")
 
 
 @pytest.fixture(scope="module")
 def products():
     config = bp.load_config(REPO_ROOT / "config" / "slice.yaml")
-    return bp.build_products(pd.read_csv(CSV_FILES[0], low_memory=False), config), config
+    return bp.build_products(pd.read_csv(RAW_CSV, low_memory=False), config), config
 
 
 def test_slice_size_and_sub_categories(products):

@@ -18,6 +18,7 @@ SHIPPING_TEXT = (
     [
         ("$1,299.99", 1299.99), ("$12.49", 12.49), ("$.99", 0.99), ("$ 7.50", 7.5),
         ("$9.99 - $14.99", 9.99), ("$24.99 $24.99", 24.99), ("$9.99 $ 9 . 99", 9.99), ("$4.47 - $24.47", 4.47),
+        ("$ 9 . 99", 9.99), ("$ 9 . 99 $9.99", 9.99),  # the spaced form appears as the second copy in the data
         ("12", None), ("see price", None), ("", None), (None, None), (float("nan"), None),
         # text that is not a price, found in the real data: the old parser turned these into $4, $8, and $5
         ("from 4 sellers", None), ("from 8 sellers", None), ("Total price:", None), ("Currently unavailable.", None),
@@ -69,6 +70,25 @@ def test_age_from_text_is_a_second_opinion_only():
     assert ex.min_age_years_from_text("Best for ages 5 to 10") == 5.0
     assert ex.min_age_years_from_text("A soft plush bear") is None
     assert ex.min_age_years_from_text(None, "Ages 6+") == 6.0  # first text with a clear age wins
+
+
+@pytest.mark.parametrize(
+    "text,expected",
+    [
+        ("Ages 6-18 months", 0.5),            # the unit after a range applies to its lower end
+        ("for ages 3 to 36 months", 0.25),
+        ("Ages 18 months+", 1.5),
+        ("Suitable for 18 months and up", 1.5),
+        ("Great for 6+ months", 0.5),
+        ("Ages 3 - 5 Years", 3.0),
+        ("Ages 4 years and up", 4.0),
+        ("ages 5 to 10", 5.0),                # no unit means years
+        ("Ages 3 more fun", None),            # "mo" inside a word is not a unit, and "Ages 3" alone is not clear
+    ],
+)
+def test_age_from_text_reads_month_units(text, expected):
+    got = ex.min_age_years_from_text(text)
+    assert got == expected if expected is None else math.isclose(got, expected)
 
 
 # ---- piece count -----------------------------------------------------------------------
@@ -126,23 +146,61 @@ TITLES = (
 @pytest.fixture
 def brands():
     return ex.learn_brand_prefixes(
-        TITLES, min_count=5, max_words=3, extend_ratio=0.8,
+        TITLES, min_count=5,
         single_word_brands=["LEGO", "Alex"], skip_first_words=["The"], aliases={"B toys": "B. toys"},
     )
 
 
-def test_a_complete_two_word_brand_survives_when_most_titles_share_a_third_word():
+def test_a_learned_two_word_brand_is_not_extended_by_product_words():
     titles = ["Green Toys Dump Truck"] * 5 + ["Green Toys Boat"]
-    table = ex.learn_brand_prefixes(titles, min_count=5, max_words=3, extend_ratio=0.8)
-    assert ex.extract_brand("Green Toys Big Truck", table) == "Green Toys"        # the parent is kept
-    assert ex.extract_brand("Green Toys Dump Truck", table) == "Green Toys Dump"  # the longer match wins first
+    table = ex.learn_brand_prefixes(titles, min_count=5)
+    assert ex.extract_brand("Green Toys Big Truck", table) == "Green Toys"
+    assert ex.extract_brand("Green Toys Dump Truck", table) == "Green Toys"   # not "Green Toys Dump"
+    titles = ["Hot Wheels Monster Truck A"] * 9 + ["Hot Wheels Car"]
+    assert ex.extract_brand("Hot Wheels Monster Truck B", ex.learn_brand_prefixes(titles)) == "Hot Wheels"
 
 
 def test_an_incomplete_name_ending_in_a_connector_is_not_kept():
     titles = ["Melissa & Doug Puzzle"] * 6 + ["Melissa & Dolls Kit"]
-    table = ex.learn_brand_prefixes(titles, min_count=5, max_words=3, extend_ratio=0.8)
+    table = ex.learn_brand_prefixes(titles, min_count=5)
     assert ex.extract_brand("Melissa & Doug Blocks", table) == "Melissa & Doug"
     assert ex.extract_brand("Melissa & Dolls Kit", table) is None   # "Melissa &" alone is not a brand
+
+
+def test_a_connector_phrase_is_completed_even_when_titles_disagree():
+    titles = ["Melissa & Doug A"] * 6 + ["Melissa & Dolls"] * 4
+    table = ex.learn_brand_prefixes(titles, min_count=5)
+    assert "melissa &" not in table
+    assert ex.extract_brand("Melissa & Doug B", table) == "Melissa & Doug"
+    assert ex.extract_brand("Melissa & Dolls x", table) is None
+
+
+def test_a_listed_single_word_survives_its_product_lines():
+    titles = ["LEGO City Fire Truck"] * 8 + ["LEGO Technic Car"] * 2
+    table = ex.learn_brand_prefixes(titles, min_count=5, single_word_brands=["LEGO"])
+    assert table == {"lego": "LEGO"}
+    assert ex.extract_brand("LEGO Technic Car", table) == "LEGO"
+    assert ex.extract_brand("LEGO City Fire Truck", table) == "LEGO"
+
+
+def test_numbers_and_generic_words_are_not_brands():
+    titles = ["1000 Piece Jigsaw Puzzle A"] * 3 + ["1000 Piece Puzzle B"] * 3 + ["Wooden Puzzle X"] * 5
+    table = ex.learn_brand_prefixes(titles, min_count=5, skip_first_words=["Wooden"])
+    assert table == {}
+    assert ex.extract_brand("1000 Piece Puzzle C", table) is None
+    assert ex.extract_brand("Wooden Puzzle X", table) is None
+    assert ex.learn_brand_prefixes(["3B Scientific Model"] * 5, min_count=5) == {"3b scientific": "3B Scientific"}
+
+
+def test_multi_word_brands_are_taken_as_listed():
+    titles = ["My Little Pony Rainbow Dash"] * 2 + ["My Little Kitchen"] * 5 + ["Late for the Sky Monopoly"]
+    table = ex.learn_brand_prefixes(
+        titles, min_count=5, skip_first_words=["My"], multi_word_brands=["My Little Pony", "Late for the Sky"]
+    )
+    assert ex.extract_brand("My Little Pony Fluttershy", table) == "My Little Pony"
+    assert ex.extract_brand("My Little Kitchen", table) is None       # "My" is skipped, so "My Little" is not learned
+    assert ex.extract_brand("Late for the Sky Bingo", table) == "Late for the Sky"
+    assert "jc toys" not in ex.learn_brand_prefixes(titles, multi_word_brands=["JC Toys"])  # no title starts with it
 
 
 def test_a_phrase_is_extended_while_titles_agree(brands):
@@ -152,6 +210,7 @@ def test_a_phrase_is_extended_while_titles_agree(brands):
 
 def test_a_listed_single_word_ignores_case_and_keeps_product_lines_out(brands):
     assert ex.extract_brand("LEGO Friends Heartlake", brands) == "LEGO"      # "LEGO City" does not replace "LEGO"
+    assert ex.extract_brand("Lego Technic Car", brands) == "LEGO"
     assert ex.extract_brand("lego something", brands) == "LEGO"
     assert ex.extract_brand("ALEX Toys Paint", brands) == ex.extract_brand("Alex Jr Beads", brands)  # one brand, one spelling
 
