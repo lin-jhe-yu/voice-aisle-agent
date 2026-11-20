@@ -7,8 +7,8 @@ Can one script build a single vector collection from the configured slice, how b
 
 ## Method
 
-- `make index` (which runs `scripts/build_index.sh --test-queries`) on `data/processed/products.parquet` built by `make data` from PR #38 (3,765 rows; products file SHA-256 `b22142c5…a000`).
-- Model `BAAI/bge-small-en-v1.5` (decision 003) through sentence-transformers 6.2.0 on CPU: a cloud Linux machine with 2 vCPUs, no GPU. A laptop is likely faster; this time is an upper bound for a small machine, not a laptop measurement.
+- `make index` (which runs `scripts/build_index.sh --test-queries`) on `data/processed/products.parquet` built by `make data` from PR #38 (3,765 rows; products file SHA-256 `bf93686b…6fc4`, after the A5 fixes of #61). A rebuild after those fixes and the transformers pin gave the same five rankings (136.8 s).
+- Model `BAAI/bge-small-en-v1.5` (decision 003) through sentence-transformers 6.2.0 (with transformers pinned to 5.22.1) on CPU: a cloud Linux machine with 2 vCPUs, no GPU. A laptop is likely faster; this time is an upper bound for a small machine, not a laptop measurement.
 - Store: FAISS 1.15.1 `IndexFlatIP` (exact search) over L2-normalized vectors, so the inner product is the cosine similarity.
 - Five test queries (`TEST_QUERIES` in `build_index.py`), top 5 each, no filters. Each names the sub-category a sensible result should come from. This is a sanity check; recall is measured in B9.
 
