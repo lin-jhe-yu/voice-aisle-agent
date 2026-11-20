@@ -136,8 +136,10 @@
               "retriever",
               "answerer",
               "critic",
+              "refusal",
               "guard_out"
-            ]
+            ],
+            "description": "refusal appears only on a blocked turn: guard_in, refusal, guard_out."
           },
           "started_at": {
             "type": "string",
@@ -484,14 +486,23 @@
         "null"
       ],
       "additionalProperties": false,
+      "description": "null when no speech was produced for the turn: typed input in tests and evaluation runs, or a speech failure that is listed in errors.",
       "required": [
-        "audio_ref",
+        "audio_path",
+        "spoken_text",
         "duration_s",
         "latency_ms"
       ],
       "properties": {
-        "audio_ref": {
-          "type": "string"
+        "audio_path": {
+          "type": "string",
+          "pattern": "^audio_out/[A-Za-z0-9._-]+\\.wav$",
+          "description": "Relative to the repo root, always under audio_out/ (git-ignored), named <trace_id>.wav. Same value as synthesize() returns."
+        },
+        "spoken_text": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The text that was actually spoken. It is shorter than answer.spoken_summary when the speech layer had to shorten it."
         },
         "duration_s": {
           "type": "number",
