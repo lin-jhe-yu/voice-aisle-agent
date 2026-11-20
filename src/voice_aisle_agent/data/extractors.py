@@ -19,9 +19,19 @@ from typing import Iterable, Mapping, Sequence
 PIECE_PATTERN = re.compile(r"(\d[\d,]*)\s*[- ]?(?:pieces?|pcs?)\b", re.IGNORECASE)
 ASIN_URL_PATTERN = re.compile(r"/(?:dp|gp/product)/([A-Z0-9]{10})")
 ASIN_SPEC_PATTERN = re.compile(r"ASIN\s*:\s*([A-Z0-9]{10})", re.IGNORECASE)
+_AGE_UNIT = r"((?:months?|mos?|years?|yrs?)(?![a-z]))"
 AGE_TEXT_PATTERNS = (
-    re.compile(r"\bages?\s*(\d{1,2})\s*(?:\+|\s*(?:and|&)\s*up|\s*years?\s*(?:and|&)\s*up|\s*(?:to|-)\s*\d{1,2})", re.IGNORECASE),
-    re.compile(r"\b(\d{1,2})\s*\+?\s*(?:years?|yrs?)\s*(?:and|&)\s*(?:up|older|above)|\b(\d{1,2})\s*\+\s*(?:years?|yrs?)", re.IGNORECASE),
+    # "Ages 8 and up", "Ages 6+", "ages 5 to 10", "Ages 6-18 months", "for ages 3 to 36 months", "Ages 18 months+"
+    re.compile(
+        r"\bages?\s*(\d{1,2})\s*(?:(?:-|to)\s*\d{1,2}\s*" + _AGE_UNIT + r"?|" + _AGE_UNIT
+        + r"?\s*(?:\+|(?:and|&)\s*(?:up|older|above)))",
+        re.IGNORECASE,
+    ),
+    # "3+ years", "8 years and up", "18 months and up", "6+ months"
+    re.compile(
+        r"\b(\d{1,2})\s*\+?\s*" + _AGE_UNIT + r"\s*(?:and|&)\s*(?:up|older|above)|\b(\d{1,2})\s*\+\s*" + _AGE_UNIT,
+        re.IGNORECASE,
+    ),
 )
 _MAX_PIECES = 100_000
 
@@ -30,13 +40,14 @@ def _is_missing(value) -> bool:
     return value is None or value != value  # None or NaN
 
 
-PRICE_PATTERN = re.compile(r"^\s*\$\s*(\d[\d,]*(?:\.\d+)?|\.\d+)")
+PRICE_PATTERN = re.compile(r"^\s*\$\s*(\d[\d,]*(?:\s*\.\s*\d+)?|\.\s*\d+)")
 
 
 def parse_price(value) -> float | None:
     """The amount of a price string that STARTS with a dollar sign, such as '$1,299.99' or '$.99'.
 
     For a range ('$4.47 - $24.47') or a repeated price ('$24.99 $24.99') it is the first amount.
+    Spaces inside the amount, a form seen in the data ('$ 9 . 99'), are ignored.
     Text that does not start with a dollar amount has no price: 'from 4 sellers', 'Total price:',
     'Currently unavailable.', and shipping text that mentions '$25.00' all give None. The older
     version took the first number anywhere and turned 'from 4 sellers' into $4.
@@ -44,7 +55,7 @@ def parse_price(value) -> float | None:
     if _is_missing(value):
         return None
     match = PRICE_PATTERN.match(str(value))
-    return float(match.group(1).replace(",", "")) if match else None
+    return float(re.sub(r"[\s,]", "", match.group(1))) if match else None
 
 
 def min_age_years(spec) -> float | None:
@@ -71,8 +82,9 @@ def min_age_years(spec) -> float | None:
 
 
 def min_age_years_from_text(*texts) -> float | None:
-    """Age stated in free text ('Ages 8 and up', '3+ years'); None when not clearly stated.
+    """Age stated in free text ('Ages 8 and up', '3+ years', 'Ages 6-18 months'), in years; None when not clearly stated.
 
+    The unit may follow a range ('Ages 6-18 months' is 0.5 years, not 6); without a unit the age is in years.
     Only a second opinion: on this dataset it agrees with the specification for about 78% of the
     rows that have both, so it is not used to fill the min_age_years column.
     """
@@ -82,8 +94,10 @@ def min_age_years_from_text(*texts) -> float | None:
         for pattern in AGE_TEXT_PATTERNS:
             match = pattern.search(str(text))
             if match:
-                digits = next(g for g in match.groups() if g)
-                return float(digits)
+                groups = [g for g in match.groups() if g]
+                value = float(groups[0])
+                unit = next((g.lower() for g in groups[1:] if not g.isdigit()), "years")
+                return value / 12 if unit.startswith("mo") else value
     return None
 
 
@@ -170,9 +184,8 @@ def learn_brand_prefixes(
     titles: Iterable,
     *,
     min_count: int = 5,
-    max_words: int = 3,
-    extend_ratio: float = 0.8,
     single_word_brands: Iterable[str] = (),
+    multi_word_brands: Iterable[str] = (),
     skip_first_words: Iterable[str] = (),
     aliases: Mapping[str, str] | None = None,
 ) -> dict[str, str]:
@@ -182,66 +195,65 @@ def learn_brand_prefixes(
     so ALEX and Alex are one brand and "Patrol," and "Patrol" are one word.
 
     Rules:
-    - A single first word is a brand only if it is listed in `single_word_brands` (a curated list in
-      config/slice.yaml) and starts at least `min_count` titles. Common words that begin titles of
-      several makers ("My", "School", "Green", "First") are therefore never a brand on their own.
-    - Any other brand is a two- or three-word phrase that starts at least `min_count` titles
-      ("Green Toys", "School Smart", "Hot Wheels"). Phrases beginning with a word in `skip_first_words`
-      ("The", "New") are ignored.
-    - A phrase is extended by one more word only if at least `extend_ratio` of its titles share that word
-      ("Melissa &" becomes "Melissa & Doug"). A single word or a phrase ending in "&" or "and" is then
-      replaced by the longer phrase; a complete two-word brand stays and the longer match wins first.
-      Product lines such as "LEGO Creator" never replace "LEGO".
+    - A listed single word (`single_word_brands`, curated in config/slice.yaml) that starts at least
+      `min_count` titles is a complete brand. It is never extended or dropped, so product lines
+      ("LEGO City", "LEGO Technic") never replace "LEGO". Common words that begin titles of several makers
+      ("My", "School", "Green") are deliberately not listed, so they are never a brand on their own.
+    - A listed multi-word brand (`multi_word_brands`, for names a two-word rule cannot learn, such as
+      "My Little Pony" or "Late for the Sky") is a brand whenever a title starts with it.
+    - Any other brand is a two-word phrase that starts at least `min_count` titles ("Green Toys",
+      "Hot Wheels"), unless its first word is a number ("1000 Piece"; "3B Scientific" is fine), is in `skip_first_words`
+      ("The", "Wooden"), or is a listed single word. A learned two-word brand is complete: it is not extended
+      by the next title word, so "Green Toys Dump Truck" gives "Green Toys", not "Green Toys Dump".
+    - A two-word phrase ending in a connector ("Melissa &") is never a brand itself; each three-word phrase
+      under it that starts at least `min_count` titles and does not end in a connector is ("Melissa & Doug").
     - Everything else is unknown (None).
     """
     token_lists = [_title_tokens(t) for t in titles]
-    allowed = {_norm_token(w) for w in single_word_brands}
+    listed_single = {_norm_token(w) for w in single_word_brands}
     skip = {_norm_token(w) for w in skip_first_words}
     aliases_cf = {k.casefold(): v for k, v in (aliases or {}).items()}
 
-    counts: list[Counter] = [Counter() for _ in range(max_words + 1)]
+    counts: Counter = Counter()
     surface: dict[str, Counter] = defaultdict(Counter)
     for tokens in token_lists:
-        for n in range(1, min(max_words, len(tokens)) + 1):
+        for n in range(1, min(3, len(tokens)) + 1):
             phrase = _norm_phrase(tokens[:n])
-            counts[n][phrase] += 1
+            counts[phrase] += 1
             surface[phrase][" ".join(t.strip(_EDGE_PUNCTUATION) for t in tokens[:n])] += 1
 
-    accepted: set[str] = set()
-
-    def expand(phrase: str, phrase_count: int, is_accepted: bool, depth: int) -> None:
-        if depth >= max_words:
-            return
-        children = sorted(
-            ((p, c) for p, c in counts[depth + 1].items() if p.startswith(phrase + " ") and c >= min_count),
-            key=lambda pc: -pc[1],
-        )
-        for child, child_count in children:
-            if is_accepted:
-                if child_count / phrase_count >= extend_ratio:  # the parent is almost always followed by this
-                    if " " not in phrase or phrase.split()[-1] in _CONNECTORS:
-                        accepted.discard(phrase)  # a single word or "Melissa &" is not a complete name
-                    accepted.add(child)           # a complete two-word brand stays; the longer match wins first
-                    expand(child, child_count, True, depth + 1)
-            else:
-                accepted.add(child)
-                expand(child, child_count, True, depth + 1)
-
-    for first, count in counts[1].items():
-        if count < min_count or first in skip or not first[:1].isalnum():
-            continue
-        if first in allowed:
-            accepted.add(first)
-            expand(first, count, True, 1)
-        else:
-            expand(first, count, False, 1)
+    def frequent(n: int, prefix: str = "") -> list[str]:
+        return [
+            p for p, c in counts.items()
+            if c >= min_count and len(p.split()) == n and (not prefix or p.startswith(prefix + " "))
+        ]
 
     table: dict[str, str] = {}
-    for phrase in accepted:
-        if phrase.split()[0] in skip:
-            continue
-        brand = surface[phrase].most_common(1)[0][0]
+
+    def accept(phrase: str, written: str | None = None) -> None:
+        brand = written or surface[phrase].most_common(1)[0][0]
         table[phrase] = aliases_cf.get(brand.casefold(), brand)
+
+    for first in frequent(1):
+        if first in listed_single:
+            accept(first)
+    for phrase in frequent(2):
+        first, last = phrase.split()
+        if first in listed_single or first in skip or not first[:1].isalnum() or re.fullmatch(r"[\d.,]+", first):
+            continue
+        if last in _CONNECTORS:
+            for child in frequent(3, phrase):
+                if child.split()[-1] not in _CONNECTORS:
+                    accept(child)
+        else:
+            accept(phrase)
+
+    title_phrases = [" ".join(_norm_token(t) for t in tokens) for tokens in token_lists]
+    for written in multi_word_brands:
+        tokens = _title_tokens(written)
+        phrase = _norm_phrase(tokens)
+        if len(tokens) > 1 and any(tp == phrase or tp.startswith(phrase + " ") for tp in title_phrases):
+            accept(phrase, " ".join(t.strip(_EDGE_PUNCTUATION) for t in tokens))
     return table
 
 
