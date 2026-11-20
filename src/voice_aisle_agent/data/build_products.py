@@ -83,8 +83,10 @@ def build_products(raw: pd.DataFrame, config: dict) -> pd.DataFrame:
     brand_cfg = config["brand"]
     brands = ex.learn_brand_prefixes(
         title,
-        min_count=brand_cfg["min_count"], max_words=brand_cfg["max_words"], extend_ratio=brand_cfg["extend_ratio"],
-        single_word_brands=brand_cfg.get("single_word_brands", ()), skip_first_words=brand_cfg.get("skip_first_words", ()),
+        min_count=brand_cfg["min_count"],
+        single_word_brands=brand_cfg.get("single_word_brands", ()),
+        multi_word_brands=brand_cfg.get("multi_word_brands", ()),
+        skip_first_words=brand_cfg.get("skip_first_words", ()),
         aliases=brand_cfg.get("aliases", {}),
     )
     boilerplate = config.get("text_cleaning", {}).get("boilerplate", [])

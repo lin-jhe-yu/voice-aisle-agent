@@ -40,18 +40,19 @@ text_cleaning:
   boilerplate:
     - "Make sure this fits by entering your model number."
 
-# Best-effort brand from the product title.
+# Best-effort brand from the product title (rules in extractors.learn_brand_prefixes).
 # - A single first word is a brand only if it is in single_word_brands (curated from the data; words that
 #   start titles of several different makers, such as My, School, Green, First, are deliberately NOT here).
-# - Other brands are two- or three-word phrases that start at least min_count titles (Green Toys, School Smart).
-# - A listed word is replaced by a longer phrase only if extend_ratio of its titles share it (Melissa & Doug).
+#   A listed word is never extended: product lines (LEGO City) do not replace LEGO.
+# - Other brands are two-word phrases that start at least min_count titles (Green Toys, School Smart), unless the
+#   first word starts with a digit or is in skip_first_words. They are not extended by the next title word.
+# - A phrase ending in "&" or "and" becomes the three-word name under it (Melissa & Doug).
+# - multi_word_brands lists the few names that need more words than these rules give (My Little Pony).
 # - Counting ignores capitalization and edge punctuation (ALEX = Alex).
 # - Some entries are licences or product lines rather than makers (Disney, DC, Marvel, WWE, Avengers, Pokemon,
 #   Transformers, Enchantimals); the title leads with them, so they are kept.
 brand:
   min_count: 5
-  max_words: 3
-  extend_ratio: 0.8
   skip_first_words:
     - The
     - A
@@ -61,6 +62,27 @@ brand:
     - Pack
     - Piece
     - Pieces
+    # starts titles of several makers; "My Little Pony" is in multi_word_brands
+    - My
+    # generic descriptions, not makers
+    - Wooden
+    - Wood
+    - Magnetic
+    - Plush
+    - Mini
+    - Jumbo
+    - Giant
+  multi_word_brands:
+    - Didax Educational Resources
+    - Fantasy Flight Games
+    - Horizon Group USA
+    - JC Toys
+    - Late for the Sky
+    - Little Live Pets
+    - My Little Pony
+    - Oakie Doakie Dice
+    - Small World Toys
+    - White Mountain Puzzles
   single_word_brands:
     - 4M
     - Adora
@@ -142,7 +164,6 @@ brand:
   # Fixes for a learned phrase that reads wrongly: {learned phrase (any capitalization): brand to show}
   aliases:
     "B toys": "B. toys"
-    "Late for the": "Late for the Sky"
 
 review_sample:
   per_sub_category: 15
