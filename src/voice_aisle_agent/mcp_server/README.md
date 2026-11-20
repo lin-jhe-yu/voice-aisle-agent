@@ -32,7 +32,7 @@ with McpToolClient() as tools:                        # spawns the server over s
 
 | Setting | Default | Meaning |
 |---|---|---|
-| `MCP_BACKEND` | `fixtures` | `fixtures` (invented products, no data or key) or `real` (`rag.search` on the index; `web.search` on the search API once B2 lands) |
+| `MCP_BACKEND` | `fixtures` | `fixtures` (invented products, no data or key) or `real` (`rag.search` on the index, `web.search` on Serper) |
 | `MCP_TRANSPORT` | `stdio` | Only stdio is implemented (decided in PLAN.md; HTTP is optional) |
 | `LOG_DIR` | `logs` | Where `mcp_tool_calls.jsonl` is written |
 | `CONTRACTS_DIR` | `docs/contracts` | Where the tool schemas are read from |
@@ -109,7 +109,48 @@ Issue [B1]. Backend: `tools/rag_search.py` (`RagSearch`), used when `MCP_BACKEND
 
 ## `web.search`
 
-Written in issue B2 (search API terms, cache TTL, rate limit, domain allow-list).
+Issue [B2]. Backend: `tools/web_search.py` (`WebSearch`), used when `MCP_BACKEND=real`. Provider: Serper (Google results as JSON), chosen in `docs/decisions/001-search-api.md`.
+
+**Input** (`web_search.schema.json#/$defs/request`): `query` (required), `max_results` 1 to 10 (default 5), `domains` (optional list; it can only narrow the allow-list, never widen it).
+
+**Output** (`#/$defs/response`): `request_id`, `provider` (`serper`), `cached`, `results[]` with `title`, `url`, `snippet`, `price` (USD or null), `availability` (`in_stock`, `out_of_stock`, `unknown`), `source_domain`, `retrieved_at`, and `latency_ms`.
+
+**One call, step by step**
+
+1. Effective domains: the allow-list, or the requested `domains` that are on it. If none of the requested domains is allowed, the result is empty and no query is spent.
+2. Cache: the same query (case and whitespace normalized) and domains within **180 s** returns `cached: true` with the original `retrieved_at`, so the age of the data stays visible.
+3. Limits: the query budget and the rate limit are checked (below). Cache hits use neither.
+4. One Serper request: `POST https://google.serper.dev/search` with the key in the `X-API-KEY` header and body `{"q", "num": 10, "gl": "us", "hl": "en"}`. Up to 10 results cost one query, so we fetch 10, filter, then trim to `max_results`. When the caller named domains, `(site:a OR site:b)` is appended so the paid query is not spent on pages the filter would drop.
+5. Normalize and filter: hits without an http(s) link are dropped, then every hit outside the allow-list.
+
+**Price and availability are never guessed.** `price` is a USD amount the result itself states: Serper's `price` field, an `attributes.Price`, or the first `$12.99` in the snippet. Other currencies and numbers without a `$` give null. `availability` is `out_of_stock` or `in_stock` only on explicit wording ("out of stock", "sold out", "currently unavailable"; "in stock", "add to cart"); otherwise `unknown`. Snippets are short, so expect many nulls. The answerer should cite the URL and say "listed at" rather than "costs".
+
+**Domain allow-list** (default; override with `WEB_SEARCH_ALLOWED_DOMAINS`, comma-separated; subdomains match): amazon.com, walmart.com, target.com, kohls.com, macys.com, bestbuy.com, barnesandnoble.com, costco.com, samsclub.com, kmart.com, zulily.com, lego.com, hasbro.com, mattel.com, shop.mattel.com, melissaanddoug.com, fatbraintoys.com, learningresources.com, crayola.com, ravensburger.us. These are large US retailers and toy makers. Blogs, forums, and review farms never become sources.
+
+**Rate limit and budget** (`ratelimit.py`)
+
+| Limit | Default | Setting | When exceeded |
+|---|---|---|---|
+| Token bucket | 20 upstream calls per minute, bursts up to 20 | `WEB_SEARCH_RATE_PER_MIN` | Error result "rate limit reached; retry in N s" (the server never blocks a voice turn) |
+| Query budget | 1,500 queries (decision 001: stop and decide if 1,500 of the 2,500 free queries are used before 2026-11-27) | `WEB_SEARCH_MAX_QUERIES` | Error result "query budget used up"; the agent answers from private data |
+
+The budget counter is persistent: `$LOG_DIR/web_search_usage.json` (`total` and `by_date`). It counts this machine only. Only the key holder runs live searches (decision 001), so it is the team's count.
+
+**Errors** (each is an MCP error result with the reason, logged with status `error`): no `SEARCH_API_KEY`, rate limit or budget reached, Serper HTTP error (only the status code is reported, never the response body), timeout (`WEB_SEARCH_TIMEOUT_S`, default 10 s).
+
+**Logging**: the shared call log records each call with request, response (including `cached`), timestamp, latency, `source: serper`, and `source_urls`. The key travels only in the request header. It is never logged, returned, or put in a URL, and a test checks that.
+
+**Settings:** `SEARCH_API_KEY` (required for live search), `SEARCH_API_PROVIDER` (`serper`, the only one implemented), `WEB_SEARCH_ENDPOINT` (`search` default, or `shopping`), `WEB_SEARCH_CACHE_TTL_S` (180), `WEB_SEARCH_RATE_PER_MIN` (20), `WEB_SEARCH_MAX_QUERIES` (1500), `WEB_SEARCH_TIMEOUT_S` (10), `WEB_SEARCH_ALLOWED_DOMAINS`.
+
+**API terms** (Serper Terms, "Updated on May 29, 2024", read 2026-11-20; the full notes are in decision 001):
+
+- One account only ("Register more than one account at any point in time" is prohibited). One shared key, held by one person.
+- Do not circumvent the key's limits: our limiter only lowers usage.
+- Data License: do not misrepresent the source of the data, and do not remove attributions or source labels. We always return and display the source URL and domain, and never rewrite titles into our own claims.
+- No clause on caching or on using results to evaluate AI systems was found. We still keep the cache short (180 s, in memory only, never on disk), as decision 001 decided.
+- Third-party content in results stays the responsibility of its owners. We show snippets as quotes with links, not as our facts.
+
+**Not verified yet:** no live Serper call has been made from this repo (no key on the build machine). The endpoint, header, and field names (`organic[].title/link/snippet`, optional `price`, `attributes`) follow Serper's public examples and are covered by the normalizer tests with an invented payload. The first live call should be checked against `normalize_serper` (see the PR).
 
 ## Files
 
@@ -121,6 +162,9 @@ Written in issue B2 (search API terms, cache TTL, rate limit, domain allow-list)
 | `calllog.py` | The JSONL call log |
 | `tools/fixture_backends.py` | Fixture backends for both tools (tests, offline development) |
 | `tools/rag_search.py` | Real `rag.search`: filters plus FAISS ranking (B1) |
+| `tools/web_search.py` | Real `web.search` on Serper: allow-list, normalization (B2) |
+| `cache.py` | In-memory TTL cache (180 s) for `web.search` |
+| `ratelimit.py` | Token bucket and persistent query budget for `web.search` |
 | `__main__.py` | `python -m voice_aisle_agent.mcp_server` |
 
 SDK: `mcp==2.3.0` (released 2026-10-02). In the 2.x SDK, `FastMCP` became `MCPServer`. We use the low-level `Server` so that the advertised schemas are exactly the contracts and not schemas generated from Python type hints.
