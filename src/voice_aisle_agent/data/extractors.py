@@ -13,7 +13,7 @@ Known quirks of this dataset:
 from __future__ import annotations
 
 import re
-from collections import Counter
+from collections import Counter, defaultdict
 from typing import Iterable, Mapping, Sequence
 
 PIECE_PATTERN = re.compile(r"(\d[\d,]*)\s*[- ]?(?:pieces?|pcs?)\b", re.IGNORECASE)
@@ -30,12 +30,21 @@ def _is_missing(value) -> bool:
     return value is None or value != value  # None or NaN
 
 
+PRICE_PATTERN = re.compile(r"^\s*\$\s*(\d[\d,]*(?:\.\d+)?|\.\d+)")
+
+
 def parse_price(value) -> float | None:
-    """First number in a price string such as '$1,299.99'; None when there is none."""
+    """The amount of a price string that STARTS with a dollar sign, such as '$1,299.99' or '$.99'.
+
+    For a range ('$4.47 - $24.47') or a repeated price ('$24.99 $24.99') it is the first amount.
+    Text that does not start with a dollar amount has no price: 'from 4 sellers', 'Total price:',
+    'Currently unavailable.', and shipping text that mentions '$25.00' all give None. The older
+    version took the first number anywhere and turned 'from 4 sellers' into $4.
+    """
     if _is_missing(value):
         return None
-    numbers = re.findall(r"\d+\.?\d*", str(value).replace(",", ""))
-    return float(numbers[0]) if numbers else None
+    match = PRICE_PATTERN.match(str(value))
+    return float(match.group(1).replace(",", "")) if match else None
 
 
 def min_age_years(spec) -> float | None:
@@ -79,7 +88,12 @@ def min_age_years_from_text(*texts) -> float | None:
 
 
 def piece_count(*texts) -> int | None:
-    """First 'N pieces' style count in the given texts (title first); None when absent or absurd."""
+    """First 'N pieces' style count in the given texts; None when absent or absurd.
+
+    The build passes only the title. Counts taken from About Product were wrong in about one case in
+    four (cross-sold products, component counts, "300, 550, or 1500 piece puzzles" marketing text), so
+    they are not used.
+    """
     for text in texts:
         if _is_missing(text):
             continue
@@ -132,14 +146,24 @@ def price_per_piece(price: float | None, pieces: int | None) -> float | None:
 # ---------------------------------------------------------------------------------------
 # Brand from the title
 # ---------------------------------------------------------------------------------------
+_CONNECTORS = {"&", "and", "of", "for", "the", "n", "+"}
+_EDGE_PUNCTUATION = " ,:;!.-\u2013\u2014()[]\"'"
+
+
+def _norm_token(token: str) -> str:
+    return token.strip(_EDGE_PUNCTUATION).casefold()
+
+
 def _title_tokens(title) -> list[str]:
+    """Title words with leading symbols removed and bare dashes dropped. Original capitalization is kept."""
     if _is_missing(title):
         return []
-    return re.sub(r"^[^A-Za-z0-9]+", "", str(title)).split()
+    words = re.sub(r"^[^A-Za-z0-9]+", "", str(title)).split()
+    return [w for w in words if _norm_token(w)]
 
 
-def _strip_punctuation(phrase: str) -> str:
-    return phrase.strip(" ,:;!.-–—()[]\"'")
+def _norm_phrase(tokens: Sequence[str]) -> str:
+    return " ".join(_norm_token(t) for t in tokens)
 
 
 def learn_brand_prefixes(
@@ -148,57 +172,91 @@ def learn_brand_prefixes(
     min_count: int = 5,
     max_words: int = 3,
     extend_ratio: float = 0.8,
-    generic_single_words: Iterable[str] = (),
+    single_word_brands: Iterable[str] = (),
+    skip_first_words: Iterable[str] = (),
     aliases: Mapping[str, str] | None = None,
-) -> dict[str, tuple[str, str]]:
-    """Map each frequent first word to (leading phrase, brand) shared by most titles starting with it.
+) -> dict[str, str]:
+    """Learn which leading phrases of product titles are brands.
 
-    A phrase is extended by one word while at least `extend_ratio` of the titles that share the
-    shorter phrase also share the longer one. First words that start fewer than `min_count` titles
-    get no brand. Single generic words (for example "The") never become a brand on their own.
+    Returns {normalized phrase: brand as written}. Counting ignores capitalization and edge punctuation,
+    so ALEX and Alex are one brand and "Patrol," and "Patrol" are one word.
+
+    Rules:
+    - A single first word is a brand only if it is listed in `single_word_brands` (a curated list in
+      config/slice.yaml) and starts at least `min_count` titles. Common words that begin titles of
+      several makers ("My", "School", "Green", "First") are therefore never a brand on their own.
+    - Any other brand is a two- or three-word phrase that starts at least `min_count` titles
+      ("Green Toys", "School Smart", "Hot Wheels"). Phrases beginning with a word in `skip_first_words`
+      ("The", "New") are ignored.
+    - A phrase is extended by one more word only if at least `extend_ratio` of its titles share that word
+      ("Melissa &" becomes "Melissa & Doug"). A single word or a phrase ending in "&" or "and" is then
+      replaced by the longer phrase; a complete two-word brand stays and the longer match wins first.
+      Product lines such as "LEGO Creator" never replace "LEGO".
+    - Everything else is unknown (None).
     """
     token_lists = [_title_tokens(t) for t in titles]
-    generic = {w.lower() for w in generic_single_words}
-    aliases = dict(aliases or {})
-    prefix_counts: list[Counter] = [Counter() for _ in range(max_words + 1)]
+    allowed = {_norm_token(w) for w in single_word_brands}
+    skip = {_norm_token(w) for w in skip_first_words}
+    aliases_cf = {k.casefold(): v for k, v in (aliases or {}).items()}
+
+    counts: list[Counter] = [Counter() for _ in range(max_words + 1)]
+    surface: dict[str, Counter] = defaultdict(Counter)
     for tokens in token_lists:
         for n in range(1, min(max_words, len(tokens)) + 1):
-            prefix_counts[n][" ".join(tokens[:n])] += 1
+            phrase = _norm_phrase(tokens[:n])
+            counts[n][phrase] += 1
+            surface[phrase][" ".join(t.strip(_EDGE_PUNCTUATION) for t in tokens[:n])] += 1
 
-    brands: dict[str, tuple[str, str]] = {}
-    for first_word, count in prefix_counts[1].items():
-        if count < min_count:
-            continue
-        phrase, phrase_count = first_word, count
-        for n in range(2, max_words + 1):
-            candidates = [(p, c) for p, c in prefix_counts[n].items() if p.startswith(phrase + " ")]
-            if not candidates:
-                break
-            best, best_count = max(candidates, key=lambda pc: pc[1])
-            if best_count / phrase_count >= extend_ratio and best_count >= min_count:
-                phrase, phrase_count = best, best_count
+    accepted: set[str] = set()
+
+    def expand(phrase: str, phrase_count: int, is_accepted: bool, depth: int) -> None:
+        if depth >= max_words:
+            return
+        children = sorted(
+            ((p, c) for p, c in counts[depth + 1].items() if p.startswith(phrase + " ") and c >= min_count),
+            key=lambda pc: -pc[1],
+        )
+        for child, child_count in children:
+            if is_accepted:
+                if child_count / phrase_count >= extend_ratio:  # the parent is almost always followed by this
+                    if " " not in phrase or phrase.split()[-1] in _CONNECTORS:
+                        accepted.discard(phrase)  # a single word or "Melissa &" is not a complete name
+                    accepted.add(child)           # a complete two-word brand stays; the longer match wins first
+                    expand(child, child_count, True, depth + 1)
             else:
-                break
-        brand = _strip_punctuation(phrase)
-        brand = aliases.get(brand, brand)
-        if " " not in brand and brand.lower() in generic:
+                accepted.add(child)
+                expand(child, child_count, True, depth + 1)
+
+    for first, count in counts[1].items():
+        if count < min_count or first in skip or not first[:1].isalnum():
             continue
-        if brand:
-            brands[first_word] = (phrase, brand)
-    return brands
+        if first in allowed:
+            accepted.add(first)
+            expand(first, count, True, 1)
+        else:
+            expand(first, count, False, 1)
+
+    table: dict[str, str] = {}
+    for phrase in accepted:
+        if phrase.split()[0] in skip:
+            continue
+        brand = surface[phrase].most_common(1)[0][0]
+        table[phrase] = aliases_cf.get(brand.casefold(), brand)
+    return table
 
 
-def extract_brand(title, brands: Mapping[str, tuple[str, str]]) -> str | None:
+def extract_brand(title, brands: Mapping[str, str]) -> str | None:
     """Brand for a title using the table from learn_brand_prefixes; None when unknown.
 
-    The title has to start with the whole learned phrase (ignoring case and punctuation), not only
-    with its first word: "Hot dog stand" does not become "Hot Wheels".
+    The longest learned phrase that the title starts with wins, ignoring capitalization and punctuation:
+    "Hot dog stand" does not become "Hot Wheels".
     """
     tokens = _title_tokens(title)
-    if not tokens or tokens[0] not in brands:
+    if not tokens or not brands:
         return None
-    phrase, brand = brands[tokens[0]]
-    phrase_words = phrase.split()
-    wanted = [_strip_punctuation(w).casefold() for w in phrase_words]
-    actual = [_strip_punctuation(w).casefold() for w in tokens[: len(phrase_words)]]
-    return brand if actual == wanted else None
+    longest = max(len(p.split()) for p in brands)
+    for n in range(min(longest, len(tokens)), 0, -1):
+        brand = brands.get(_norm_phrase(tokens[:n]))
+        if brand is not None:
+            return brand
+    return None

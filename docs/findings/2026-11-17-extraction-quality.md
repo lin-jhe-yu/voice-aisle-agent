@@ -1,5 +1,5 @@
-# Extraction quality: age, brand, piece count, ASIN, features
-Issue: [A5]   Owner: Teammate1   Date: 2026-11-17   Status: draft
+# Extraction quality: price, age, brand, piece count, ASIN, features
+Issue: [A5]   Owner: Teammate1   Date: 2026-11-17   Status: draft (updated 2026-11-19 after review)
 
 ## Question
 
@@ -7,23 +7,40 @@ How well do the extractors in `src/voice_aisle_agent/data/extractors.py` work on
 
 ## Method
 
-Ran the build on the 3,765-product slice and compared sources. Samples of 20 rows were read by Claude; **a teammate should read them again and sign off** before this note is marked final. Drawn with seed 11, before the alias `Basic` to `Basic Fun` was added to the configuration.
+Ran the build on the 3,765-product slice and read samples against the raw text. Every sample below was read by Claude, not by a teammate; **a teammate should read the same samples and sign off** before this note is marked final. Nobody compared any value with the live product pages.
 
 ## Result
 
 | Extractor | Coverage | Notes |
 |---|---|---|
-| Price | 99.6% | 16 rows have no price |
-| Minimum age (from the specification) | 78.3% | Months are converted to years; formats such as `36months-10years`, `4-8years`, `1-11months` are handled |
-| Piece count (title, then About Product) | 16.1% | Counts above 100,000 are ignored |
+| Price | 99.5% (3,745 rows) | The text must start with a dollar sign; 20 rows have no price |
+| Minimum age (from the specification) | 78.3% | Months are converted to years; the lower end of a range is used |
+| Piece count (title only) | 13.2% (497 rows) | About Product counts were dropped, see below |
 | ASIN (from the product URL) | 100% | The `Asin` column itself is empty |
-| Features (About Product, boilerplate removed) | 96.5% | The fixed Amazon sentence is gone; two rows keep similar words written by the seller |
-| Brand (leading phrase shared by at least 5 titles) | 52.5%, 146 distinct brands | Everything else stays null (unknown) |
+| Features (About Product, boilerplate removed) | 96.5% | The fixed Amazon sentence is gone |
+| Brand | 54.2%, 146 distinct brands | Everything else stays null (unknown) |
 | `rating`, `ingredients` | always null | Not in the data |
 
-### Two sources for the age disagree
+### Price
 
-744 products have both a specification age and an age in the text (title or About Product).
+| Form of the text in the data | Rows | Result |
+|---|---|---|
+| plain amount (`$12.99`) | 3,702 | parsed |
+| the amount twice (`$24.99 $24.99`, `$9.99 $ 9 . 99`) | 42 | the first amount |
+| a range (`$4.47 - $24.47`) | 1 | the lower amount |
+| "Total price:" | 9 | missing |
+| empty | 4 | missing |
+| "from N sellers" | 3 | missing |
+| "Currently unavailable." | 2 | missing |
+| shipping text (mentions `$25.00` and `$5.99`) | 2 | missing |
+
+Found by review: the first version took the first number anywhere, so "from 4 sellers" gave $4, "from 8 sellers" gave $8, and the shipping text gave $5. These 4 rows are now missing. For a price range the build keeps the lower amount, so such a product looks cheaper than its dearest variant.
+
+### Minimum age: sample of 20
+
+20 random specification fragments, each compared with the parsed value: all 20 read as expected (`36months-10years` gives 3, `10month-3years` gives 0.83, `5-15years` gives 5, `0-8years` gives 0, `14yearsandup` gives 14). That only shows the parser reads the text correctly, not that the text is true for the product.
+
+744 products have both a specification age and an age in the title or About Product.
 
 | Measure | Value |
 |---|---|
@@ -34,19 +51,31 @@ Ran the build on the 3,765-product slice and compared sources. Samples of 20 row
 | ...of those, the text says 3 years or more | 41 |
 | Rows with a text age and no specification age | 95 |
 
-The specification gives the manufacturer's range for the whole listing, so its lower end can be far too low: a game listed as "6 months and up", a building set as "7 months to 15 years". The text age is therefore **not** used to fill `min_age_years` (it would add only 95 rows, and it disagrees with the specification in about one case in five). It is available as `min_age_years_from_text` for the age guardrail (B7) to use as a second opinion; a conservative rule is to use the higher of the two ages when both exist.
+The specification gives the manufacturer's range for the whole listing, so its lower end can be far too low (a game listed as "6 months and up"). The text age is therefore **not** used to fill `min_age_years`. It is available as `min_age_years_from_text` for the age guardrail (B7) as a second opinion; a conservative rule is to use the higher of the two ages when both exist.
 
-### Brand sample (20 titles with a brand)
+### ASIN
 
-14 are the maker (Springbok Puzzles, Fisher-Price, Hot Wheels, Wild Republic twice, Play-Doh, Didax Educational Resources, Crayola, Hampton Nautical, Steiff, Bendon, Darice, Funko, Melissa & Doug). 3 are a licence rather than a maker (Avengers, DC, Disney). 3 are cut short: `Mega` twice (the products are Mega Construx) and `Basic` (Basic Fun, now fixed by an alias). No wrong brand was seen; unknown brands stay null.
+The URL gives an ASIN for all 3,765 rows. The specification also names an ASIN on 3,445 rows, and it equals the URL's on 3,443 of them. The 2 that differ are listings with variants (a Crayola crayon pack and a VTech piano); the URL's ASIN is the one used.
 
-### Piece-count sample (20 titles with a count)
+### Brand
 
-All 20 read as plausible against their title or About text (for example 1500 for a 1500-piece puzzle, 173 for a LEGO set, 2 for a pair of suction toys). Counts that come from About Product were not checked against the product pages.
+Rules (see `config/slice.yaml`): a single first word is a brand only if it is in a curated list of 77 words; any other brand is a two- or three-word phrase that starts at least 5 titles; counting ignores capitalization and edge punctuation. Found by review: the first version also accepted bare first words that start titles of several makers (My, School, Green, First, Creative, Power, Tiny, Late, Steve, Just, about 105 rows) and counted ALEX and Alex separately. Both are fixed; "Green Toys", "School Smart", "First & Main", and "My Little Pony" are now learned as phrases.
+
+20 random products with a brand: 17 are the maker (for example Steiff, McFarlane Toys, Fisher-Price, Wild Republic, Mary Meyer, Manhattan Toy, Bicycle, Aurora), 3 are a licence or product line rather than the maker (My Little Pony, Avengers, Disney), and none is wrong. Some entries in the curated list are licences on purpose (Disney, DC, Marvel, WWE, Pokemon, Transformers, Enchantimals) because the title leads with them.
+
+10 random products without a brand: 6 are real brands that start fewer than 5 titles or are not in the curated list (Think Fun, Ivy Lane Design, Faber-Castell, Hauck, WordSpiel, me & my BIG ideas) and 4 are not brand-led titles. The rules prefer an unknown brand to a wrong one.
+
+### Piece count
+
+Counts taken from About Product were wrong too often: in a sample of 25, 6 were cross-sold products ("add the 48-piece puzzle"), component counts ("12-piece puzzle" inside a set of 5 puzzles, "18 pieces of track"), or marketing text ("300, 550, or 1,500 piece puzzles"). They are no longer used; only the title counts (13.2%). 20 random title-based counts all read as plausible (puzzles, LEGO sets, sticker packs), but none was checked against the product page.
+
+### Missing values in the saved table
+
+A parquet file read with pandas returns missing values as NaN (floats) or `<NA>` (integers), not as null. Code that returns products, such as `rag.search`, must use `voice_aisle_agent.data.products_io` (`load_products` and `product_records`), which turns every missing value into `None` and numbers into plain Python values; the tests check the records against `product.schema.json`.
 
 ## Decision or next step
 
-1. A teammate confirms the two 20-row samples and sets the status to final.
-2. Open a `contract-change` issue to add an `age_conflict` flag (specification age at least 2 years below the text age, or under 1 year while the text says 3 or more) to the products table, so the age guardrail does not have to re-parse text. Until then B7 can call `min_age_years_from_text` itself.
-3. Grow the brand aliases in `config/slice.yaml` as wrong or cut-short brands turn up (for example `Mega`).
-4. Price per piece exists for only 16% of products, mainly puzzles; do not promise it for other categories.
+1. A teammate confirms the samples above and the 150-title check in the slice-quality note, then sets both notes to final.
+2. Open a `contract-change` issue to add an `age_conflict` flag (specification age at least 2 years below the text age, or under 1 year while the text says 3 or more), so the age guardrail does not have to re-parse text. Until then B7 can call `min_age_years_from_text` itself.
+3. Grow the curated brand list and the aliases in `config/slice.yaml` as wrong or missing brands turn up.
+4. Price per piece exists for about 13% of products, mainly puzzles; do not promise it for other categories.

@@ -54,6 +54,25 @@ def test_values_flags_and_cleaning():
     assert p.loc["id-3", "min_age_years"] == 2.0
 
 
+def test_text_that_is_not_a_price_is_a_missing_price():
+    rows = good_rows() + [[
+        "id-7", "Acme Plush Bear", "Toys & Games | Stuffed Animals & Plush Toys | Stuffed Animals",
+        "from 4 sellers", None, None, "https://www.amazon.com/dp/B000000007",
+    ]]
+    p = bp.build_products(raw_frame(rows), CONFIG).set_index("doc_id")
+    assert pd.isna(p.loc["id-7", "price"])
+    assert bool(p.loc["id-7", "price_missing"]) and not bool(p.loc["id-7", "price_outlier"])
+
+
+def test_piece_count_comes_from_the_title_only():
+    rows = [[
+        "id-8", "Acme Craft Kit", "Toys & Games | Arts & Crafts | Craft Kits", "$9.00",
+        "Includes 12 pieces of track | add the 300 piece puzzle to round out the set", None, "https://www.amazon.com/dp/B000000008",
+    ]]
+    p = bp.build_products(raw_frame(rows), CONFIG)
+    assert p["piece_count"].isna().all() and p["price_per_piece"].isna().all()
+
+
 def test_every_row_is_kept_even_with_flags():
     products = bp.build_products(raw_frame(good_rows()), CONFIG)
     assert len(products) == 3 and products["price_outlier"].sum() == 1 and products["price_missing"].sum() == 1

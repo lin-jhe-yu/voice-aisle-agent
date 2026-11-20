@@ -1,5 +1,5 @@
 # Slice quality: the 10 Toys & Games sub-categories
-Issue: [A4]   Owner: Teammate1   Date: 2026-11-17   Status: draft
+Issue: [A4]   Owner: Teammate1   Date: 2026-11-17   Status: draft (updated 2026-11-19 after review: price parsing, brand rules, piece counts)
 
 ## Question
 
@@ -30,15 +30,17 @@ What does the built products table look like (size, coverage, flags, duplicates)
 
 | Field | Percent of rows |
 |---|---|
-| price parsed | 99.6 |
+| price parsed | 99.5 |
 | features text (About Product, cleaned) | 96.5 |
 | minimum age | 78.3 |
 | price, features, and age all present | 78.0 |
-| brand (best effort) | 52.5 |
-| piece count | 16.1 |
+| brand (best effort) | 54.2 |
+| piece count (from the title only) | 13.2 |
 | ASIN | 100.0 |
 
-Flags: 36 `price_outlier` (35 above $200, 1 below $1) and 16 `price_missing`. All rows are kept.
+Flags: 36 `price_outlier` (35 above $200, 1 below $1) and **20** `price_missing`. All rows are kept.
+
+The 20 missing prices are not numbers: 9 say "Total price:", 4 are empty, 3 say "from N sellers", 2 say "Currently unavailable.", and 2 are shipping text. The first version of the build took the first number anywhere in the text, so "from 4 sellers" became $4 (and one puzzle got a price per piece of $0.01); a review caught it, and the price must now start with a dollar sign.
 
 ### Duplicates
 

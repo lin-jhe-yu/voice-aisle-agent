@@ -78,13 +78,14 @@ def build_products(raw: pd.DataFrame, config: dict) -> pd.DataFrame:
     flags_cfg = config["price_flags"]
     prices = frame[cols["price"]].map(ex.parse_price)
     flags = [ex.price_flags(p if p == p else None, flags_cfg["outlier_high"], flags_cfg["outlier_low"]) for p in prices]
-    pieces = [ex.piece_count(t, a) for t, a in zip(title, about)]
+    pieces = [ex.piece_count(t) for t in title]   # title only: About Product counts were wrong too often
 
     brand_cfg = config["brand"]
     brands = ex.learn_brand_prefixes(
         title,
         min_count=brand_cfg["min_count"], max_words=brand_cfg["max_words"], extend_ratio=brand_cfg["extend_ratio"],
-        generic_single_words=brand_cfg.get("generic_single_words", ()), aliases=brand_cfg.get("aliases", {}),
+        single_word_brands=brand_cfg.get("single_word_brands", ()), skip_first_words=brand_cfg.get("skip_first_words", ()),
+        aliases=brand_cfg.get("aliases", {}),
     )
     boilerplate = config.get("text_cleaning", {}).get("boilerplate", [])
 

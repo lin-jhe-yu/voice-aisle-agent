@@ -7,9 +7,22 @@ from voice_aisle_agent.data import extractors as ex
 
 
 # ---- price ----------------------------------------------------------------------------
+SHIPPING_TEXT = (
+    "FREE Shipping Get free shipping Free 5-8 business-day shipping within the U.S. when you order $25.00 of "
+    "eligible items sold or fulfilled by Amazon. Or get 4-5 business-day shipping on this item for $5.99 ."
+)
+
+
 @pytest.mark.parametrize(
     "raw,expected",
-    [("$1,299.99", 1299.99), ("$12.49", 12.49), ("12", 12.0), ("$9.99 - $14.99", 9.99), (None, None), (float("nan"), None), ("see price", None), ("", None)],
+    [
+        ("$1,299.99", 1299.99), ("$12.49", 12.49), ("$.99", 0.99), ("$ 7.50", 7.5),
+        ("$9.99 - $14.99", 9.99), ("$24.99 $24.99", 24.99), ("$9.99 $ 9 . 99", 9.99), ("$4.47 - $24.47", 4.47),
+        ("12", None), ("see price", None), ("", None), (None, None), (float("nan"), None),
+        # text that is not a price, found in the real data: the old parser turned these into $4, $8, and $5
+        ("from 4 sellers", None), ("from 8 sellers", None), ("Total price:", None), ("Currently unavailable.", None),
+        (SHIPPING_TEXT, None),
+    ],
 )
 def test_parse_price(raw, expected):
     assert ex.parse_price(raw) == expected
@@ -98,12 +111,15 @@ def test_clean_features_removes_boilerplate_and_tidies_separators():
 
 # ---- brand from the title --------------------------------------------------------------
 TITLES = (
-    ["Melissa & Doug Scratch Art Set"] * 6 + ["Melissa & Doug Puzzle"] * 4
-    + ["Hot Wheels Car"] * 5 + ["Hot Wheels Truck"] * 4
-    + ["Little Tikes Slide"] * 3 + ["Little Buddy Bear"] * 3 + ["Little Pony Doll"] * 2
-    + ["Funko Pop! Disney Figure"] * 4 + ["Funko Pop! Star Wars Figure"] * 3
-    + ["Lauri Alphabet Cubes"] * 2 + ["Lauri Fun Puzzle"] * 2 + ["Lauri Peg Board"]
-    + ["Quoridor"]
+    ["Melissa & Doug Scratch Art Set"] * 6 + ["Melissa & Doug Puzzle"] * 4            # always followed by "& Doug"
+    + ["LEGO Classic Set"] * 3 + ["LEGO City Fire Truck"] * 3 + ["Lego Technic Car"] * 2   # listed single word, product lines, other case
+    + ["Green Toys Dump Truck"] * 5 + ["Green Couch Pillow"] * 3 + ["Green Science Kit"] * 3  # "Green" starts titles of several makers
+    + ["ALEX Toys Art"] * 5 + ["Alex Spa Kit"] * 4                                        # capitalization
+    + ["Hot Wheels Car"] * 5 + ["Hot Wheels Truck"] * 4 + ["Hot dog stand"]
+    + ["Paw Patrol, Chase"] * 3 + ["Paw Patrol Marshall"] * 3                             # "Patrol," and "Patrol"
+    + ["The Game Alpha"] * 6 + ["Quoridor"]
+    + ["Buffalo Games - Alpha One"] * 3 + ["Buffalo Games - Beta Two"] * 3                # a bare dash in the title
+    + ["B. toys Bear"] * 3 + ["B toys Cat"] * 3
 )
 
 
@@ -111,22 +127,53 @@ TITLES = (
 def brands():
     return ex.learn_brand_prefixes(
         TITLES, min_count=5, max_words=3, extend_ratio=0.8,
-        generic_single_words=["The", "Little"], aliases={"Funko Pop": "Funko"},
+        single_word_brands=["LEGO", "Alex"], skip_first_words=["The"], aliases={"B toys": "B. toys"},
     )
 
 
-def test_brand_phrase_is_extended_while_titles_agree(brands):
+def test_a_complete_two_word_brand_survives_when_most_titles_share_a_third_word():
+    titles = ["Green Toys Dump Truck"] * 5 + ["Green Toys Boat"]
+    table = ex.learn_brand_prefixes(titles, min_count=5, max_words=3, extend_ratio=0.8)
+    assert ex.extract_brand("Green Toys Big Truck", table) == "Green Toys"        # the parent is kept
+    assert ex.extract_brand("Green Toys Dump Truck", table) == "Green Toys Dump"  # the longer match wins first
+
+
+def test_an_incomplete_name_ending_in_a_connector_is_not_kept():
+    titles = ["Melissa & Doug Puzzle"] * 6 + ["Melissa & Dolls Kit"]
+    table = ex.learn_brand_prefixes(titles, min_count=5, max_words=3, extend_ratio=0.8)
+    assert ex.extract_brand("Melissa & Doug Blocks", table) == "Melissa & Doug"
+    assert ex.extract_brand("Melissa & Dolls Kit", table) is None   # "Melissa &" alone is not a brand
+
+
+def test_a_phrase_is_extended_while_titles_agree(brands):
     assert ex.extract_brand("Melissa & Doug Wooden Blocks", brands) == "Melissa & Doug"
     assert ex.extract_brand("Hot Wheels Rally Car", brands) == "Hot Wheels"
-    assert ex.extract_brand("Lauri Fun Puzzle", brands) == "Lauri"   # titles disagree after the first word
 
 
-def test_alias_generic_words_and_rare_first_words(brands):
-    assert ex.extract_brand("Funko Pop! Marvel Figure", brands) == "Funko"   # alias fixes the product line
-    assert ex.extract_brand("Little Tikes Climber", brands) is None           # generic single word is no brand
-    assert ex.extract_brand("Quoridor", brands) is None                      # fewer than min_count titles
+def test_a_listed_single_word_ignores_case_and_keeps_product_lines_out(brands):
+    assert ex.extract_brand("LEGO Friends Heartlake", brands) == "LEGO"      # "LEGO City" does not replace "LEGO"
+    assert ex.extract_brand("lego something", brands) == "LEGO"
+    assert ex.extract_brand("ALEX Toys Paint", brands) == ex.extract_brand("Alex Jr Beads", brands)  # one brand, one spelling
+
+
+def test_a_first_word_shared_by_several_makers_is_never_a_brand_alone(brands):
+    assert ex.extract_brand("Green Toys Big Truck", brands) == "Green Toys"   # the two-word phrase is frequent enough
+    assert ex.extract_brand("Green Couch Pillow", brands) is None             # "Green" alone is not a brand
+    assert ex.extract_brand("Green Science Kit", brands) is None
+
+
+def test_phrases_ignore_edge_punctuation_and_bare_dashes(brands):
+    assert ex.extract_brand("Paw Patrol Skye", brands) == "Paw Patrol"        # "Patrol," and "Patrol" are one word
+    brand = ex.extract_brand("Buffalo Games - Puzzle Three", brands)
+    assert brand == "Buffalo Games" and brand == brand.strip()
+
+
+def test_skipped_first_words_unknown_names_and_aliases(brands):
+    assert ex.extract_brand("The Game Beta", brands) is None
+    assert ex.extract_brand("Quoridor", brands) is None
     assert ex.extract_brand("", brands) is None and ex.extract_brand(None, brands) is None
+    assert ex.extract_brand("B toys Dog", brands) == "B. toys"
 
 
-def test_brand_needs_the_title_to_really_start_with_it(brands):
-    assert ex.extract_brand("Hot dog stand toy", brands) is None  # first word matches, phrase does not
+def test_brand_needs_the_title_to_really_start_with_the_whole_phrase(brands):
+    assert ex.extract_brand("Hot dog stand toy", brands) is None
