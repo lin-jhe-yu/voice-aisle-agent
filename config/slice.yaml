@@ -1,0 +1,172 @@
+# Product slice and build settings for the Amazon Product Dataset 2020 (PromptCloud sample).
+# Read by src/voice_aisle_agent/data/build_products.py. Change a list here, rebuild with `make data`.
+
+dataset:
+  kaggle_handle: promptcloud/amazon-product-dataset-2020
+  csv_glob: "*.csv"
+
+slice:
+  top_category: "Toys & Games"
+  sub_categories:
+    # core six
+    - Games & Accessories
+    - Arts & Crafts
+    - Learning & Education
+    - Puzzles
+    - Baby & Toddler Toys
+    - Building Toys
+    # added four
+    - Stuffed Animals & Plush Toys
+    - Toy Figures & Playsets
+    - Dolls & Accessories
+    - Play Vehicles
+
+# Source column names in the raw CSV
+columns:
+  id: Uniq Id
+  title: Product Name
+  category: Category
+  price: Selling Price
+  about: About Product
+  spec: Product Specification
+  url: Product Url
+
+# Rows stay in the table; these flags only mark them (retrieval excludes flagged rows by default)
+price_flags:
+  outlier_high: 200
+  outlier_low: 1
+
+text_cleaning:
+  boilerplate:
+    - "Make sure this fits by entering your model number."
+
+# Best-effort brand from the product title (rules in extractors.learn_brand_prefixes).
+# - A single first word is a brand only if it is in single_word_brands (curated from the data; words that
+#   start titles of several different makers, such as My, School, Green, First, are deliberately NOT here).
+#   A listed word is never extended: product lines (LEGO City) do not replace LEGO.
+# - Other brands are two-word phrases that start at least min_count titles (Green Toys, School Smart), unless the
+#   first word starts with a digit or is in skip_first_words. They are not extended by the next title word.
+# - A phrase ending in "&" or "and" becomes the three-word name under it (Melissa & Doug).
+# - multi_word_brands lists the few names that need more words than these rules give (My Little Pony).
+# - Counting ignores capitalization and edge punctuation (ALEX = Alex).
+# - Some entries are licences or product lines rather than makers (Disney, DC, Marvel, WWE, Avengers, Pokemon,
+#   Transformers, Enchantimals); the title leads with them, so they are kept.
+brand:
+  min_count: 5
+  skip_first_words:
+    - The
+    - A
+    - An
+    - New
+    - Set
+    - Pack
+    - Piece
+    - Pieces
+    # starts titles of several makers; "My Little Pony" is in multi_word_brands
+    - My
+    # generic descriptions, not makers
+    - Wooden
+    - Wood
+    - Magnetic
+    - Plush
+    - Mini
+    - Jumbo
+    - Giant
+  multi_word_brands:
+    - Didax Educational Resources
+    - Fantasy Flight Games
+    - Horizon Group USA
+    - JC Toys
+    - Late for the Sky
+    - Little Live Pets
+    - Mega Bloks
+    - Mega Construx
+    - My Little Pony
+    - Oakie Doakie Dice
+    - Small World Toys
+    - White Mountain Puzzles
+  single_word_brands:
+    - 4M
+    - Adora
+    - Alex
+    - Anatolian
+    - Aquarius
+    - Areaware
+    - Aurora
+    - Avengers
+    - Bandai
+    - Banpresto
+    - Barbie
+    - Battat
+    - Bendon
+    - BePuzzled
+    - Bicycle
+    - Bigjigs
+    - Breyer
+    - BRIO
+    - Cardinal
+    - Ceaco
+    - CMON
+    - Colorations
+    - Corolle
+    - Cra-Z-Art
+    - Craft-tastic
+    - Crayola
+    - Darice
+    - Daron
+    - DC
+    - Disney
+    - DJECO
+    - Edupress
+    - Edushape
+    - Elenco
+    - Enchantimals
+    - Eureka
+    - EuroGraphics
+    - Fisher-Price
+    - Folkmanis
+    - Funko
+    - Galison
+    - GUND
+    - hand2mind
+    - HANSA
+    - Hape
+    - Hasbro
+    - Infantino
+    - JC
+    - Lauri
+    - LEGO
+    - Linzy
+    - Lionel
+    - Magformers
+    - Marvel
+    - MasterPieces
+    - Mattel
+    - Mega
+    - Mudpuppy
+    - Munchkin
+    - Papo
+    - Play-Doh
+    - PlayGo
+    - PLAYMOBIL
+    - Playskool
+    - Pokemon
+    - Posterazzi
+    - Pressman
+    - Ravensburger
+    - Sassy
+    - Schoenhut
+    - Steiff
+    - Toysmith
+    - Transformers
+    - Ty
+    - VTech
+    - WizKids
+    - WWE
+  # Fixes for a learned phrase that reads wrongly: {learned phrase (any capitalization): brand to show}
+  aliases:
+    "B toys": "B. toys"
+
+review_sample:
+  per_sub_category: 15
+  seed: 7
