@@ -78,7 +78,7 @@ Found by the first review: the first version also accepted bare first words that
 - **10 products without a brand.** 7 have no brand at the start of the title (a licence, a game name, a person's name), 2 are real brands the rules miss because they start fewer than 5 titles (Avanti, Mrs. Grossman's), and 1 is unclear ("Delta").
 - **20 title piece counts.** All 20 are plausible; 5 have a price per piece that rounds to $0.01, which is what #60 proposes to fix.
 
-The review sheet with every row and verdict is linked from PR #61.
+The row-by-row review sheet is kept by Diana and can be shared on request (see PR #61).
 
 ### Piece count
 
