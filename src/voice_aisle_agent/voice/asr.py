@@ -9,6 +9,7 @@ Settings (environment variables):
                       Hugging Face into the local cache on first use
     ASR_DEVICE        "cpu" (default), "cuda", or "auto"
     ASR_COMPUTE_TYPE  "int8" (default); see the faster-whisper docs for other values
+An empty variable means the default.
 
 The "fake" provider loads no model and returns a fixed transcript. It exists for tests and for UI
 work on machines without the model; its output is never real speech recognition.
@@ -52,7 +53,7 @@ def transcribe(audio_path: str, language: str | None = "en") -> dict[str, Any]:
     Raises AudioInputError for a missing, empty, or undecodable file.
     """
     provider = _provider()
-    engine = _engine(provider, os.environ.get("ASR_MODEL", DEFAULT_MODEL))
+    engine = _engine(provider, os.environ.get("ASR_MODEL") or DEFAULT_MODEL)
 
     start = time.perf_counter()
     audio = load_audio(audio_path)
@@ -118,8 +119,8 @@ class _FasterWhisperEngine:
     def __init__(self, model: str):
         from faster_whisper import WhisperModel
 
-        device = os.environ.get("ASR_DEVICE", "cpu")
-        compute_type = os.environ.get("ASR_COMPUTE_TYPE", "int8")
+        device = os.environ.get("ASR_DEVICE") or "cpu"
+        compute_type = os.environ.get("ASR_COMPUTE_TYPE") or "int8"
         start = time.perf_counter()
         try:
             # Use the cached copy without contacting Hugging Face, so the demo works offline.

@@ -8,15 +8,17 @@ Settings (environment variables):
     TTS_VOICE        Piper voice name (default "en_US-lessac-medium")
     VOICE_MODEL_DIR  folder with the Piper voice files (default ~/.cache/voice-aisle-agent/piper);
                      scripts/download_voice_models.sh downloads them
-    AUDIO_OUT_DIR    where WAV files are written (default <repo>/audio_out, which git ignores)
+An empty variable means the default.
+
+Audio is always written to `audio_out/<name>.wav` under the repo root (git-ignored), as the
+contract says.
 
 The "fake" provider writes silence whose length follows the word count (0.4 s per word). It exists
 for tests and for UI work without the voice files.
 
-Beyond the contract's three fields, the result also has `spoken_text` (what was actually spoken
-after cleanup and any shortening) and `warnings` (for example "shortened to fit 15 s"), so the
-caller can put them in the trace: the contract asks for shortening to be reported in the trace
-`errors` list, and only the caller can write the trace.
+Beyond the contract's fields, the result also has `warnings` (for example "shortened to fit 15 s"),
+so the caller can copy them into the trace: the contract asks for shortening to be reported in the
+trace `errors` list, and only the caller writes the trace.
 """
 from __future__ import annotations
 
@@ -34,7 +36,10 @@ from typing import Any
 
 logger = logging.getLogger(__name__)
 
+# src/voice_aisle_agent/voice/tts.py -> repo root. Correct for the editable install (`make setup`).
 REPO_ROOT = Path(__file__).resolve().parents[3]
+AUDIO_OUT = "audio_out"  # relative to REPO_ROOT; the trace stores paths in this form
+_NAME = re.compile(r"[A-Za-z0-9._-]+")  # same characters as tts.audio_path in trace.schema.json
 PROVIDERS = ("piper", "fake")
 DEFAULT_VOICE = "en_US-lessac-medium"
 DEFAULT_MODEL_DIR = Path.home() / ".cache" / "voice-aisle-agent" / "piper"
@@ -52,7 +57,7 @@ class TTSError(RuntimeError):
 # ---------------------------------------------------------------------------
 
 
-def synthesize(text: str, max_seconds: float = 15.0, *, out_path: str | Path | None = None) -> dict[str, Any]:
+def synthesize(text: str, max_seconds: float = 15.0, name: str | None = None) -> dict[str, Any]:
     """Turn the spoken summary into a WAV file.
 
     Markdown symbols and list numbers are removed and the text is spoken sentence by sentence.
@@ -60,24 +65,31 @@ def synthesize(text: str, max_seconds: float = 15.0, *, out_path: str | Path | N
     too long, it is cut to the words that fit. Shortening never raises; it is reported in
     `warnings`.
 
-    `out_path` (optional, keyword only) names the output file, for example
-    `audio_out/<trace_id>.wav`; by default a unique name is created in AUDIO_OUT_DIR.
+    The file is `audio_out/<name>.wav`; the agent passes the trace id as `name`. Without a name, a
+    unique one is made up. `name` may use letters, digits, ".", "_", and "-" (no folders, no
+    extension).
 
-    Returns `audio_path` (absolute), `duration_s`, `latency_ms`, `spoken_text`, and `warnings`.
-    Raises ValueError when there is nothing to say and TTSError when the provider cannot run.
+    Returns `audio_path` (relative to the repo root, for example `audio_out/trace-0001.wav`),
+    `spoken_text`, `duration_s`, `latency_ms`, and `warnings`.
+    Raises ValueError for a bad `name`, a non-positive `max_seconds`, or text with nothing to say,
+    and TTSError when the provider cannot run.
     """
     if max_seconds <= 0:
         raise ValueError("max_seconds must be positive")
+    if name is not None and not _NAME.fullmatch(name):
+        raise ValueError(f"Invalid audio name {name!r}: use only letters, digits, '.', '_', and '-'")
     cleaned = clean_for_speech(text)
     if not cleaned:
         raise ValueError("Nothing to synthesize: the text is empty after cleanup")
 
     provider = _provider()
-    engine = _engine(provider, os.environ.get("TTS_VOICE", DEFAULT_VOICE), _model_dir())
+    engine = _engine(provider, os.environ.get("TTS_VOICE") or DEFAULT_VOICE, _model_dir())
 
     start = time.perf_counter()
     pcm, sample_rate, spoken, warnings = _synthesize_within(engine, split_sentences(cleaned), max_seconds)
-    path = _output_path(out_path)
+    audio_path = f"{AUDIO_OUT}/{name or _default_name()}.wav"
+    path = REPO_ROOT / audio_path
+    path.parent.mkdir(parents=True, exist_ok=True)
     _write_wav(path, pcm, sample_rate)
     duration_s = round(len(pcm) / 2 / sample_rate, 2)
     latency_ms = int((time.perf_counter() - start) * 1000)
@@ -87,10 +99,10 @@ def synthesize(text: str, max_seconds: float = 15.0, *, out_path: str | Path | N
         provider, len(spoken.split()), duration_s, latency_ms, bool(warnings),
     )
     return {
-        "audio_path": str(path),
+        "audio_path": audio_path,
+        "spoken_text": spoken,
         "duration_s": duration_s,
         "latency_ms": latency_ms,
-        "spoken_text": spoken,
         "warnings": warnings,
     }
 
@@ -179,19 +191,8 @@ def _silence(seconds: float, sample_rate: int) -> bytes:
 # ---------------------------------------------------------------------------
 
 
-def _output_path(out_path: str | Path | None) -> Path:
-    if out_path is not None:
-        path = Path(out_path)
-        if not path.is_absolute():
-            path = REPO_ROOT / path
-    else:
-        out_dir = Path(os.environ.get("AUDIO_OUT_DIR") or REPO_ROOT / "audio_out")
-        if not out_dir.is_absolute():
-            out_dir = REPO_ROOT / out_dir
-        stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
-        path = out_dir / f"tts-{stamp}-{uuid.uuid4().hex[:8]}.wav"
-    path.parent.mkdir(parents=True, exist_ok=True)
-    return path
+def _default_name() -> str:
+    return f"tts-{datetime.now().strftime('%Y%m%d-%H%M%S')}-{uuid.uuid4().hex[:8]}"
 
 
 def _write_wav(path: Path, pcm: bytes, sample_rate: int) -> None:

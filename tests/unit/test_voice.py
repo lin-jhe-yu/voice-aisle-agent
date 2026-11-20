@@ -4,11 +4,15 @@ They use the "fake" providers and audio generated in a temp folder, so they need
 keys, and no committed audio. One opt-in test runs the real models: set VOICE_LIVE=1 after
 running scripts/download_voice_models.sh.
 """
+import json
 import math
 import os
+import re
 import struct
 import wave
+from pathlib import Path
 
+import jsonschema
 import pytest
 
 from voice_aisle_agent.voice import asr, tts
@@ -16,14 +20,15 @@ from voice_aisle_agent.voice.asr import AudioInputError, transcribe
 from voice_aisle_agent.voice.tts import TTSError, clean_for_speech, split_sentences, synthesize
 
 ASR_KEYS = {"text", "language", "segments", "latency_ms"}
-TTS_CONTRACT_KEYS = {"audio_path", "duration_s", "latency_ms"}
+TTS_CONTRACT_KEYS = {"audio_path", "spoken_text", "duration_s", "latency_ms"}
+TRACE_SCHEMA = Path(__file__).resolve().parents[2] / "docs" / "contracts" / "trace.schema.json"
 
 
 @pytest.fixture(autouse=True)
 def fake_providers(monkeypatch, tmp_path):
     monkeypatch.setenv("ASR_PROVIDER", "fake")
     monkeypatch.setenv("TTS_PROVIDER", "fake")
-    monkeypatch.setenv("AUDIO_OUT_DIR", str(tmp_path / "audio_out"))
+    monkeypatch.setattr(tts, "REPO_ROOT", tmp_path)  # audio_out/ goes to the temp folder, not the repo
     asr._engine.cache_clear()
     tts._engine.cache_clear()
     yield
@@ -121,18 +126,31 @@ def test_split_sentences():
 
 def test_synthesize_returns_the_contract_fields_and_a_real_wav(tmp_path):
     result = synthesize("I found three science kits. My top pick is the volcano kit.")
-    assert TTS_CONTRACT_KEYS <= set(result)
-    assert os.path.isabs(result["audio_path"]) and result["audio_path"].startswith(str(tmp_path / "audio_out"))
-    assert result["duration_s"] == pytest.approx(wav_seconds(result["audio_path"]), abs=0.01)
+    assert set(result) == TTS_CONTRACT_KEYS | {"warnings"}
+    assert re.fullmatch(r"audio_out/tts-[0-9-]+-[0-9a-f]{8}\.wav", result["audio_path"])
+    assert result["duration_s"] == pytest.approx(wav_seconds(tmp_path / result["audio_path"]), abs=0.01)
     assert isinstance(result["latency_ms"], int)
     assert result["warnings"] == []
     assert result["spoken_text"] == "I found three science kits. My top pick is the volcano kit."
 
 
-def test_synthesize_writes_to_out_path(tmp_path):
-    target = tmp_path / "trace-0001.wav"
-    result = synthesize("Hello there.", out_path=target)
-    assert result["audio_path"] == str(target) and target.is_file()
+def test_synthesize_names_the_file_after_name(tmp_path):
+    result = synthesize("Hello there.", name="trace-0001")
+    assert result["audio_path"] == "audio_out/trace-0001.wav"
+    assert (tmp_path / "audio_out" / "trace-0001.wav").is_file()
+
+
+@pytest.mark.parametrize("name", ["../escape", "a/b", "", "trace 0001"])
+def test_synthesize_rejects_a_name_that_is_not_a_plain_file_name(name):
+    with pytest.raises(ValueError, match="Invalid audio name"):
+        synthesize("Hello there.", name=name)
+
+
+def test_synthesize_result_fits_the_trace_tts_schema():
+    # What the agent copies into trace.tts (everything but warnings) must pass the trace contract.
+    tts_schema = json.loads(TRACE_SCHEMA.read_text(encoding="utf-8"))["properties"]["tts"]
+    result = synthesize("My top pick is the volcano kit.", name="trace-0001")
+    jsonschema.validate({k: result[k] for k in TTS_CONTRACT_KEYS}, tts_schema)
 
 
 def test_synthesize_keeps_whole_sentences_that_fit():
@@ -164,6 +182,15 @@ def test_unknown_tts_provider_is_a_clear_error(monkeypatch):
         synthesize("Hello.")
 
 
+def test_empty_settings_mean_the_defaults(monkeypatch, tmp_path):
+    # .env.example leaves these lines empty; empty must select the default provider and voice.
+    for key in ("TTS_PROVIDER", "TTS_VOICE"):
+        monkeypatch.setenv(key, "")
+    monkeypatch.setenv("VOICE_MODEL_DIR", str(tmp_path / "no-voices"))
+    with pytest.raises(TTSError, match="en_US-lessac-medium"):
+        synthesize("Hello.")
+
+
 def test_piper_without_voice_files_explains_how_to_get_them(monkeypatch, tmp_path):
     monkeypatch.setenv("TTS_PROVIDER", "piper")
     monkeypatch.setenv("VOICE_MODEL_DIR", str(tmp_path / "no-voices"))
@@ -178,8 +205,8 @@ def test_piper_without_voice_files_explains_how_to_get_them(monkeypatch, tmp_pat
 def test_live_round_trip_piper_then_whisper(monkeypatch, tmp_path):
     monkeypatch.setenv("TTS_PROVIDER", "piper")
     monkeypatch.setenv("ASR_PROVIDER", "faster-whisper")
-    spoken = synthesize("My top pick is the volcano science kit for a nine year old.", out_path=tmp_path / "a.wav")
+    spoken = synthesize("My top pick is the volcano science kit for a nine year old.", name="live")
     assert 1 < spoken["duration_s"] < 15
-    heard = transcribe(spoken["audio_path"])["text"].lower()
+    heard = transcribe(str(tmp_path / spoken["audio_path"]))["text"].lower()
     for word in ("top pick", "volcano", "science kit"):
         assert word in heard, heard
