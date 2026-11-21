@@ -49,7 +49,12 @@ FAKE_SAMPLE_RATE = 16_000
 
 
 class TTSError(RuntimeError):
-    """The TTS provider cannot run (for example, the voice files are missing)."""
+    """No speech can be produced for this text.
+
+    Either the provider cannot run (for example, the voice files are missing) or not even one word
+    fits in `max_seconds`. No audio file is written. The caller treats it as a turn without speech:
+    trace `tts` is null and the message goes into the trace `errors` (voice contract, agent_state.md).
+    """
 
 
 # ---------------------------------------------------------------------------
@@ -72,7 +77,7 @@ def synthesize(text: str, max_seconds: float = 15.0, name: str | None = None) ->
     Returns `audio_path` (relative to the repo root, for example `audio_out/trace-0001.wav`),
     `spoken_text`, `duration_s`, `latency_ms`, and `warnings`.
     Raises ValueError for a bad `name`, a non-positive `max_seconds`, or text with nothing to say,
-    and TTSError when the provider cannot run.
+    and TTSError when the provider cannot run or not even one word fits in `max_seconds`.
     """
     if max_seconds <= 0:
         raise ValueError("max_seconds must be positive")
@@ -167,13 +172,16 @@ def _synthesize_within(engine, sentences: list[str], max_seconds: float):
             continue
         if not kept:  # the first sentence alone is too long: keep the words that fit
             words = sentence.split()
-            keep = max(1, math.floor(len(words) * max_seconds / length_s))
-            while True:
-                trimmed = " ".join(words[:keep]).rstrip(",;:") + "."
+            estimate = min(len(words), max(1, math.floor(len(words) * max_seconds / length_s)))
+            for keep in range(estimate, 0, -1):
+                trimmed = " ".join(words[:keep]).rstrip(",;:.!?") + "."
                 pcm, rate = engine.synthesize(trimmed)
-                if len(pcm) / 2 / rate <= max_seconds or keep == 1:
+                if len(pcm) / 2 / rate <= max_seconds:
                     break
-                keep -= 1
+            else:  # not even the first word fits: no speech for this turn
+                raise TTSError(
+                    f"Not even one word of the spoken summary fits in {max_seconds:g} s; no audio written"
+                )
             pieces.append(pcm)
             kept.append(trimmed)
         warnings.append(f"Spoken summary shortened to fit {max_seconds:g} s")

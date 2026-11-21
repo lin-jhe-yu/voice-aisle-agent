@@ -50,15 +50,20 @@ def transcribe(audio_path: str, language: str | None = "en") -> dict[str, Any]:
     `latency_ms` covers decoding and recognition. Loading the model happens once per process and is
     logged separately, so the first call is not slower in the trace.
 
-    Raises AudioInputError for a missing, empty, or undecodable file.
+    Raises AudioInputError for a missing, empty, or undecodable file. The file is checked and decoded
+    before the model is loaded, so bad input never loads or downloads a model.
     """
     provider = _provider()
-    engine = _engine(provider, os.environ.get("ASR_MODEL") or DEFAULT_MODEL)
 
     start = time.perf_counter()
     audio = load_audio(audio_path)
+    decode_s = time.perf_counter() - start
+
+    engine = _engine(provider, os.environ.get("ASR_MODEL") or DEFAULT_MODEL)  # not timed; logged
+
+    start = time.perf_counter()
     text, detected_language, segments = engine.transcribe(audio, language)
-    latency_ms = int((time.perf_counter() - start) * 1000)
+    latency_ms = int((decode_s + time.perf_counter() - start) * 1000)
 
     logger.info(
         "asr provider=%s audio_s=%.2f segments=%d latency_ms=%d",

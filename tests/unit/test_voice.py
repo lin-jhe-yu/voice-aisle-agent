@@ -99,6 +99,41 @@ def test_transcribe_rejects_audio_without_frames(tmp_path):
         transcribe(str(write_tone(tmp_path / "silent.wav", seconds=0)))
 
 
+class _LoaderMustNotRun:
+    """Stands in for the Whisper model: a cold-start loader that fails, and records that it ran."""
+
+    calls = 0
+
+    def __init__(self, model):
+        type(self).calls += 1
+        raise RuntimeError("model loader ran")
+
+
+@pytest.mark.parametrize("kind", ["missing", "empty", "not audio", "no frames"])
+def test_bad_audio_is_rejected_before_the_model_loads(monkeypatch, tmp_path, kind):
+    monkeypatch.setenv("ASR_PROVIDER", "faster-whisper")
+    monkeypatch.setattr(asr, "_FasterWhisperEngine", _LoaderMustNotRun)
+    _LoaderMustNotRun.calls = 0
+    path = tmp_path / "q.wav"
+    if kind == "empty":
+        path.write_bytes(b"")
+    elif kind == "not audio":
+        path.write_text("this is not audio", encoding="utf-8")
+    elif kind == "no frames":
+        write_tone(path, seconds=0)
+    with pytest.raises(AudioInputError):
+        transcribe(str(path))
+    assert _LoaderMustNotRun.calls == 0
+
+
+def test_good_audio_does_reach_the_model(monkeypatch, tmp_path):
+    # Control for the test above: with valid audio the (failing) loader is called.
+    monkeypatch.setenv("ASR_PROVIDER", "faster-whisper")
+    monkeypatch.setattr(asr, "_FasterWhisperEngine", _LoaderMustNotRun)
+    with pytest.raises(RuntimeError, match="model loader ran"):
+        transcribe(str(write_tone(tmp_path / "q.wav")))
+
+
 def test_unknown_asr_provider_is_a_clear_error(monkeypatch, tmp_path):
     monkeypatch.setenv("ASR_PROVIDER", "nope")
     with pytest.raises(ValueError, match="ASR_PROVIDER"):
@@ -162,13 +197,32 @@ def test_synthesize_keeps_whole_sentences_that_fit():
     assert result["warnings"] == ["Spoken summary shortened to fit 5 s"]
 
 
-def test_synthesize_trims_a_first_sentence_that_is_too_long():
+def test_synthesize_trims_a_first_sentence_that_is_too_long(tmp_path):
     words = " ".join(f"w{i}" for i in range(20))  # 8 s with the fake voice
     result = synthesize(words + ".", max_seconds=5)
-    assert result["duration_s"] <= 5
-    assert result["spoken_text"].split()[0] == "w0"
-    assert len(result["spoken_text"].split()) < 20
-    assert result["warnings"]
+    # 0.4 s per word: 12 words is 4.8 s, 13 would be 5.2 s.
+    assert result["spoken_text"] == " ".join(f"w{i}" for i in range(12)) + "."
+    assert wav_seconds(tmp_path / result["audio_path"]) == pytest.approx(4.8, abs=0.001)
+    assert result["duration_s"] == pytest.approx(4.8, abs=0.01)
+    assert result["warnings"] == ["Spoken summary shortened to fit 5 s"]
+
+
+def test_synthesize_trims_to_a_single_word_without_doubling_the_full_stop(tmp_path):
+    result = synthesize("Blue. Green.", max_seconds=0.5)  # one word is 0.4 s; two do not fit
+    assert result["spoken_text"] == "Blue."
+    assert wav_seconds(tmp_path / result["audio_path"]) <= 0.5
+    assert result["warnings"] == ["Spoken summary shortened to fit 0.5 s"]
+
+    result = synthesize("Blue green.", max_seconds=0.5)  # the first sentence itself is trimmed
+    assert result["spoken_text"] == "Blue."
+    assert wav_seconds(tmp_path / result["audio_path"]) <= 0.5
+
+
+def test_synthesize_writes_nothing_when_not_even_one_word_fits(tmp_path):
+    # No speech for the turn: the caller sets trace tts to null and lists the error.
+    with pytest.raises(TTSError, match="Not even one word"):
+        synthesize("Blue.", max_seconds=0.2)  # one word is 0.4 s with the fake voice
+    assert not (tmp_path / "audio_out").exists() or not any((tmp_path / "audio_out").iterdir())
 
 
 def test_synthesize_rejects_text_with_nothing_to_say():
