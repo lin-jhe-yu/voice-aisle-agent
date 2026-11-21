@@ -63,7 +63,9 @@ def test_structured_output_follows_the_schema(provider, key_env, model_env):
 
 
 @pytest.mark.parametrize("provider,key_env,model_env", CASES)
-def test_tool_call_round_trip(provider, key_env, model_env):
+def test_tool_selection_on_the_first_turn(provider, key_env, model_env):
+    """The model picks the tool and its arguments. The tool result is not sent back, so the second turn
+    (a final answer built from the result) is not covered here."""
     reply = _model(provider, key_env, model_env).generate(
         [{"role": "user", "content": "Use the tool to look for a 500-piece jigsaw puzzle."}], tools=TOOLS
     )
