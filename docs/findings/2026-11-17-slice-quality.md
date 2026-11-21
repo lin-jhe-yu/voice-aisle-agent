@@ -106,7 +106,7 @@ Learning & Education and Play Vehicles hold most of the non-toys and hobby items
 | 126 | `a2fa2cdc80571877ab78c52bf2985398` | Age check | Stuffed Animals & Plush Toys | Wild Republic Cheetah Baby Plush, Stuffed Animal, Plush Toy, Gifts... | Plush with min_age 0; plausible for plush, but confirm in the spec. |
 | 129 | `4113d917ad2aebb11bda8be942af8c8f` | Age check | Stuffed Animals & Plush Toys | Wild Republic T-Rex Plush, Dinosaur Stuffed Animal, Plush Toy, Gift... | Plush with min_age 0; plausible for plush, but confirm in the spec. |
 
-Two prices looked odd but were judged fine: a $99 wooden block set (oversized hollow blocks; plausible) and a $435 LEGO Technic set (a real toy, already flagged `price_outlier`).
+Two prices looked odd but were judged fine: "AmazonBasics Over-Sized Hollow Wooden Building Block Set" at $99.00 (`4bcc57fbd5178c51fa61f82b58eee81b`; plausible for oversized blocks) and "LEGO Technic Liebherr R 9800 Excavator 42100" at $434.95 (`439c1d5867c9ee69039d152525288a48`; a real toy, already flagged `price_outlier`).
 
 The sample also showed brand problems, recorded in the extraction note.
 
