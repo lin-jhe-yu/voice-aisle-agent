@@ -20,6 +20,8 @@ For each point below, the alternative is listed after "instead of".
 7. **Conversation history:** part of the state from the start, with `conversation_id`, `turn_index`, `messages`, and inherited constraints on follow-up turns (instead of single-turn only).
 8. **`steps[].output`:** free-form in v0, tightened after B3 to B6 (instead of locking it now).
 9. **Model calls in the trace:** every step records its calls in `llm_calls` (provider, actual model id, tokens, latency, attempts), so cost and silent model changes are visible (instead of logging them elsewhere).
+10. **Blocked turns:** a guard BLOCK goes to a `refusal` step and then `guard_out`, with `safety.blocked = true` and a fixture for it (instead of leaving blocked turns without a valid trace).
+11. **Speech fields:** `tts.audio_path` (relative to the repo root, `audio_out/<trace_id>.wav`, git-ignored), `tts.spoken_text` (what was actually spoken), and `tts = null` when no speech was produced (instead of two different names for the path and no record of shortened text).
 
 Also: the spoken summary is capped at 40 words, which is about 15 seconds at 150 to 160 words per minute; confirm with real TTS timings.
 

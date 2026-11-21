@@ -1,18 +1,23 @@
-# PLACEHOLDER handles. Replace @TEAMMATE1 ... @TEAMMATE5 with real GitHub handles.
-# Do not enable "Require review from Code Owners" until they are replaced.
+# Review requests from this file only reach people who have accepted the repository invitation.
 # One path pattern per line (the last matching pattern wins).
-/src/voice_aisle_agent/data/      @TEAMMATE1
-/src/voice_aisle_agent/indexing/  @TEAMMATE1
-/notebooks/                       @TEAMMATE1
-/index/                           @TEAMMATE1
-/config/                          @TEAMMATE1
-/src/voice_aisle_agent/mcp_server/ @TEAMMATE2
-/src/voice_aisle_agent/agent/     @TEAMMATE3
-/src/voice_aisle_agent/voice/     @TEAMMATE4
-/src/voice_aisle_agent/ui/        @TEAMMATE4
-/eval/                            @TEAMMATE5
-/docs/                            @TEAMMATE5
-/prompts/                         @TEAMMATE5
-/README.md                        @TEAMMATE5
-/docs/contracts/                  @TEAMMATE3
-/fixtures/                        @TEAMMATE3
+/src/voice_aisle_agent/data/      @dianachen1013
+/src/voice_aisle_agent/indexing/  @dianachen1013
+/notebooks/                       @dianachen1013
+/index/                           @dianachen1013
+/config/                          @dianachen1013
+# Enable after Matteo accepts the invitation:
+# /src/voice_aisle_agent/mcp_server/ @MatteoMirgone
+/src/voice_aisle_agent/agent/     @lin-jhe-yu
+/src/voice_aisle_agent/agent/guardrails/ @lin-jhe-yu
+/src/voice_aisle_agent/voice/     @yyc030703
+/src/voice_aisle_agent/ui/        @yyc030703
+/eval/                            @yryry0325-oss
+/docs/                            @yryry0325-oss
+/docs/eval/                       @yryry0325-oss
+/docs/presentation/               @yryry0325-oss
+/prompts/                         @yryry0325-oss
+/README.md                        @yryry0325-oss
+/docs/contracts/                  @lin-jhe-yu
+# Enable after Matteo accepts the invitation (replaces the line above):
+# /docs/contracts/                  @lin-jhe-yu @MatteoMirgone
+/fixtures/                        @lin-jhe-yu
