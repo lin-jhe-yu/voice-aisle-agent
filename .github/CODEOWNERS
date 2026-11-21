@@ -5,8 +5,7 @@
 /notebooks/                       @dianachen1013
 /index/                           @dianachen1013
 /config/                          @dianachen1013
-# Enable after Matteo accepts the invitation:
-# /src/voice_aisle_agent/mcp_server/ @MatteoMirgone
+/src/voice_aisle_agent/mcp_server/ @MatteoMirgone
 /src/voice_aisle_agent/agent/     @lin-jhe-yu
 /src/voice_aisle_agent/agent/guardrails/ @lin-jhe-yu
 /src/voice_aisle_agent/voice/     @yyc030703
@@ -17,7 +16,5 @@
 /docs/presentation/               @yryry0325-oss
 /prompts/                         @yryry0325-oss
 /README.md                        @yryry0325-oss
-/docs/contracts/                  @lin-jhe-yu
-# Enable after Matteo accepts the invitation (replaces the line above):
-# /docs/contracts/                  @lin-jhe-yu @MatteoMirgone
+/docs/contracts/                  @lin-jhe-yu @MatteoMirgone
 /fixtures/                        @lin-jhe-yu
