@@ -7,7 +7,7 @@ data:
 	python -m voice_aisle_agent.data.build_products --download
 
 index:
-	@echo "TODO (issue A6): build the vector index"
+	scripts/build_index.sh --test-queries
 
 mcp:
 	@echo "TODO (issue A7): start the MCP server"
