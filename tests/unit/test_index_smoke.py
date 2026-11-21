@@ -137,6 +137,7 @@ def test_documents_are_embedded_without_the_query_prefix(products_path, tmp_path
     assert manifest["query_prefix"] == "Q: "
     assert len(embedder.seen) == len(PRODUCTS)
     assert not any(text.startswith("Q: ") for text in embedder.seen)
+    assert not any(bi.BGE_QUERY_PREFIX in text for text in embedder.seen)  # the real BGE prefix either
 
 
 def test_search_puts_the_query_prefix_on_the_query(products_path, tmp_path):
