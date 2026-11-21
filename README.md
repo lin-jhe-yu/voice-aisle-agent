@@ -54,7 +54,7 @@ Filled in after evaluation. No estimated numbers are shown here.
 python -m venv .venv && source .venv/bin/activate   # once per terminal session: activate before anything else
 make setup   # install the package and the dev tools into the active environment
 make data    # download the dataset and build products.parquet   (available after issue A4)
-make index   # build the vector index                           (available after issue A6)
+make index   # build the vector index (run make data first)
 make mcp     # start the MCP server                             (available after issue A7)
 make demo    # start the app                                    (available after issue A11)
 make test    # run the tests
