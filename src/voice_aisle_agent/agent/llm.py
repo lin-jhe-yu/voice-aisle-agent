@@ -99,6 +99,20 @@ def _number(env: Mapping[str, str], name: str, role: str | None, default, cast):
         raise LLMConfigError(f"{name} must be a number, got {raw!r}") from exc
 
 
+def _api_key(env: Mapping[str, str], provider: str, role: str) -> str:
+    """The key for one role: <PROVIDER>_API_KEY_<ROLE>, then <PROVIDER>_API_KEY, then LLM_API_KEY.
+
+    A role never reads another role's key. Empty strings count as unset. The error names the
+    variables and never contains a value.
+    """
+    names = [f"{KEY_ENV[provider]}_{role.upper()}", KEY_ENV[provider], "LLM_API_KEY"]
+    for name in names:
+        value = env.get(name)
+        if value not in (None, ""):
+            return value
+    raise LLMConfigError(f"Set one of {', '.join(names)} for provider {provider!r} and role {role!r}")
+
+
 def load_settings(role: str, env: Mapping[str, str] | None = None) -> LLMSettings:
     """Build the settings for one role from environment variables (see .env.example)."""
     if role not in ROLES:
@@ -115,9 +129,7 @@ def load_settings(role: str, env: Mapping[str, str] | None = None) -> LLMSetting
 
     api_key = None
     if provider != "fake":
-        api_key = env.get(KEY_ENV[provider]) or env.get("LLM_API_KEY") or None
-        if not api_key:
-            raise LLMConfigError(f"Set {KEY_ENV[provider]} (or LLM_API_KEY) for provider {provider!r}")
+        api_key = _api_key(env, provider, role)
 
     extra: dict = {}
     raw_extra = _env_value(env, "LLM_EXTRA_JSON", role)

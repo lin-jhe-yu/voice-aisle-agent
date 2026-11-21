@@ -101,3 +101,73 @@ def test_factory_returns_a_fake_for_every_role_without_any_setup():
 def test_factory_accepts_explicit_settings():
     model = get_chat_model("router", settings=LLMSettings(provider="fake", model="x"))
     assert model.generate([{"role": "user", "content": "hi"}]).model_id == "x"
+
+
+# ---------------------------------------------------------------- API key precedence
+# Order: <PROVIDER>_API_KEY_<ROLE>, then <PROVIDER>_API_KEY, then LLM_API_KEY. There is no LLM_API_KEY_<ROLE>.
+KEY_VARIABLES = [("openai", "OPENAI_API_KEY"), ("anthropic", "ANTHROPIC_API_KEY"), ("gemini", "GEMINI_API_KEY")]
+
+
+def _key_env(provider, **keys):
+    return {"LLM_PROVIDER": provider, "LLM_MODEL": "m", **keys}
+
+
+@pytest.mark.parametrize("provider,variable", KEY_VARIABLES)
+def test_only_the_role_key_is_enough(provider, variable):
+    env = _key_env(provider, **{f"{variable}_ROUTER": "role-key"})
+    assert load_settings("router", env=env).api_key == "role-key"
+
+
+@pytest.mark.parametrize("provider,variable", KEY_VARIABLES)
+def test_only_the_provider_key_is_enough_for_every_role(provider, variable):
+    env = _key_env(provider, **{variable: "provider-key"})
+    assert all(load_settings(role, env=env).api_key == "provider-key" for role in ROLES)
+
+
+@pytest.mark.parametrize("provider,variable", KEY_VARIABLES)
+def test_only_the_generic_key_is_enough(provider, variable):
+    env = _key_env(provider, LLM_API_KEY="generic-key")
+    assert load_settings("critic", env=env).api_key == "generic-key"
+
+
+@pytest.mark.parametrize("provider,variable", KEY_VARIABLES)
+def test_role_key_beats_provider_key_beats_generic_key(provider, variable):
+    env = _key_env(provider, LLM_API_KEY="generic-key", **{variable: "provider-key", f"{variable}_ROUTER": "role-key"})
+    assert load_settings("router", env=env).api_key == "role-key"
+    assert load_settings("answerer", env=env).api_key == "provider-key"
+    env.pop(variable)
+    assert load_settings("answerer", env=env).api_key == "generic-key"
+
+
+@pytest.mark.parametrize("provider,variable", KEY_VARIABLES)
+def test_a_role_never_uses_another_roles_key(provider, variable):
+    env = _key_env(provider, **{f"{variable}_ROUTER": "router-key"})
+    with pytest.raises(LLMConfigError):
+        load_settings("answerer", env=env)
+    env[variable] = "provider-key"
+    assert load_settings("answerer", env=env).api_key == "provider-key"
+
+
+@pytest.mark.parametrize("provider,variable", KEY_VARIABLES)
+def test_a_missing_key_names_the_variables_and_prints_no_value(provider, variable):
+    env = _key_env(provider, **{f"{variable}_ROUTER": "router-secret-value"})
+    with pytest.raises(LLMConfigError) as info:
+        load_settings("answerer", env=env)
+    message = str(info.value)
+    assert f"{variable}_ANSWERER" in message and variable in message and "LLM_API_KEY" in message
+    assert "router-secret-value" not in message
+
+
+def test_empty_key_values_count_as_unset():
+    env = _key_env("openai", OPENAI_API_KEY_ROUTER="", OPENAI_API_KEY="provider-key")
+    assert load_settings("router", env=env).api_key == "provider-key"
+
+
+def test_a_roles_provider_decides_which_key_variables_it_reads():
+    env = {
+        "LLM_PROVIDER": "gemini", "LLM_MODEL": "m", "GEMINI_API_KEY": "gemini-key",
+        "LLM_PROVIDER_CRITIC": "anthropic", "LLM_MODEL_CRITIC": "c", "ANTHROPIC_API_KEY_CRITIC": "critic-key",
+        "GEMINI_API_KEY_CRITIC": "wrong-provider-key",
+    }
+    assert load_settings("critic", env=env).api_key == "critic-key"
+    assert load_settings("router", env=env).api_key == "gemini-key"
