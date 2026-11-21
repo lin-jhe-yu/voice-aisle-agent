@@ -13,7 +13,7 @@ from typing import Callable
 from langgraph.graph import END, START, StateGraph
 
 from voice_aisle_agent.agent.deps import Dependencies
-from voice_aisle_agent.agent.nodes.answerer import answerer
+from voice_aisle_agent.agent.nodes.answerer import answerer, repair_answer
 from voice_aisle_agent.agent.nodes.critic import critic
 from voice_aisle_agent.agent.nodes.guards import guard_in, guard_out
 from voice_aisle_agent.agent.nodes.planner import planner
@@ -69,8 +69,11 @@ def run_turn(graph, deps: Dependencies, *, user_text: str, conversation_id: str,
     answer = dict(final["draft_answer"])
     errors = list(final.get("errors", []))
     report = final.get("critic_report")
-    if report and not report["grounded"]:   # the revision budget ran out: say so instead of hiding it
-        answer["safety"] = {**answer["safety"], "flags": answer["safety"]["flags"] + ["ungrounded_after_revision"]}
+    if report and not report["grounded"]:   # the revision budget ran out: remove what cannot be verified, and say so
+        answer = repair_answer(answer, final.get("private_results", []), final.get("live_results", []),
+                               max_price=final.get("constraints", {}).get("max_price"))
+        flags = answer["safety"]["flags"]
+        answer["safety"] = {**answer["safety"], "flags": flags if "ungrounded_after_revision" in flags else flags + ["ungrounded_after_revision"]}
         errors.append("critic: " + "; ".join(report["issues"]))
     return {
         "trace_id": final["trace_id"], "conversation_id": conversation_id, "turn_index": turn_index,

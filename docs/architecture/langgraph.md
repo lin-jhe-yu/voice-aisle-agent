@@ -11,20 +11,34 @@ guard_in -> router -> planner -> retriever -> answerer <-> critic -> guard_out -
 ```
 
 - A guard BLOCK on the input goes to `refusal`, then `guard_out`. No other node runs, no tool is called, and the trace still starts with `guard_in` and ends with `guard_out`.
-- The router skips planner and retriever when the request is too vague (`clarification_needed`), and for `unsafe` and `out_of_scope`. The answerer then asks one question or declines. This is a proposal that the contract does not forbid; only a guard BLOCK produces the refusal path.
-- The critic may send a draft back to the answerer once (`MAX_REVISIONS` in `graph.py`). If it is still ungrounded the turn ends anyway, with the flag `ungrounded_after_revision` on the answer and a line in `errors`; the problem is shown, never hidden.
+- The router skips planner and retriever when the request is too vague (`clarification_needed`), and for `unsafe` and `out_of_scope`. The answerer then asks one question, or declines in a fixed sentence: "I can't help with that request. I can help you find toys by age, budget, and category." with the flag `unsafe_request`, or "I only help with toy shopping from this catalog. Tell me the age, budget, and kind of toy you want." with the flag `out_of_scope`. Both have `safety.blocked = false`, an empty table, and no citations. This is a proposal that the contract does not forbid; only a guard BLOCK produces the refusal path.
+- An intent returned by the model is never overwritten. The rule that turns a request without product, budget, or age into `clarification_needed` applies only to the rule-based path.
+- The critic may send a draft back to the answerer once (`MAX_REVISIONS` in `graph.py`). On that second pass the answerer reads the critic's issues and applies `repair_answer`. If the critic still rejects the draft, `run_turn` applies `repair_answer` before the answer leaves the graph, adds the flag `ungrounded_after_revision`, and keeps the critic's issues in `errors`. A rejected draft is never shown as it was.
+- `repair_answer(answer, private_results, live_results)` (in `answerer.py`, a pure function) drops table rows whose `doc_id` was not retrieved or that cite something not in the citation list, drops citations that were never retrieved, keeps at most three rows, and rebuilds the text and the spoken summary from the rows that remain. If no row remains the answer becomes "I could not verify the products I found against the catalog, so I am not recommending any. Please try again with a different request." with an empty table and the flag.
 
 ## Nodes
 
 | Node | In the skeleton | Replaced by |
 |---|---|---|
 | `guard_in`, `guard_out` | `deps.guard(direction, text)`; the default rule blocks "ignore your rules" and similar. No guard configured: recorded as ALLOW, "guard disabled" | the real guard (B7 adds the age and small-parts rules) |
-| `router` | rules: budget and age in digits or words, a short topic list, live-data words, follow-up inheritance. If `deps.llm` is set the model is asked first and a model call is recorded | B3 (prompt in `prompts/router.md`) |
+| `router` | rules: budget (`min_price` and `max_price`) and age (years, months, "newborn"), a short topic list, live-data words, follow-up inheritance. If `deps.llm` is set the model is asked first; see "The router and the model" below | B3 (the prompt is already `prompts/router.md`) |
 | `planner` | private catalog, plus live search when the router says the request needs current data | B4 |
-| `retriever` | one `rag.search` with the constraints as filters; one `web.search` about the top match; reconcile by title (a live title containing every word of the private title); a price difference is a conflict | B1, B2, B5 |
-| `answerer` | template: at most three rows, every row cited, spoken summary of at most 40 words, `missing_info` says there is no rating | B6 |
+| `retriever` | one `rag.search` with `max_price`, `min_price`, and `child_age_years` as filters; one `web.search` about the top match; reconcile by title (a live title containing every word of the private title) | B1, B2, B5 |
+| `answerer` | template: at most three rows, every row cited, spoken summary of at most 40 words, `missing_info` says there is no rating; declines `unsafe` and `out_of_scope`; applies the budget to the reported price; repairs the draft on a revision | B6 |
 | `critic` | mechanical: every row and citation is backed by something retrieved in this turn, at most three rows, spoken summary at most 40 words | B6 (adds a model check) |
 | `refusal` | fixed text, `safety.blocked = true` | stays |
+
+## The router and the model
+
+- **Prompt:** the system prompt is read at run time from `prompts/router.md` by `load_prompt("router")` (`agent/prompts.py`: the text of the "## System prompt" section and the `Version:` line; a clear `PromptError` if the file is missing). The step's `prompt` is `{"file": "prompts/router.md", "version": <read from the file>}`. `prompts/README.md` lists the prompt files.
+- **History:** the model gets the system prompt, a system note "Constraints from earlier turns: <JSON of memory_constraints>", the last 6 messages of the conversation, and then the user's text, so a follow-up such as "Which of those is the cheapest?" is understood.
+- **Errors:** if the call raises (timeout, rate limit), the reply is not valid JSON, it has no `intent` or `needs_live_data`, or the intent is not in the allowed list, the router records "router: model failed: <reason>; used rules" in `errors` and the rules decide. If a reply was received its call and the prompt are still recorded; if the call itself raised, neither is (a step has a prompt only if it has model calls).
+- **Rules for budget:** "under, below, less than, up to, at most, no more than, max" set `max_price`; "over, more than, above, at least, min" set `min_price`; "between X and Y", "X to Y", "$X-$Y" set both; a bare "$N" is a ceiling. Amounts can be digits, with or without `$`, or words ("twenty five", "twenty-five", "one hundred"). Numbers followed by years, months, or pieces are not prices.
+- **Rules for age:** "N year(s) old" and "N month(s) old" (digits, or the words one to twenty-four for months), months converted to years ("18-month-old" is 1.5); "newborn" is 0. A child under 3 gets the flag `child_under_3`. "A 3 month subscription" has no age.
+
+## Prices and reconciliation
+
+The retriever compares a private product with a live result of the same title. The resolution is "prices agree" only when both prices exist and match; "report the live price, cite both" on a conflict; "live price unknown" when the live price is null (the row stays `private` and the live page is not cited); "private price unknown; live price used" when only the private price is null (the row is `live` and the live page is cited). When the reported price is the live price, the answerer recomputes `price_per_piece` from it with `voice_aisle_agent.data.extractors.price_per_piece`. If `max_price` or `min_price` is set and the reported price is outside it, the row and its citation are left out and the text says how many options were left out because the current price is outside the budget; the spoken summary counts only the rows that remain.
 
 ## State and trace
 
@@ -34,7 +48,7 @@ A node that calls a model puts the call in `llm_calls` (from the reply's `to_tra
 
 ## Dependencies, not imports
 
-`Dependencies` (`deps.py`) carries what the graph needs from outside: `rag_search`, `web_search`, `guard`, `llm`, and an id generator. The graph imports no vendor SDK and no MCP client. Tests use `fakes.FakeRagSearch` (the invented products in `fixtures/products_sample.json`, same filters as the contract) and `fakes.FakeWebSearch` (canned live results). To use the real LLM layer (issue A9) a node calls `deps.llm("router")`; the wiring is `Dependencies(llm=get_chat_model, ...)`.
+`Dependencies` (`deps.py`) carries what the graph needs from outside: `rag_search`, `web_search`, `guard`, `llm`, and an id generator. The graph imports no vendor SDK and no MCP client. Tests use `fakes.FakeRagSearch` (the invented products in `fixtures/products_sample.json`; it applies `max_price`, `min_price`, `child_age_years`, `exclude_unknown_age`, `sub_categories`, and `include_flagged`, skips a product without a price when a price filter is active, clamps `top_k` to 1 to 20, and echoes the applied filters with defaults filled in) and `fakes.FakeWebSearch` (canned live results). To use the real LLM layer (issue A9) a node calls `deps.llm("router")`; the wiring is `Dependencies(llm=get_chat_model, ...)`.
 
 ## Running a turn
 
@@ -52,7 +66,7 @@ follow_up = chat.ask("Which of those is the cheapest?")     # inherits budget, a
 
 ## Tests
 
-`tests/integration/test_graph_smoke.py` runs whole turns and checks each trace against the contract schema and its invariants: a normal turn, a blocked input, a follow-up, a vague request, no match, a failed live search, a failed catalog search, a draft sent back by the critic, a draft that stays ungrounded, a recorded model call, a missing guard, and an output-guard block. `tests/unit/test_graph_nodes.py` tests the rules, the reconciliation, the critic, the spoken-summary limit, and the fake catalog.
+`tests/integration/test_graph_smoke.py` runs whole turns and checks each trace against the contract schema and its invariants: a normal turn, a blocked input, a follow-up, a vague request, no match, a failed live search, a failed catalog search, a draft sent back by the critic, a draft that stays ungrounded, a recorded model call, a missing guard, and an output-guard block. `tests/unit/test_graph_nodes.py` tests the rules, the reconciliation, the critic, the spoken-summary limit, and the fake catalog. The answer to the review of pull request #56 is covered by `tests/unit/test_graph_review_fixes.py` and `tests/integration/test_graph_review_turns.py` (test names start with `test_item_a_` to `test_item_k_`, one letter per review item): model errors, `repair_answer`, ungrounded drafts, months, price bounds, declines, the prompt file, the reported price, missing prices, the history for the model, and the fake catalog.
 
 ## Dependencies and one privacy note
 
@@ -60,6 +74,6 @@ LangGraph 1.2.20 with its main dependencies pinned to releases that were at leas
 
 ## Limits of the skeleton
 
-- Rules, not models: the router's topic list is short and the budget and age patterns cover common phrasings only.
+- Rules, not models: the router's topic list is short and the budget and age patterns cover common phrasings only (for example not "twenty dollars or less", and not an age written as "2 years 6 months").
 - The fake web search returns the same canned results whatever the query, so reconciliation is only exercised for the products in the fixtures.
 - Nothing here has run with the real LLM layer, the real index, or the real tools.

@@ -1,7 +1,7 @@
 """Retriever: rag.search, then web.search when the plan asks for it, then reconcile private and live data.
 
 Skeleton: one rag.search with the constraints as filters, one web.search about the top private match, and a
-reconciliation by title. Issue B5 makes this a real hybrid retrieval. A failed tool is recorded and the turn
+reconciliation by title (a missing price is never reported as an agreement). Issue B5 makes this a real hybrid retrieval. A failed tool is recorded and the turn
 continues with what is available.
 """
 from __future__ import annotations
@@ -30,10 +30,17 @@ def reconcile(private_results: list, live_results: list) -> list:
             if titles_match(product["title"], live["title"]):
                 private_price, live_price = product.get("price"), live.get("price")
                 conflict = live_price is not None and private_price is not None and abs(live_price - private_price) > 0.005
+                if live_price is None:
+                    resolution = "live price unknown"                      # nothing was compared
+                elif private_price is None:
+                    resolution = "private price unknown; live price used"
+                elif conflict:
+                    resolution = "report the live price, cite both"
+                else:
+                    resolution = "prices agree"                           # only when both prices exist and match
                 out.append({
                     "doc_id": product["doc_id"], "private_price": private_price, "live_price": live_price,
-                    "live_url": live["url"], "conflict": bool(conflict),
-                    "resolution": "report the live price, cite both" if conflict else "prices agree",
+                    "live_url": live["url"], "conflict": bool(conflict), "resolution": resolution,
                 })
                 break
     return out
@@ -44,7 +51,7 @@ def retriever(state: dict, deps) -> StepResult:
     sources = state.get("plan", {}).get("sources", ["rag"])
     tool_calls, errors, private, live = [], [], [], []
 
-    filters = {k: v for k, v in (("max_price", constraints.get("max_price")), ("child_age_years", constraints.get("child_age_years"))) if v is not None}
+    filters = {k: constraints[k] for k in ("max_price", "min_price", "child_age_years") if constraints.get(k) is not None}
     request = {"query": constraints.get("topic") or state["user_text"], "top_k": 3, "filters": filters}
     response, record = timed_tool_call("rag.search", deps.rag_search, request, "doc_id")
     tool_calls.append(record)
