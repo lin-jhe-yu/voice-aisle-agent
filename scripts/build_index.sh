@@ -32,4 +32,8 @@ if ! python -c "import faiss, sentence_transformers" 2>/dev/null; then
   exit 1
 fi
 
+# faiss, torch, and scikit-learn each ship their own OpenMP runtime (libomp); on macOS two of them in one
+# process crash with a segmentation fault on the first multi-threaded call. One thread avoids it.
+export OMP_NUM_THREADS="${OMP_NUM_THREADS:-1}"
+
 exec python -m voice_aisle_agent.indexing.build_index "$@"

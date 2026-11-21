@@ -15,7 +15,9 @@ A product with no features text is embedded on its title alone. Every row of the
 rows too: the price_outlier and price_missing filters belong to the caller (rag.search), not to the index.
 
 The embedding model comes from EMBEDDING_MODEL, or BAAI/bge-small-en-v1.5 when that is empty
-(docs/decisions/003-embedding-model.md). The model name "hash" selects a small deterministic embedder that
+(docs/decisions/003-embedding-model.md). On macOS, run it with OMP_NUM_THREADS=1 (scripts/build_index.sh sets it): faiss, torch, and scikit-learn each
+ship their own OpenMP runtime, and two in one process crash with a segmentation fault.
+The model name "hash" selects a small deterministic embedder that
 needs no download; tests use it, and it is useless for real retrieval.
 
 Scores: vectors are L2-normalized, so the inner product is the cosine similarity in [-1, 1]. `search`
@@ -115,7 +117,7 @@ class SentenceTransformerEmbedder:
             convert_to_numpy=True,
             show_progress_bar=len(texts) > 500,
         )
-        return _normalize(vectors)
+        return np.asarray(vectors, dtype=np.float32)  # already L2-normalized by normalize_embeddings=True
 
 
 def model_name_from_env() -> str:
