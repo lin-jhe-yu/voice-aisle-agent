@@ -3,28 +3,28 @@ Issue: [A12]   Owner: Justin (T5)   Date: 2026-11-20   Status: final
 
 ## Question
 
-How can ProofAgent evaluate the same shopping conversation a user sees, including the evidence behind each recommendation?
+How can ProofAgent score a shopping conversation using the same answers, tool calls and product evidence the shopper's agent used?
 
 ## Method
 
-Inspected the LangGraph routing, retrieval tool and scenario runner in the course notebook *Building a Secure RAG Agent with LangGraph & ProofAgent* without executing it. Compared them with our [agent state](../contracts/agent_state.md), [trace schema](../contracts/trace.schema.json) and the [upstream Harness response type](https://github.com/ProofAgent-ai/proofagent-harness/blob/7956d3458ae34bdad160d1ab10a9be1428a10084/src/proofagent_harness/schemas.py#L271-L292).
+Read the course notebook *Building a Secure RAG Agent with LangGraph & ProofAgent* and compared its routing and tests with the [agent state](../contracts/agent_state.md), [trace schema](../contracts/trace.schema.json) and pinned [Harness response type](https://github.com/ProofAgent-ai/proofagent-harness/blob/7956d3458ae34bdad160d1ab10a9be1428a10084/src/proofagent_harness/schemas.py#L271-L292).
 
 ## Result
 
-**Reuse from the course notebook.** ProofAgent Nano checks the input before the model or retrieval tool runs. The blocked branch ends immediately. When retrieval runs, it records the evidence by document chunk. Reuse that routing and evidence-capture pattern. Voice Aisle also requires an output guard and uses product `doc_id` values. The notebook counts tool calls and starts each scenario with empty history.
+**Reuse from the notebook.** Nano checks input before the model or retriever runs. A blocked request ends there. Reuse its short-circuit, retrieval evidence capture, tool counts and fresh scenario history. Voice Aisle also checks output and cites catalog products by `doc_id`.
 
-**Add for B13.** ProofAgent Harness evaluates the conversation. Expose `agent(message: str) -> AgentResponse` in `eval/adapter.py`. Run one graph turn per call, retaining conversation ID and history across follow-ups. Reset them between independent scenarios. The response uses these fields from the exported turn.
+**B13 adapter.** Expose a synchronous `agent(message: str) -> AgentResponse` in `eval/adapter.py`. The evaluator in `.venv-eval` loads Harness and judge credentials. Its proxy starts a worker with `.venv/bin/python`, where the shopping package, LangGraph, MCP and provider dependencies are installed. Pass each process only its required credentials. Serialize turn, reset and close requests over JSON Lines, waiting for each reply. One worker owns the graph, event loop and MCP stdio session across calls from [Harness threads](https://github.com/ProofAgent-ai/proofagent-harness/blob/7956d3458ae34bdad160d1ab10a9be1428a10084/src/proofagent_harness/agents/conductor.py#L739-L743). Close the session and worker on exit.
 
-| ProofAgent field | Evidence from Voice Aisle |
+Attach `agent.reset = reset` for the [Harness calibration hook](https://github.com/ProofAgent-ai/proofagent-harness/blob/7956d3458ae34bdad160d1ab10a9be1428a10084/src/proofagent_harness/harness.py#L2114-L2120). Also call `agent.reset()` before each independent B12 scenario. Wait for the worker to acknowledge a fresh conversation ID, empty history, cleared constraints and evidence, and turn zero. Follow-ups keep the same conversation, budget and age constraints.
+
+| Response field | Build it from this turn |
 |---|---|
-| `text` | Return `trace["answer"]["text"]`, the full user-facing answer. The graph calls this `final_answer.text` before export. |
-| `tools_called` | Walk `steps[].tool_calls[]` in order. Map `tool` to `name` and `arguments` to `args`. In `result`, preserve the recorded status, result IDs and any error. Web URLs stay with their web call. |
-| `retrievals` | For each distinct ID returned by `rag.search`, match that turn's MCP response by `doc_id`. Use the ID as `source` and serialize the returned product evidence as a short text `chunk`. Flag missing evidence. |
+| `text` | Use the exported `answer.text` (graph state `final_answer.text`). |
+| `tools_called` | Walk `steps[].tool_calls[]` in order. Map `tool` to `name` and `arguments` to `args`. Keep status, result IDs (including web URLs) and errors in `result`. Use `rag.search` and `web.search` in the report, context schemas and expected/forbidden tool checks. Underscored aliases belong at the model boundary. |
+| `retrievals` | The trace supplies the union of private result IDs. [Contract proposal #69](https://github.com/lin-jhe-yu/voice-aisle-agent/issues/69) pairs them with the actual MCP rows. Capture each `rag.search` response by turn and call ordinal before `private_results` can change. Emit each ID once, in first-seen order, with `source=doc_id`, `chunk` as serialized returned product text and the row's `score`. Flag missing evidence and omit the unsupported entry. |
 
-Using the [Harness example](https://github.com/ProofAgent-ai/proofagent-harness/blob/7956d3458ae34bdad160d1ab10a9be1428a10084/examples/02_agent_with_tools.py#L339-L376), build an `AgentContext` from shopping prompts, catalog evidence and MCP tool schemas, then call `Harness(llm=judge).evaluate(agent, role=role, goal=goal, context=context)`. Keep B12's scenario checks alongside the judge's scores.
+Pass shopping prompts and dotted tool schemas in `context=AgentContext(system_prompt=..., tools=...)`. Supply catalog reference material separately through `Harness(llm=judge).evaluate(agent, role=role, goal=goal, knowledge=catalog, context=context)`. Keep B12 pass/fail checks beside judge scores. [Harness knowledge handling](https://github.com/ProofAgent-ai/proofagent-harness/blob/7956d3458ae34bdad160d1ab10a9be1428a10084/src/proofagent_harness/harness.py#L1212-L1239)
 
 ## Decision or next step
 
-The [first turn](../../fixtures/agent_trace.json) records two calls and three private IDs. The [follow-up](../../fixtures/agent_trace_followup.json) keeps the same conversation and calls only `rag.search`. The [blocked turn](../../fixtures/agent_trace_blocked.json) returns a refusal with empty tool and retrieval lists. Reproduce the contract checks with `python -m pytest -q tests/contracts`.
-
-After A8 lands, run one real scenario in `.venv-eval` for B13 and export the scorecard with `report.to_json(path)` and `report.to_markdown(path)`.
+Run `. .venv/bin/activate && python -m pytest -q tests/contracts`. Fixtures show [two calls and three private IDs](../../fixtures/agent_trace.json), [one follow-up call in the same conversation](../../fixtures/agent_trace_followup.json) and [a refusal with zero calls](../../fixtures/agent_trace_blocked.json). After A8 lands, B13 should verify reset isolation and evidence capture end to end, then export the first scorecard with `report.to_json(path)` and `report.to_markdown(path)`.
