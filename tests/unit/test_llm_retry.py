@@ -96,7 +96,7 @@ def test_the_deadline_stops_retries_that_would_run_past_the_time_budget():
     class Slow503(FakeChatModel):
         """Every attempt takes 10 seconds and then fails with a 503."""
 
-        def _call_once(self, messages, tools, schema):
+        def _call_once(self, messages, tools, schema, timeout_s=None):
             now["t"] += 10.0
             raise _Err(503)
 
@@ -106,7 +106,7 @@ def test_the_deadline_stops_retries_that_would_run_past_the_time_budget():
     )
     with pytest.raises(LLMCallError, match="deadline") as info:
         model.generate(MSG)
-    assert info.value.status == 503
+    assert info.value.status is None and info.value.last_status == 503  # a deadline expiry has no HTTP status
     # 10 s attempt, 1 s wait, 10 s attempt, 2 s wait, 10 s attempt = 33 s. The third failure sees that
     # another 4 s wait would pass the 25 s budget and stops. The deadline stops new retries; it does not
     # interrupt an attempt in flight (the per-attempt timeout does that).
@@ -117,7 +117,7 @@ def test_deadline_zero_means_no_time_limit():
     now = {"t": 0.0}
 
     class Slow503(FakeChatModel):
-        def _call_once(self, messages, tools, schema):
+        def _call_once(self, messages, tools, schema, timeout_s=None):
             now["t"] += 1000.0
             raise _Err(503)
 

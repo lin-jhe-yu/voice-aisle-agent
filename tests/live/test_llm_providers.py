@@ -41,8 +41,9 @@ class _Guarded:
         try:
             return self._model.generate(*args, **kwargs)
         except LLMCallError as error:
-            if error.status == 429 or (error.status or 0) >= 500:
-                pytest.skip(f"provider unavailable ({error.status}) after {error.attempts} attempts: {error}")
+            status = error.status or error.last_status  # a deadline expiry has no status of its own
+            if status == 429 or (status or 0) >= 500:
+                pytest.skip(f"provider unavailable ({status}) after {error.attempts} attempts: {error}")
             raise
 
 

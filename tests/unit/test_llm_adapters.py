@@ -40,6 +40,13 @@ def _ns(**attrs):
     return type("NS", (), attrs)()
 
 
+def _with_options(client):
+    """Give a stub OpenAI/Anthropic client .with_options(timeout=...) as the real SDK clients have it."""
+    client.timeouts = []
+    client.with_options = lambda **options: client.timeouts.append(options["timeout"]) or client
+    return client
+
+
 # ---------------------------------------------------------------- Gemini
 @pytest.fixture
 def genai_types():
@@ -119,9 +126,11 @@ def test_gemini_error_codes_are_classified_for_retry(genai_types):
 # ---------------------------------------------------------------- OpenAI
 def _openai(response, thinking=None):
     recorder = _Recorder(response)
-    client = _ns(chat=_ns(completions=_ns(create=recorder)))
+    client = _with_options(_ns(chat=_ns(completions=_ns(create=recorder))))
     settings = LLMSettings(provider="openai", model="gpt-test", thinking=thinking, max_output_tokens=300, api_key="k")
-    return OpenAIChatModel(settings, "answerer", client=client), recorder
+    model = OpenAIChatModel(settings, "answerer", client=client)
+    model.stub_client = client
+    return model, recorder
 
 
 @pytest.fixture
@@ -163,9 +172,11 @@ def test_openai_tool_calls_are_parsed(openai_chat):
 # ---------------------------------------------------------------- Anthropic
 def _anthropic(response, thinking=None):
     recorder = _Recorder(response)
-    client = _ns(messages=_ns(create=recorder))
+    client = _with_options(_ns(messages=_ns(create=recorder)))
     settings = LLMSettings(provider="anthropic", model="claude-test", thinking=thinking, max_output_tokens=400, api_key="k")
-    return AnthropicChatModel(settings, "critic", client=client), recorder
+    model = AnthropicChatModel(settings, "critic", client=client)
+    model.stub_client = client
+    return model, recorder
 
 
 @pytest.fixture
@@ -222,3 +233,32 @@ def test_missing_sdk_gives_an_install_hint(monkeypatch):
     model = AnthropicChatModel(LLMSettings(provider="anthropic", model="m", api_key="k"), "critic")
     with pytest.raises(LLMConfigError, match=r"pip install -e '\.\[anthropic\]'"):
         model.generate(MESSAGES)
+
+
+# ---------------------------------------------------------------- per-call timeout (the time left in the deadline)
+def test_openai_and_anthropic_pass_the_per_call_timeout_through_with_options():
+    pytest.importorskip("openai")
+    pytest.importorskip("anthropic")
+    from anthropic.types import Message as AnthropicMessage
+    from openai.types.chat import ChatCompletion
+
+    openai_model, _ = _openai(ChatCompletion.model_validate({
+        "id": "c", "object": "chat.completion", "created": 0, "model": "gpt-test",
+        "choices": [{"index": 0, "finish_reason": "stop", "message": {"role": "assistant", "content": "hi"}}],
+        "usage": {"prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 2},
+    }))
+    openai_model.generate(MESSAGES)
+    assert openai_model.stub_client.timeouts == [60.0]  # min(LLM_TIMEOUT_S, time left in the 90 s deadline)
+
+    anthropic_model, _ = _anthropic(AnthropicMessage.model_validate({
+        "id": "m", "type": "message", "role": "assistant", "model": "claude-test", "stop_reason": "end_turn",
+        "content": [{"type": "text", "text": "hi"}], "usage": {"input_tokens": 1, "output_tokens": 1},
+    }))
+    anthropic_model.generate(MESSAGES)
+    assert anthropic_model.stub_client.timeouts == [60.0]
+
+
+def test_gemini_puts_the_per_call_timeout_in_the_http_options(genai_types):
+    model, _ = _gemini(None)
+    config = model._build_config("", None, None, timeout_s=3.5)
+    assert config.http_options.timeout == 3500

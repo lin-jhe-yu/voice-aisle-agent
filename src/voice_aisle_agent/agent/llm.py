@@ -14,10 +14,11 @@ Design rules:
   machines that hold the API keys. SDKs are imported lazily, only for the provider in use.
 - Every call reports the provider, the model id the provider actually answered with, token usage,
   and latency, so the trace can record them and silent model changes are visible.
-- Retries with backoff on rate limits (429), server errors, and timeouts, within a total time
-  budget (LLM_DEADLINE_S, which stops new retries but does not interrupt an attempt already running,
-  so the worst case is about the deadline plus one attempt's timeout); optional client-side
-  requests-per-minute throttle.
+- Retries with backoff on rate limits (429), server errors, and timeouts, all inside one time budget per
+  generate() call (LLM_DEADLINE_S): the throttle wait, every attempt (its timeout is the smaller of
+  LLM_TIMEOUT_S and the time left), every backoff, and the one JSON repair request draw on it, and
+  latency_ms covers all of them. A deadline expiry raises LLMCallError with "deadline" in the message
+  and status None. Optional client-side requests-per-minute throttle.
 - Token fields: output_tokens counts all billed output tokens including thinking tokens;
   thinking_tokens is the part of output_tokens spent on thinking (0 when unknown).
 """
@@ -52,10 +53,11 @@ class LLMConfigError(LLMError):
 class LLMCallError(LLMError):
     """A provider call failed for good (not retryable, or retries exhausted)."""
 
-    def __init__(self, message: str, *, status: int | None = None, attempts: int = 1):
+    def __init__(self, message: str, *, status: int | None = None, attempts: int = 1, last_status: int | None = None):
         super().__init__(message)
-        self.status = status
+        self.status = status  # HTTP status of the failure; None for a deadline expiry
         self.attempts = attempts
+        self.last_status = last_status  # status of the last provider error seen before a deadline expiry
 
 
 class StructuredOutputError(LLMError):
@@ -259,21 +261,25 @@ def classify_error(exc: BaseException) -> tuple[bool, float | None, int | None]:
 
 
 class _Throttle:
-    """Keeps calls at least 60 / rpm seconds apart. rpm=0 means no throttling."""
+    """Keeps calls at least 60 / rpm seconds apart. rpm=0 means no throttling.
 
-    def __init__(self, rpm: int, clock: Callable[[], float], sleep: Callable[[float], None]):
+    The caller decides whether it can afford the wait: delay() says how long the next call must wait,
+    claim() books the slot once the call is going ahead.
+    """
+
+    def __init__(self, rpm: int, clock: Callable[[], float]):
         self.interval = 60.0 / rpm if rpm > 0 else 0.0
-        self.clock, self.sleep = clock, sleep
+        self.clock = clock
         self._next_allowed = 0.0
 
-    def wait(self) -> None:
+    def delay(self) -> float:
         if not self.interval:
-            return
-        now = self.clock()
-        if now < self._next_allowed:
-            self.sleep(self._next_allowed - now)
-            now = self._next_allowed
-        self._next_allowed = now + self.interval
+            return 0.0
+        return max(0.0, self._next_allowed - self.clock())
+
+    def claim(self) -> None:
+        if self.interval:
+            self._next_allowed = max(self.clock(), self._next_allowed) + self.interval
 
 
 # --------------------------------------------------------------------------------------
@@ -296,12 +302,17 @@ class ChatModel:
         self.settings = settings
         self.role = role
         self._sleep, self._clock, self._rand = sleep, clock, rand
-        self._throttle = _Throttle(settings.requests_per_minute, clock, sleep)
+        self._throttle = _Throttle(settings.requests_per_minute, clock)
 
     # -- to be implemented by providers ------------------------------------------------
     def _call_once(
-        self, messages: Sequence[Message], tools: Sequence[ToolSpec] | None, schema: dict | None
+        self,
+        messages: Sequence[Message],
+        tools: Sequence[ToolSpec] | None,
+        schema: dict | None,
+        timeout_s: float | None = None,
     ) -> LLMResponse:
+        """One provider request. timeout_s is the most this request may take (None: the configured timeout)."""
         raise NotImplementedError
 
     # -- public API ----------------------------------------------------------------------
@@ -312,10 +323,18 @@ class ChatModel:
         tools: Sequence[ToolSpec] | None = None,
         response_schema: dict | None = None,
     ) -> LLMResponse:
-        """One model turn. With response_schema the reply is JSON, parsed into .parsed."""
-        reply = self._with_retries(messages, tools, response_schema)
+        """One model turn. With response_schema the reply is JSON, parsed into .parsed.
+
+        LLM_DEADLINE_S is one budget for the whole call: the throttle wait, every attempt, every backoff,
+        and the JSON repair all draw on what is left of it. latency_ms covers all of that.
+        """
+        started = self._clock()
+        budget = self.settings.deadline_s
+        deadline = started + budget if budget and budget > 0 else None
+        reply = self._with_retries(messages, tools, response_schema, deadline)
         if response_schema is not None and not reply.tool_calls:
-            reply = self._parse_with_repair(reply, messages, tools, response_schema)
+            reply = self._parse_with_repair(reply, messages, tools, response_schema, deadline)
+        reply.latency_ms = int((self._clock() - started) * 1000)
         for listener in list(_listeners):
             listener(self.role, reply)
         return reply
@@ -328,16 +347,35 @@ class ChatModel:
             delay = max(delay, min(retry_after, 60.0))
         return delay
 
-    def _with_retries(self, messages, tools, schema) -> LLMResponse:
-        max_retries = max(0, self.settings.max_retries)
-        deadline = self.settings.deadline_s
-        first_started = self._clock()
+    def _remaining(self, deadline: float | None) -> float | None:
+        return None if deadline is None else deadline - self._clock()
+
+    def _deadline_error(self, why: str, attempts: int, last_error: BaseException | None, last_status: int | None):
+        text = f"{self.provider} call gave up after {attempts} attempt(s): the {self.settings.deadline_s:g}s deadline {why}."
+        if last_error is not None:
+            text += f" Last error: {type(last_error).__name__}: {last_error}"
+        error = LLMCallError(text, status=None, attempts=attempts, last_status=last_status)
+        error.__cause__ = last_error
+        return error
+
+    def _with_retries(self, messages, tools, schema, deadline: float | None, max_retries: int | None = None) -> LLMResponse:
+        if max_retries is None:
+            max_retries = max(0, self.settings.max_retries)
         attempt = 0
+        last_error: BaseException | None = None
+        last_status: int | None = None
         while True:
-            self._throttle.wait()
-            started = self._clock()
+            wait = self._throttle.delay()
+            remaining = self._remaining(deadline)
+            if remaining is not None and wait >= remaining:
+                raise self._deadline_error("leaves no time for the next request", attempt, last_error, last_status)
+            if wait > 0:
+                self._sleep(wait)
+                remaining = self._remaining(deadline)
+            self._throttle.claim()
+            timeout = self.settings.timeout_s if remaining is None else min(self.settings.timeout_s, remaining)
             try:
-                reply = self._call_once(messages, tools, schema)
+                reply = self._call_once(messages, tools, schema, timeout_s=timeout)
             except LLMError:
                 raise
             except Exception as exc:  # SDK exceptions differ per provider; classify by status and name
@@ -348,23 +386,19 @@ class ChatModel:
                         status=status,
                         attempts=attempt + 1,
                     ) from exc
+                last_error, last_status = exc, status
                 delay = self._backoff(attempt, retry_after)
-                if deadline and (self._clock() - first_started) + delay > deadline:
-                    raise LLMCallError(
-                        f"{self.provider} call gave up after {attempt + 1} attempt(s): the {deadline:g}s deadline "
-                        f"would be exceeded by another retry. Last error: {type(exc).__name__}: {exc}",
-                        status=status,
-                        attempts=attempt + 1,
-                    ) from exc
+                remaining = self._remaining(deadline)
+                if remaining is not None and delay >= remaining:
+                    raise self._deadline_error("would be exceeded by another retry", attempt + 1, exc, status)
                 self._sleep(delay)
                 attempt += 1
                 continue
-            reply.latency_ms = int((self._clock() - started) * 1000)
             reply.provider = reply.provider or self.provider
             reply.attempts = attempt + 1
             return reply
 
-    def _parse_with_repair(self, reply, messages, tools, schema) -> LLMResponse:
+    def _parse_with_repair(self, reply, messages, tools, schema, deadline: float | None) -> LLMResponse:
         try:
             reply.parsed = _loads_json(reply.text)
             return reply
@@ -374,7 +408,8 @@ class ChatModel:
             {"role": "assistant", "content": reply.text},
             {"role": "user", "content": "Your last reply was not valid JSON. Reply again with only the JSON object that matches the schema."},
         ]
-        second = self._with_retries(repair, tools, schema)
+        # One repair request that shares the caller's deadline: no retries, and no fresh budget.
+        second = self._with_retries(repair, tools, schema, deadline, max_retries=0)
         try:
             second.parsed = _loads_json(second.text)
         except ValueError as exc:
@@ -452,9 +487,11 @@ class FakeChatModel(ChatModel):
         super().__init__(settings or LLMSettings(provider="fake"), role, **kwargs)
         self.script = script
         self.calls: list[tuple] = []
+        self.timeouts: list[float | None] = []  # the timeout each call was given
 
-    def _call_once(self, messages, tools, schema) -> LLMResponse:
+    def _call_once(self, messages, tools, schema, timeout_s=None) -> LLMResponse:
         self.calls.append((list(messages), tools, schema))
+        self.timeouts.append(timeout_s)
         item = None
         if callable(self.script):
             item = self.script(messages, tools, schema)
@@ -517,14 +554,14 @@ class GeminiChatModel(ChatModel):
             self._client = genai.Client(api_key=self.settings.api_key)
         return self._client
 
-    def _build_config(self, system: str, tools, schema):
+    def _build_config(self, system: str, tools, schema, timeout_s: float | None = None):
         from google.genai import types
 
         s = self.settings
         params: dict[str, Any] = {
             "max_output_tokens": s.max_output_tokens,
             "http_options": types.HttpOptions(
-                timeout=int(s.timeout_s * 1000),  # milliseconds
+                timeout=int((s.timeout_s if timeout_s is None else timeout_s) * 1000),  # milliseconds
                 # Switch off the SDK's own retries: this layer retries and counts every attempt itself.
                 retry_options=types.HttpRetryOptions(attempts=1),
             ),
@@ -551,7 +588,7 @@ class GeminiChatModel(ChatModel):
         params.update(s.extra)
         return types.GenerateContentConfig(**params)
 
-    def _call_once(self, messages, tools, schema) -> LLMResponse:
+    def _call_once(self, messages, tools, schema, timeout_s=None) -> LLMResponse:
         from google.genai import types
 
         system, rest = _split_system(messages)
@@ -560,7 +597,7 @@ class GeminiChatModel(ChatModel):
             for m in rest
         ]
         response = self._get_client().models.generate_content(
-            model=self.settings.model, contents=contents, config=self._build_config(system, tools, schema)
+            model=self.settings.model, contents=contents, config=self._build_config(system, tools, schema, timeout_s)
         )
         return self._to_response(response)
 
@@ -633,8 +670,11 @@ class OpenAIChatModel(ChatModel):
         request.update(s.extra)
         return request
 
-    def _call_once(self, messages, tools, schema) -> LLMResponse:
-        response = self._get_client().chat.completions.create(**self._build_request(messages, tools, schema))
+    def _call_once(self, messages, tools, schema, timeout_s=None) -> LLMResponse:
+        client = self._get_client()
+        if timeout_s is not None:
+            client = client.with_options(timeout=timeout_s)  # at most the time left in this call's budget
+        response = client.chat.completions.create(**self._build_request(messages, tools, schema))
         return self._to_response(response)
 
     def _to_response(self, response) -> LLMResponse:
@@ -708,8 +748,11 @@ class AnthropicChatModel(ChatModel):
         request.update(s.extra)
         return request
 
-    def _call_once(self, messages, tools, schema) -> LLMResponse:
-        response = self._get_client().messages.create(**self._build_request(messages, tools, schema))
+    def _call_once(self, messages, tools, schema, timeout_s=None) -> LLMResponse:
+        client = self._get_client()
+        if timeout_s is not None:
+            client = client.with_options(timeout=timeout_s)  # at most the time left in this call's budget
+        response = client.messages.create(**self._build_request(messages, tools, schema))
         return self._to_response(response)
 
     def _to_response(self, response) -> LLMResponse:
