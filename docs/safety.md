@@ -44,6 +44,10 @@ A product has a small-parts warning if its title or features text contains "smal
 "not (suitable) for (use by) children under (the age of) 3 or three", or "under 3 years". For a child under 3 the
 product is excluded. For an older child, or when the child's age is unknown, it is kept and flagged where the table
 above says so. The rule reads text only: a product with small parts and no warning in its text is not detected.
+A negated phrase is not a warning: "no small parts", "without small parts", and "free of (or from) small parts" are
+removed from the text before the check (3 Tegu block sets in the slice say "no small parts"). A sentence that
+also contains a real warning still warns. The negation changes nothing else: the minimum-age rules apply as
+before, and "no small parts" in an answer is still a claim that needs the same words in the retrieved text.
 
 ## Unsupported claims
 

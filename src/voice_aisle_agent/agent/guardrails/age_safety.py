@@ -29,6 +29,14 @@ SMALL_PARTS_PATTERN = re.compile(
     re.IGNORECASE,
 )
 
+# "no small parts", "without small parts", "free of small parts": the text says the opposite of a warning, so it
+# is removed before the warning pattern runs. Only these phrases are removed: "No small parts in the box, but
+# small parts in the accessory pack" still warns, and the negation never changes an age rule.
+NEGATED_SMALL_PARTS_PATTERN = re.compile(
+    r"\b(?:no|without|free\s+(?:of|from))\s+(?:any\s+)?small\s+parts(?:\s+or\s+choking\s+hazards?)?",
+    re.IGNORECASE,
+)
+
 # Claims that must appear in the retrieved text before the answer may repeat them.
 CLAIM_PATTERNS = (
     re.compile(r"\bnon[- ]?toxic\b", re.IGNORECASE),
@@ -96,7 +104,7 @@ def effective_min_age(product: Mapping[str, Any]) -> float | None:
 
 def has_small_parts_warning(product: Mapping[str, Any]) -> bool:
     text = f"{product.get('title') or ''} {product.get('features_text') or ''}"
-    return bool(SMALL_PARTS_PATTERN.search(text))
+    return bool(SMALL_PARTS_PATTERN.search(NEGATED_SMALL_PARTS_PATTERN.sub(" ", text)))
 
 
 def age_conflict(product: Mapping[str, Any]) -> bool:

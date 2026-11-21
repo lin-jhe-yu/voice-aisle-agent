@@ -190,3 +190,59 @@ def test_real_products_kept_for_a_child_are_old_enough(child_age):
         assert effective is None or effective <= child_age
         if child_age < ag.UNDER_3:
             assert effective is not None and not ag.has_small_parts_warning(item.product)
+
+
+# ---- negated small-parts phrases ("no small parts" is not a warning) ----------------------------
+
+@pytest.mark.parametrize("text", [
+    "No small parts", "non-toxic finish, no small parts", "Made without small parts",
+    "Free of small parts", "free from any small parts", "No  small   parts at all",
+    "No small parts or choking hazard",
+])
+def test_a_negated_small_parts_phrase_is_not_a_warning(text):
+    assert not ag.has_small_parts_warning(product(features=text))
+
+
+@pytest.mark.parametrize("text", [
+    "small parts", "Contains small parts", "Not for children under 3, small parts",
+    "No small parts in the box, but small parts in the accessory pack",
+    "Without glue. Small parts: 12 beads",
+])
+def test_a_small_parts_phrase_that_is_not_negated_is_still_a_warning(text):
+    assert ag.has_small_parts_warning(product(features=text))
+
+
+def test_a_negated_phrase_never_lifts_the_minimum_age_rule():
+    negated = "Wooden blocks, no small parts."
+    assert ag.assess(product(min_age=3, features=negated), 2).status == "exclude"      # age 3+ for a 2-year-old
+    assert ag.assess(product(min_age=None, features=negated), 2).status == "exclude"   # age unknown for a child under 3
+    warned = ag.assess(product(min_age=None, features=negated), None, for_child=True)
+    assert warned.status == "warn" and warned.flags == ["age_not_stated"]              # the age gap is still reported
+
+
+def test_a_negated_phrase_does_not_mark_a_product_safe():
+    result = ag.assess(product(min_age=3, features="no small parts"), 5)
+    assert result.status == "ok" and result.flags == []     # nothing is flagged, but nothing is claimed either
+    assert ag.assess(product(min_age=3, features="no small parts"), 2).reasons                # still excluded, with a reason
+
+
+def test_no_small_parts_stays_a_claim_that_needs_evidence_text():
+    assert any(p.search("No small parts") for p in ag.CLAIM_PATTERNS)
+    assert ag.unsupported_claims("It has no small parts.", ["A wooden block set."]) == ["no small parts"]
+    assert ag.unsupported_claims("It has no small parts.", ["Sturdy blocks, no small parts."]) == []
+
+
+TEGU = {"60fcd8fa4ffe467915a4b384681143cb", "3cc33fc18724422a31f88cf1ba8535a9", "bf97af19abbafe0c4eed966713c22fa5"}
+
+
+@pytest.mark.skipif(not PARQUET.exists(), reason="data/processed/products.parquet is missing; run make data")
+def test_real_data_only_the_three_tegu_negations_stop_matching():
+    records = products_io.product_records(products_io.load_products(PARQUET))
+
+    def text(record):
+        return f"{record['title'] or ''} {record['features_text'] or ''}"
+
+    before = {r["doc_id"] for r in records if ag.SMALL_PARTS_PATTERN.search(text(r))}   # the raw pattern, no negation
+    after = {r["doc_id"] for r in records if ag.has_small_parts_warning(r)}
+    assert len(before) == 13 and len(after) == 10
+    assert before - after == TEGU and after < before
