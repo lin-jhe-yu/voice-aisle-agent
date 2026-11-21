@@ -16,6 +16,10 @@ dependencies = [
     "pandas==3.1.0",
     "pyarrow==26.0.0",
     "pyyaml==6.0.3",
+    # Retrieval index (issue A6)
+    "faiss-cpu==1.15.1",
+    "sentence-transformers==6.2.0",
+    "transformers==5.22.1",  # sentence-transformers allows 5.x; 5.23.0 is newer than 14 days (A6 review)
     # UI (issue A11)
     "streamlit==1.66.1",
 ]
