@@ -166,3 +166,91 @@ def test_second_c_a_wrongly_typed_age_in_the_memory_cannot_crash_the_turn():
     result, _ = _route(None, text="a puzzle", memory={"child_age_years": "2", "max_price": "20"})
     assert result.updates["safety_flags"] == []
     assert "child_age_years" not in result.updates["constraints"] and "max_price" not in result.updates["constraints"]
+
+
+# ---- e: guard_out scans the text and the spoken summary, and only ALLOW lets an answer through -----
+from voice_aisle_agent.agent.nodes.guards import guard_out  # noqa: E402
+
+SAFE = "I can't share that answer. I can help you find toys by age, budget, and category."
+
+
+def _answer(text="Here are two puzzles.", spoken="I found two puzzles."):
+    return {"text": text, "spoken_summary": spoken, "comparison_table": [{"doc_id": "fx-1"}], "citations": [{"type": "private", "doc_id": "fx-1"}],
+            "safety": {"blocked": False, "flags": ["small_parts"]}, "missing_info": []}
+
+
+def _guard_that_flags(word, action):
+    """A guard that returns `action` for any text containing `word`, and ALLOW otherwise; records what it was asked."""
+    seen: list = []
+
+    def guard(direction, text):
+        seen.append((direction, text))
+        return {"action": action, "reasons": [f"{action}: found {word}"]} if word in text else {"action": "ALLOW", "reasons": ["ok"]}
+
+    guard.seen = seen
+    return guard
+
+
+def _run_guard_out(guard, answer=None):
+    return guard_out({"draft_answer": answer or _answer()}, Dependencies(rag_search=None, web_search=None, guard=guard))
+
+
+def test_second_e_an_allowed_answer_passes_unchanged():
+    answer = _answer()
+    result = _run_guard_out(_guard_that_flags("never-present", "BLOCK"), answer)
+    assert result.updates == {"guard_out": {"action": "ALLOW", "reasons": ["ok"]}} and result.guard["action"] == "ALLOW"
+
+
+def test_second_e_both_the_text_and_the_spoken_summary_are_scanned_as_output():
+    guard = _guard_that_flags("never-present", "BLOCK")
+    _run_guard_out(guard)
+    assert guard.seen == [("output", "Here are two puzzles."), ("output", "I found two puzzles.")]
+
+
+def test_second_e_the_same_text_is_scanned_once():
+    guard = _guard_that_flags("never-present", "BLOCK")
+    _run_guard_out(guard, _answer(text="Same words.", spoken="Same words."))
+    assert guard.seen == [("output", "Same words.")]
+
+
+@pytest.mark.parametrize("action", ["BLOCK", "MASK", "REVIEW", "QUARANTINE"])
+@pytest.mark.parametrize("field", ["text", "spoken_summary"])
+def test_second_e_anything_but_allow_on_either_field_replaces_the_whole_answer(action, field):
+    answer = _answer(**({"text": "contains secret words"} if field == "text" else {"spoken": "contains secret words"}))
+    result = _run_guard_out(_guard_that_flags("secret", action), answer)
+    safe = result.updates["draft_answer"]
+    assert safe["text"] == SAFE and safe["spoken_summary"] == SAFE
+    assert safe["comparison_table"] == [] and safe["citations"] == []
+    assert safe["safety"]["blocked"] is True and safe["safety"]["flags"] == ["small_parts", "blocked_by_guard_out"]
+    assert "secret" not in str(safe)
+
+
+@pytest.mark.parametrize("action", ["MASK", "REVIEW", "BLOCK"])
+def test_second_e_the_trace_records_the_action_the_guard_returned(action):
+    result = _run_guard_out(_guard_that_flags("secret", action), _answer(spoken="secret"))
+    assert result.guard["action"] == action and result.guard["reasons"] == [f"{action}: found secret"]
+
+
+def test_second_e_an_unknown_action_is_recorded_as_block_with_the_reason():
+    result = _run_guard_out(_guard_that_flags("secret", "QUARANTINE"), _answer(spoken="secret"))
+    assert result.guard["action"] == "BLOCK"
+    assert any("QUARANTINE" in reason for reason in result.guard["reasons"])
+
+
+@pytest.mark.parametrize("decision", [None, {}, {"reasons": ["no action"]}, {"action": None, "reasons": []}, "BLOCK"])
+def test_second_e_a_guard_that_returns_no_usable_decision_blocks_the_answer(decision):
+    result = _run_guard_out(lambda direction, text: decision)
+    assert result.updates["draft_answer"]["safety"]["blocked"] is True and result.guard["action"] == "BLOCK"
+
+
+def test_second_e_the_worst_of_the_two_decisions_is_the_one_recorded():
+    def guard(direction, text):
+        return {"action": "MASK", "reasons": ["m"]} if "puzzles." in text and "found" not in text else {"action": "BLOCK", "reasons": ["b"]} if "found" in text else {"action": "ALLOW", "reasons": ["ok"]}
+
+    result = _run_guard_out(guard)
+    assert result.guard["action"] == "BLOCK" and result.guard["reasons"] == ["m", "b"]
+
+
+def test_second_e_no_guard_configured_is_allow_guard_disabled():
+    result = _run_guard_out(None)
+    assert result.guard == {"action": "ALLOW", "reasons": ["guard disabled"]} and "draft_answer" not in result.updates
