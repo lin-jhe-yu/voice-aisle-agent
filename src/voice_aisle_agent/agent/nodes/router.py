@@ -34,7 +34,8 @@ _WORDS = sorted([*_UNITS, *_TENS, "hundred"], key=len, reverse=True)
 _WORD = "|".join(_WORDS)
 # a number written as words: "nine", "twenty five", "twenty-five", "one hundred"
 NUMWORDS = rf"\b(?:{_WORD})\b(?:[ -](?:{_WORD})\b)*"
-NUMBER = rf"(?:\d+(?:\.\d+)?|{NUMWORDS})"
+DIGITS = r"(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?"   # 1000, 1,000, 1,000.50 (the comma form comes first)
+NUMBER = rf"(?:{DIGITS}|{NUMWORDS})"
 AMOUNT = rf"\$?\s*{NUMBER}"
 END = r"(?![\w-])"
 
@@ -51,13 +52,12 @@ _MIN_WORDS = r"(?:over|more than|above|at least|min(?:imum)?(?:\s+of)?)"
 BETWEEN = re.compile(rf"\bbetween\s+(?P<lo>{AMOUNT})\s+(?:and|to)\s+(?P<hi>{AMOUNT}){END}(?P<unit>\s*{MONEY_UNIT})?", re.I)
 # A dash only joins digits ("$10-$30", "10-30 dollars"); words need "to" ("twenty to thirty dollars"), because
 # "twenty-five" is one number, not the range twenty to five.
-DIGITS = r"\d+(?:\.\d+)?"
 DOLLAR_RANGE = re.compile(rf"(?P<lo>\$\s*{DIGITS})\s*(?:-|\u2013|to)\s*(?P<hi>\$?\s*{NUMBER}){END}", re.I)
 WORD_RANGE = re.compile(
     rf"(?:(?P<lo>{DIGITS})\s*(?:-|\u2013|to)|(?P<lo2>{NUMWORDS})\s+to)\s*(?P<hi>{NUMBER})\s*{MONEY_UNIT}", re.I)
 MAX_PRICE = re.compile(rf"\b{_MAX_WORDS}\s+(?P<amt>{PRICE}){END}", re.I)
 MIN_PRICE = re.compile(rf"\b{_MIN_WORDS}\s+(?P<amt>{PRICE}){END}", re.I)
-BARE_DOLLARS = re.compile(r"\$\s*(?P<amt>\d+(?:\.\d+)?)")
+BARE_DOLLARS = re.compile(rf"\$\s*(?P<amt>{DIGITS})")
 AGE_IN_MONTHS = re.compile(rf"\b(?P<n>\d+|{NUMWORDS})[ -]months?[ -]old\b", re.I)
 AGE_IN_YEARS = re.compile(rf"\b(?P<n>\d+|{NUMWORDS})[ -]years?[ -]old\b", re.I)
 NEWBORN = re.compile(r"\bnewborns?\b", re.I)
@@ -66,8 +66,8 @@ NEWBORN = re.compile(r"\bnewborns?\b", re.I)
 def _number(token: str) -> float | None:
     """A number written in digits (with or without a dollar sign) or in words; None if it is neither."""
     token = re.sub(rf"\s*{MONEY_UNIT}$", "", token.replace("$", "").strip().lower())
-    if re.fullmatch(r"\d+(\.\d+)?", token):
-        return float(token)
+    if re.fullmatch(DIGITS, token):
+        return float(token.replace(",", ""))
     parts = [p for p in re.split(r"[ -]+", token) if p]
     if not parts or any(p not in _UNITS and p not in _TENS and p != "hundred" for p in parts):
         return None
@@ -106,7 +106,7 @@ def _parse_budget(text: str) -> dict:
     if not found:
         bare = BARE_DOLLARS.search(text)
         if bare:
-            found["max_price"] = float(bare["amt"])
+            found["max_price"] = _number(bare["amt"])
     return found
 
 

@@ -38,3 +38,18 @@ def test_second_a_a_price_needs_a_dollar_sign_or_a_money_word(text, key, value):
 def test_second_a_a_price_and_an_age_in_one_request_are_both_kept():
     found = parse_constraints("toys for kids under 3, under $15")
     assert found["max_price"] == 15.0 and "min_price" not in found
+
+
+# ---- b: thousands separators ----------------------------------------------------------------------
+@pytest.mark.parametrize("text, expected", [
+    ("a puzzle under $1,000", {"max_price": 1000.0}),
+    ("a puzzle under $1,000.50", {"max_price": 1000.5}),
+    ("a puzzle under $15", {"max_price": 15.0}),
+    ("a puzzle over $1,250", {"min_price": 1250.0}),
+    ("a puzzle between $1,000 and $2,500", {"min_price": 1000.0, "max_price": 2500.0}),
+    ("a puzzle for $1,000", {"max_price": 1000.0}),
+    ("a puzzle under 1,000 dollars", {"max_price": 1000.0}),
+])
+def test_second_b_a_thousands_separator_is_part_of_the_number(text, expected):
+    found = parse_constraints(text)
+    assert {k: v for k, v in found.items() if k in ("min_price", "max_price")} == expected
