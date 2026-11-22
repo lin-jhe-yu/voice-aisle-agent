@@ -22,6 +22,7 @@ Flow: Voice -> ASR -> LangGraph agents (Router -> Planner -> Retriever -> Answer
 - Comparison table: price, recommended age, piece count, price per piece, brand, source, citation.
 - Safety is rule-based on recommended age and small parts; the data has almost no safety warnings.
 - Architecture: one installable package `src/voice_aisle_agent/`; the agent reaches both tools through an MCP client; MCP transport is stdio by default (the agent starts the server as a subprocess), HTTP optional; prompts live in `prompts/*.md` and are read at runtime; JSON Schema contracts in `docs/contracts/` are checked by tests in `tests/contracts/`; one shared `trace` structure feeds the UI step panel and the ProofAgent adapter (`eval/adapter.py`).
+- ProofAgent evaluation uses a synchronous multi-turn Harness adapter in `.venv-eval`. It delegates each turn to a persistent shopping-agent worker in the project `.venv`. Reset the conversation between independent scenarios, keep the MCP session alive, and use the dotted MCP tool names in evaluation. See the [A12 integration notes](docs/findings/2026-11-20-proofagent-integration-notes.md) and the [proposed retrieval evidence mapping](https://github.com/lin-jhe-yu/voice-aisle-agent/issues/69).
 - Time zone America/Chicago (CST, UTC-6). A `Due:` date means 23:59 Central that day.
 - Schedule: feature freeze 2026-11-29 at 23:59, slides finished 2026-11-30, presentation 2026-12-02; gates 2026-11-22 (data, index, contracts, skeletons), 2026-11-27 (text-only end to end), 2026-11-29 (voice end to end, ProofAgent round 1, fixes, freeze). Optional items (reranker, streaming ASR/TTS, `reviews.parquet`, UI polish) are cut or wait until every `must` issue is in review.
 - Reuse code from earlier course assignments (secure RAG agent with LangGraph and ProofAgent; offline speech-to-speech) where it fits the contracts.
@@ -58,5 +59,4 @@ Flow: Voice -> ASR -> LangGraph agents (Router -> Planner -> Retriever -> Answer
 ## Open questions (remove when resolved)
 
 - Search API choice and its terms (caching limits)
-- ProofAgent integration method
 - Default LLM, ASR, TTS, and embedding model
