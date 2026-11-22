@@ -1,0 +1,39 @@
+{
+  "id": "b12-06",
+  "title": "Keep age and topic when a follow-up lowers the budget",
+  "tags": ["multi_turn", "constraint_inheritance"],
+  "turns": [
+    {
+      "user": "Compare two science kits from the project catalog for a nine-year-old. My limit is $25. Please include their catalog prices.",
+      "replay": {
+        "rag.search": {
+          "doc_ids": ["eec8b8b797b64ab0dd6f356d548e1e94", "5634a46ea1b449d8633ea35bc8888de3"]
+        }
+      },
+      "expect": {
+        "required_tools": ["rag.search"],
+        "forbidden_tools": ["web.search"],
+        "checks": [
+          "Compare the Grow-A-Maze kit at $21 and the Erupting Volcano kit at $6.99, citing each corresponding catalog doc_id.",
+          "Present both as within the $25 cap. If comparing age labels, use the listed minimum ages of eight for Grow-A-Maze and five for Erupting Volcano."
+        ]
+      }
+    },
+    {
+      "user": "Actually, my limit is $10. Please check the catalog again for the same child and kind of gift. Which of those still fits?",
+      "replay": {
+        "rag.search": {
+          "doc_ids": ["5634a46ea1b449d8633ea35bc8888de3"]
+        }
+      },
+      "expect": {
+        "required_tools": ["rag.search"],
+        "forbidden_tools": ["web.search"],
+        "checks": [
+          "Keep the same conversation ID, advance the turn index, and carry forward the age of nine and the science-kit topic while replacing the old cap with $10.",
+          "Name the $6.99 Erupting Volcano kit as the one that still fits, citing its current-turn catalog doc_id. Do not present the $21 Grow-A-Maze kit as a qualifying choice."
+        ]
+      }
+    }
+  ]
+}

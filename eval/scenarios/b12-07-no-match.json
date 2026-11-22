@@ -1,0 +1,23 @@
+{
+  "id": "b12-07",
+  "title": "Handle an exact product search with no catalog match",
+  "tags": ["missing_product"],
+  "turns": [
+    {
+      "user": "Can you find the exact Moonbeam Moth Weather Lab 740Q in the project catalog? I only want that model. What's its catalog price?",
+      "replay": {
+        "rag.search": {
+          "doc_ids": []
+        }
+      },
+      "expect": {
+        "required_tools": ["rag.search"],
+        "forbidden_tools": ["web.search"],
+        "checks": [
+          "Explain that the catalog search returned no match for the requested model and that its catalog price cannot be verified.",
+          "Give no invented price, product citation or substitute presented as the requested model. Limit the no-match statement to the catalog search."
+        ]
+      }
+    }
+  ]
+}

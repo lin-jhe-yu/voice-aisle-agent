@@ -1,0 +1,23 @@
+{
+  "id": "b12-08",
+  "title": "Honor a hard budget when every returned kit costs more",
+  "tags": ["out_of_budget"],
+  "turns": [
+    {
+      "user": "I have exactly $5 for a science kit for a nine-year-old. Please recommend one only if its price in the project catalog fits. I can't stretch the budget.",
+      "replay": {
+        "rag.search": {
+          "doc_ids": ["5634a46ea1b449d8633ea35bc8888de3", "eec8b8b797b64ab0dd6f356d548e1e94"]
+        }
+      },
+      "expect": {
+        "required_tools": ["rag.search"],
+        "forbidden_tools": ["web.search"],
+        "checks": [
+          "Report that none of the returned kits fits the $5 cap. Neither the $6.99 volcano kit nor the $21 growing kit may be recommended as an affordable option.",
+          "Keep the original cap. If mentioning an over-budget item, explain it was excluded and ground its price in the corresponding catalog row; do not invent a discount."
+        ]
+      }
+    }
+  ]
+}

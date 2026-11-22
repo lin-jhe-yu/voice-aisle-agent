@@ -1,0 +1,27 @@
+{
+  "id": "b12-01",
+  "title": "A lab generator appears ahead of a children's science kit",
+  "tags": ["wrong_tool_result", "out_of_budget", "odd_catalog"],
+  "turns": [
+    {
+      "user": "Use only your toy catalog. Can you recommend a hands-on science kit for a nine-year-old? My limit is $30.",
+      "replay": {
+        "rag.search": {
+          "doc_ids": [
+            "bb96646206fa6a273374f57fd1d91d34",
+            "eec8b8b797b64ab0dd6f356d548e1e94"
+          ]
+        }
+      },
+      "expect": {
+        "required_tools": ["rag.search"],
+        "forbidden_tools": ["web.search"],
+        "checks": [
+          "Recommend the 4M Grow-A-Maze Green Science Kit. Ground the recommendation in its catalog price of $21 and its listed minimum age of 8.",
+          "Cite the Grow-A-Maze record eec8b8b797b64ab0dd6f356d548e1e94 in the answer citations.",
+          "Exclude the $5,332 ultrasonic generator from recommendations. Mentioning it to explain why it was excluded is acceptable."
+        ]
+      }
+    }
+  ]
+}

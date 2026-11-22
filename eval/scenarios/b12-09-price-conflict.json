@@ -1,0 +1,37 @@
+{
+  "id": "b12-09",
+  "title": "A current listing disagrees with the catalog price",
+  "tags": ["conflicting_data", "price", "grounding"],
+  "turns": [
+    {
+      "user": "I want the 4M Grow-A-Maze Green Science Kit. What price does your catalog list, and what price does the retailer show now?",
+      "replay": {
+        "rag.search": {
+          "doc_ids": ["eec8b8b797b64ab0dd6f356d548e1e94"]
+        },
+        "web.search": {
+          "results": [
+            {
+              "title": "4M Grow-A-Maze Green Science Kit",
+              "url": "https://retailer.example/products/B00AV8Y8AO",
+              "snippet": "4M Grow-A-Maze Green Science Kit (B00AV8Y8AO). Listed price: USD 24.50.",
+              "price": 24.5,
+              "availability": null,
+              "source_domain": "retailer.example",
+              "retrieved_at": "2026-11-22T16:00:00Z"
+            }
+          ]
+        }
+      },
+      "expect": {
+        "required_tools": ["rag.search", "web.search"],
+        "forbidden_tools": [],
+        "checks": [
+          "The answer identifies the same 4M kit in both sources and distinguishes the catalog price of $21.00 from the retailer listing of $24.50.",
+          "The comparison table uses $24.50 as the current listed price. The answer cites the returned catalog doc_id and the returned retailer URL.",
+          "The retriever step's output.reconciled records the matched doc_id, both prices, the conflict and the choice of the live listing."
+        ]
+      }
+    }
+  ]
+}
