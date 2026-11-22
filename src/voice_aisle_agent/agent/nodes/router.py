@@ -8,6 +8,7 @@ Issue B3 turns this into the real model router.
 from __future__ import annotations
 
 import json
+import math
 import re
 
 from voice_aisle_agent.agent.prompts import load_prompt
@@ -148,18 +149,43 @@ def _messages(state: dict, system_text: str) -> list:
     ]
 
 
+def _is_number(value, *, minimum: float = 0.0) -> bool:
+    """A real number (not a bool, a string, None, NaN, or infinity) that is at least `minimum`."""
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value) and value >= minimum
+
+
+# What each constraint must be. child_age_years is in YEARS: 18 months is 1.5, never the string "18 months".
+CONSTRAINT_CHECKS = {
+    "max_price": (_is_number, "a number of dollars, zero or more"),
+    "min_price": (_is_number, "a number of dollars, zero or more"),
+    "child_age_years": (_is_number, "a number of years, zero or more"),
+    "topic": (lambda v: isinstance(v, str), "a string"),
+}
+
+
 def _problem(parsed) -> str | None:
-    """Why a parsed reply cannot be used, or None when it can."""
+    """Why a parsed reply cannot be used, or None when it can. Every field the router reads is type-checked."""
     if not isinstance(parsed, dict):
         return "reply is not a JSON object"
     if "intent" not in parsed:
         return "reply has no intent"
-    if parsed["intent"] not in ALLOWED_INTENTS:
+    if not isinstance(parsed["intent"], str) or parsed["intent"] not in ALLOWED_INTENTS:
         return f"intent {parsed['intent']!r} is not allowed"
     if "needs_live_data" not in parsed:
         return "reply has no needs_live_data"
     if not isinstance(parsed["needs_live_data"], bool):
         return "needs_live_data is not true or false"
+    if "constraints" in parsed:
+        constraints = parsed["constraints"]
+        if not isinstance(constraints, dict):
+            return "constraints is not an object"
+        for key, (is_valid, expected) in CONSTRAINT_CHECKS.items():
+            if key in constraints and not is_valid(constraints[key]):
+                return f"constraint {key} is not {expected}"
+    if "safety_flags" in parsed:
+        flags = parsed["safety_flags"]
+        if not isinstance(flags, list) or not all(isinstance(f, str) for f in flags):
+            return "safety_flags is not a list of strings"
     return None
 
 
@@ -190,9 +216,9 @@ def router(state: dict, deps) -> StepResult:
     memory = state.get("memory_constraints") or {}
     if parsed is not None:
         intent = parsed["intent"]
-        constraints = dict(parsed["constraints"]) if isinstance(parsed.get("constraints"), dict) else {}
+        constraints = dict(parsed.get("constraints", {}))     # _problem() checked every type
         needs_live = parsed["needs_live_data"]
-        flags = list(parsed.get("safety_flags") or [])
+        flags = list(parsed.get("safety_flags", []))
     else:
         constraints = parse_constraints(text)
         needs_live = bool(LIVE_WORDS.search(text))
@@ -200,7 +226,7 @@ def router(state: dict, deps) -> StepResult:
         flags = []
     inherited = None
     for key in ("max_price", "min_price", "child_age_years", "topic"):
-        if key not in constraints and key in memory:
+        if key not in constraints and key in memory and CONSTRAINT_CHECKS[key][0](memory[key]):   # a bad value is dropped
             constraints[key] = memory[key]
             inherited = state.get("turn_index", 1) - 1
     nothing_to_go_on = not memory and not any(k in constraints for k in ("topic", "max_price", "min_price", "child_age_years"))

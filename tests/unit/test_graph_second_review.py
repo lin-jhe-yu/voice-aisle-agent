@@ -53,3 +53,116 @@ def test_second_a_a_price_and_an_age_in_one_request_are_both_kept():
 def test_second_b_a_thousands_separator_is_part_of_the_number(text, expected):
     found = parse_constraints(text)
     assert {k: v for k, v in found.items() if k in ("min_price", "max_price")} == expected
+
+
+# ---- c: the type of every field in the model reply is checked --------------------------------------
+import json  # noqa: E402
+
+from voice_aisle_agent.agent.deps import Dependencies  # noqa: E402
+from voice_aisle_agent.agent.nodes.router import router  # noqa: E402
+
+
+class _Reply:
+    def __init__(self, parsed):
+        self.parsed, self.text = parsed, json.dumps(parsed)
+
+    def to_trace(self):
+        return {"provider": "fake", "model_id": "fake-model", "input_tokens": 1, "output_tokens": 1, "thinking_tokens": 0,
+                "latency_ms": 1, "attempts": 1, "finish_reason": "stop"}
+
+
+class _Model:
+    """Works as deps.llm (called with a role) and as the model."""
+
+    def __init__(self, parsed):
+        self.reply, self.calls = _Reply(parsed), 0
+
+    def __call__(self, role):
+        return self
+
+    def generate(self, messages, response_schema=None, tools=None):
+        self.calls += 1
+        return self.reply
+
+
+def _reply(**changes):
+    return {**{"intent": "product_search", "needs_live_data": False, "constraints": {"topic": "puzzle"}, "safety_flags": []}, **changes}
+
+
+def _route(parsed, text="a gift for my 18-month-old", memory=None):
+    model = _Model(parsed)
+    state = {"user_text": text, "memory_constraints": memory or {}, "messages": [], "turn_index": 0}
+    return router(state, Dependencies(rag_search=None, web_search=None, llm=model)), model
+
+
+BAD_REPLIES = {
+    "string child_age_years": _reply(constraints={"child_age_years": "2"}),
+    "child age written in months": _reply(constraints={"child_age_years": "18 months"}),
+    "bool child_age_years": _reply(constraints={"child_age_years": True}),
+    "null child_age_years": _reply(constraints={"child_age_years": None}),
+    "negative child_age_years": _reply(constraints={"child_age_years": -1}),
+    "string max_price": _reply(constraints={"max_price": "20"}),
+    "string min_price": _reply(constraints={"min_price": "$5"}),
+    "null max_price": _reply(constraints={"max_price": None}),
+    "nan max_price": _reply(constraints={"max_price": float("nan")}),
+    "infinite max_price": _reply(constraints={"max_price": float("inf")}),
+    "negative max_price": _reply(constraints={"max_price": -5}),
+    "list topic": _reply(constraints={"topic": ["puzzle"]}),
+    "number topic": _reply(constraints={"topic": 5}),
+    "string safety_flags": _reply(safety_flags="child_under_3"),
+    "null safety_flags": _reply(safety_flags=None),
+    "number in safety_flags": _reply(safety_flags=["child_under_3", 7]),
+    "constraints is a list": _reply(constraints=["puzzle"]),
+    "constraints is a string": _reply(constraints="puzzle"),
+    "null constraints": _reply(constraints=None),
+    "null intent": _reply(intent=None),
+    "list intent": _reply(intent=["product_search"]),
+    "string needs_live_data": _reply(needs_live_data="yes"),
+    "number needs_live_data": _reply(needs_live_data=1),
+    "null needs_live_data": _reply(needs_live_data=None),
+}
+
+
+@pytest.mark.parametrize("name", list(BAD_REPLIES))
+def test_second_c_a_reply_with_a_wrong_type_is_not_used_and_never_raises(name):
+    result, model = _route(BAD_REPLIES[name])
+    assert model.calls == 1
+    assert any(e.startswith("router: model failed:") and e.endswith("used rules") for e in result.errors), result.errors
+    assert result.updates["constraints"]["child_age_years"] == 1.5      # the rules read "18-month-old" as 1.5 years
+    assert result.updates["safety_flags"] == ["child_under_3"]
+    assert result.updates["intent"] == "product_search" and result.updates["needs_live_data"] is False
+
+
+def test_second_c_a_string_safety_flag_is_never_split_into_characters():
+    result, _ = _route(_reply(safety_flags="child_under_3"), text="a puzzle under $20")
+    assert result.updates["safety_flags"] == []
+    assert not set("child_under_3") & set(result.updates["safety_flags"])
+
+
+def test_second_c_a_valid_reply_is_used_as_it_is():
+    reply = _reply(intent="comparison", needs_live_data=True,
+                   constraints={"max_price": 30, "min_price": 5.5, "child_age_years": 2, "topic": "doll"},
+                   safety_flags=["small_parts"])
+    result, _ = _route(reply, text="which one is cheapest")
+    assert result.errors == []
+    assert result.updates["constraints"] == {"max_price": 30, "min_price": 5.5, "child_age_years": 2, "topic": "doll"}
+    assert result.updates["safety_flags"] == ["small_parts", "child_under_3"]
+    assert result.updates["intent"] == "comparison" and result.updates["needs_live_data"] is True
+
+
+def test_second_c_a_reply_without_optional_fields_is_used():
+    result, _ = _route({"intent": "product_search", "needs_live_data": False}, text="anything")
+    assert result.errors == [] and result.updates["constraints"] == {} and result.updates["safety_flags"] == []
+
+
+def test_second_c_months_and_years_stay_explicit():
+    result, _ = _route(_reply(constraints={"child_age_years": 1.5}))
+    assert result.errors == [] and result.updates["safety_flags"] == ["child_under_3"]
+    result, _ = _route(_reply(constraints={"child_age_years": 18}))   # 18 is years, not months
+    assert result.errors == [] and result.updates["safety_flags"] == []
+
+
+def test_second_c_a_wrongly_typed_age_in_the_memory_cannot_crash_the_turn():
+    result, _ = _route(None, text="a puzzle", memory={"child_age_years": "2", "max_price": "20"})
+    assert result.updates["safety_flags"] == []
+    assert "child_age_years" not in result.updates["constraints"] and "max_price" not in result.updates["constraints"]
