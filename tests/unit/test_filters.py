@@ -65,6 +65,14 @@ def test_age(age, filters, expected):
     assert fl.passes(product(min_age_years=age), filters) is expected
 
 
+@pytest.mark.parametrize("missing", [None, float("nan"), pd.NA])
+def test_a_missing_flag_counts_as_not_flagged_in_both_paths(missing):
+    rows = [product(doc_id="a", price_outlier=missing), product(doc_id="b", price_missing=missing),
+            product(doc_id="c", price_outlier=True)]
+    assert fl.allowed_doc_ids(rows, {}) == ["a", "b"]
+    assert list(fl.filter_frame(pd.DataFrame(rows), {})["doc_id"]) == ["a", "b"]
+
+
 def test_sub_categories():
     assert fl.passes(product(), {"sub_categories": ["Puzzles", "Building Toys"]})
     assert not fl.passes(product(), {"sub_categories": ["Building Toys"]})

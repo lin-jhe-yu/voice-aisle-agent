@@ -14,7 +14,7 @@ The filters run before the vector search, so a filter never empties a top_k that
 the ranking (see VectorIndex.search, allowed_doc_ids).
 
 Works on product dicts (as `products_io.product_records` gives them) and on the products DataFrame; the two
-always agree (tested). Missing values may be None, NaN, or pandas NA.
+always agree (tested). Missing values may be None, NaN, or pandas NA; a missing flag counts as not flagged.
 """
 from __future__ import annotations
 
@@ -47,10 +47,15 @@ def _missing(value) -> bool:
     return isinstance(value, float) and math.isnan(value)
 
 
+def _flag(value) -> bool:
+    """A flag column read as a boolean; a missing flag (None, NaN, NA) counts as not flagged, in both paths."""
+    return False if _missing(value) else bool(value)
+
+
 def passes(product: Mapping, filters: Mapping) -> bool:
     """True if one product passes the filters. `filters` should come from `applied_filters`."""
     f = applied_filters(filters)
-    if not f["include_flagged"] and (bool(product.get("price_outlier")) or bool(product.get("price_missing"))):
+    if not f["include_flagged"] and (_flag(product.get("price_outlier")) or _flag(product.get("price_missing"))):
         return False
     price = product.get("price")
     if "max_price" in f and (_missing(price) or price > f["max_price"]):
@@ -83,7 +88,10 @@ def filter_frame(frame: pd.DataFrame, filters: Mapping | None) -> pd.DataFrame:
     f = applied_filters(filters)
     keep = pd.Series(True, index=frame.index)
     if not f["include_flagged"]:
-        flagged = frame["price_outlier"].fillna(False).astype(bool) | frame["price_missing"].fillna(False).astype(bool)
+        flagged = (
+            frame["price_outlier"].astype("boolean").fillna(False).astype(bool)
+            | frame["price_missing"].astype("boolean").fillna(False).astype(bool)
+        )
         keep &= ~flagged
     price = pd.to_numeric(frame["price"], errors="coerce")
     if "max_price" in f:
