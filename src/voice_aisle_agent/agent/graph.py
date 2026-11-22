@@ -67,17 +67,26 @@ def run_turn(graph, deps: Dependencies, *, user_text: str, conversation_id: str,
     }
     final = graph.invoke(initial)
     answer = dict(final["draft_answer"])
+    steps = list(final["steps"])
     errors = list(final.get("errors", []))
     report = final.get("critic_report")
-    if report and not report["grounded"]:   # the revision budget ran out: remove what cannot be verified, and say so
-        answer = repair_answer(answer, final.get("private_results", []), final.get("live_results", []),
-                               max_price=final.get("constraints", {}).get("max_price"))
-        flags = answer["safety"]["flags"]
-        answer["safety"] = {**answer["safety"], "flags": flags if "ungrounded_after_revision" in flags else flags + ["ungrounded_after_revision"]}
+    # The revision budget ran out: remove what cannot be verified, and say so. An answer that guard_out already
+    # replaced with a refusal is left alone (it is not an ungrounded answer).
+    if report and not report["grounded"] and not answer["safety"]["blocked"]:
+        repaired = repair_answer(answer, final.get("private_results", []), final.get("live_results", []),
+                                 max_price=final.get("constraints", {}).get("max_price"))
+        flags = repaired["safety"]["flags"]
+        repaired["safety"] = {**repaired["safety"], "flags": flags if "ungrounded_after_revision" in flags else flags + ["ungrounded_after_revision"]}
         errors.append("critic: " + "; ".join(report["issues"]))
+        if (repaired["text"], repaired["spoken_summary"]) != (answer["text"], answer["spoken_summary"]):
+            # The trace contract has no repair node, so the new text gets a second guard_out step at the end.
+            scan = make_node("guard_out", guard_out, deps)({**final, "draft_answer": repaired})
+            repaired = scan.get("draft_answer", repaired)
+            steps += scan["steps"]
+        answer = repaired
     return {
         "trace_id": final["trace_id"], "conversation_id": conversation_id, "turn_index": turn_index,
         "started_at": final["started_at"],
         "input": {"modality": modality, "text": user_text, "asr": asr, "history_turns_used": len(messages) // 2},
-        "steps": final["steps"], "answer": answer, "tts": None, "errors": errors,
+        "steps": steps, "answer": answer, "tts": None, "errors": errors,
     }
