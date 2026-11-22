@@ -37,14 +37,15 @@ NUMWORDS = rf"\b(?:{_WORD})\b(?:[ -](?:{_WORD})\b)*"
 NUMBER = rf"(?:\d+(?:\.\d+)?|{NUMWORDS})"
 AMOUNT = rf"\$?\s*{NUMBER}"
 END = r"(?![\w-])"
-NOT_A_UNIT = r"(?!\s*(?:years?|yrs?|months?|pieces?|pcs?)\b)"   # "under 5 years old" is an age, not a price
 
 TOPICS = ["science kit", "jigsaw puzzle", "puzzle", "board game", "card game", "plush", "stuffed animal", "doll",
           "building set", "craft kit", "toy car", "action figure", "stacking cups", "train"]
 LIVE_WORDS = re.compile(r"\b(current|currently|latest|in stock|available now|availability|right now|today)\b", re.I)
 COMPARE_WORDS = re.compile(r"\b(cheapest|compare|which of those|which one|best)\b", re.I)
 
-MONEY_UNIT = r"(?:dollars?|bucks)\b"
+MONEY_UNIT = r"(?:dollars?|bucks?|usd)\b"
+# A price needs a dollar sign or a money word. A bare number after under, over, age, or for ("kids under 3") is an age.
+PRICE = rf"(?:\$\s*{NUMBER}|{NUMBER}\s*{MONEY_UNIT})"
 _MAX_WORDS = r"(?:under|below|less than|up to|at most|no more than|max(?:imum)?(?:\s+of)?)"
 _MIN_WORDS = r"(?:over|more than|above|at least|min(?:imum)?(?:\s+of)?)"
 BETWEEN = re.compile(rf"\bbetween\s+(?P<lo>{AMOUNT})\s+(?:and|to)\s+(?P<hi>{AMOUNT}){END}(?P<unit>\s*{MONEY_UNIT})?", re.I)
@@ -54,8 +55,8 @@ DIGITS = r"\d+(?:\.\d+)?"
 DOLLAR_RANGE = re.compile(rf"(?P<lo>\$\s*{DIGITS})\s*(?:-|\u2013|to)\s*(?P<hi>\$?\s*{NUMBER}){END}", re.I)
 WORD_RANGE = re.compile(
     rf"(?:(?P<lo>{DIGITS})\s*(?:-|\u2013|to)|(?P<lo2>{NUMWORDS})\s+to)\s*(?P<hi>{NUMBER})\s*{MONEY_UNIT}", re.I)
-MAX_PRICE = re.compile(rf"\b{_MAX_WORDS}\s+(?P<amt>{AMOUNT}){END}{NOT_A_UNIT}", re.I)
-MIN_PRICE = re.compile(rf"\b{_MIN_WORDS}\s+(?P<amt>{AMOUNT}){END}{NOT_A_UNIT}", re.I)
+MAX_PRICE = re.compile(rf"\b{_MAX_WORDS}\s+(?P<amt>{PRICE}){END}", re.I)
+MIN_PRICE = re.compile(rf"\b{_MIN_WORDS}\s+(?P<amt>{PRICE}){END}", re.I)
 BARE_DOLLARS = re.compile(r"\$\s*(?P<amt>\d+(?:\.\d+)?)")
 AGE_IN_MONTHS = re.compile(rf"\b(?P<n>\d+|{NUMWORDS})[ -]months?[ -]old\b", re.I)
 AGE_IN_YEARS = re.compile(rf"\b(?P<n>\d+|{NUMWORDS})[ -]years?[ -]old\b", re.I)
@@ -64,7 +65,7 @@ NEWBORN = re.compile(r"\bnewborns?\b", re.I)
 
 def _number(token: str) -> float | None:
     """A number written in digits (with or without a dollar sign) or in words; None if it is neither."""
-    token = token.replace("$", "").strip().lower()
+    token = re.sub(rf"\s*{MONEY_UNIT}$", "", token.replace("$", "").strip().lower())
     if re.fullmatch(r"\d+(\.\d+)?", token):
         return float(token)
     parts = [p for p in re.split(r"[ -]+", token) if p]
