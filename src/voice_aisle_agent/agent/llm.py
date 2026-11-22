@@ -25,6 +25,7 @@ Design rules:
 from __future__ import annotations
 
 import json
+import math
 import os
 import random
 import time
@@ -372,6 +373,8 @@ class ChatModel:
             if wait > 0:
                 self._sleep(wait)
                 remaining = self._remaining(deadline)
+                if remaining is not None and remaining <= 0:  # the sleep woke up late: no time left to send anything
+                    raise self._deadline_error("passed while waiting for the rate limit", attempt, last_error, last_status)
             self._throttle.claim()
             timeout = self.settings.timeout_s if remaining is None else min(self.settings.timeout_s, remaining)
             try:
@@ -561,7 +564,7 @@ class GeminiChatModel(ChatModel):
         params: dict[str, Any] = {
             "max_output_tokens": s.max_output_tokens,
             "http_options": types.HttpOptions(
-                timeout=int((s.timeout_s if timeout_s is None else timeout_s) * 1000),  # milliseconds
+                timeout=max(1, math.ceil((s.timeout_s if timeout_s is None else timeout_s) * 1000)),  # milliseconds, never 0
                 # Switch off the SDK's own retries: this layer retries and counts every attempt itself.
                 retry_options=types.HttpRetryOptions(attempts=1),
             ),

@@ -262,3 +262,86 @@ def test_gemini_puts_the_per_call_timeout_in_the_http_options(genai_types):
     model, _ = _gemini(None)
     config = model._build_config("", None, None, timeout_s=3.5)
     assert config.http_options.timeout == 3500
+
+
+# ---------------------------------------------------------------- a timeout of zero or less is never sent (issue #75)
+def test_gemini_never_turns_a_tiny_timeout_into_zero_milliseconds(genai_types):
+    model, _ = _gemini(None)
+    assert model._build_config("", None, None, timeout_s=0.0004).http_options.timeout == 1  # rounded up, never 0
+    assert model._build_config("", None, None, timeout_s=10.0).http_options.timeout == 10000
+    assert model._build_config("", None, None, timeout_s=3.5).http_options.timeout == 3500
+    assert model._build_config("", None, None).http_options.timeout == 7000  # the configured timeout
+
+
+class _LateClock:
+    """Fake clock and sleep: every sleep wakes up 5 s late."""
+
+    def __init__(self):
+        self.now = 0.0
+
+    def __call__(self):
+        return self.now
+
+    def sleep(self, seconds):
+        self.now += seconds + 5.0
+
+
+def _late_model(cls, settings, client):
+    from voice_aisle_agent.agent.llm import LLMCallError
+
+    clock = _LateClock()
+    model = cls(settings, "router", client=client, sleep=clock.sleep, clock=clock)
+    first = model.generate(MESSAGES)  # t=0, claims the slot; rpm=6 spaces calls 10 s apart
+    assert first.text
+    clock.now = 1.0
+    return model, clock, LLMCallError
+
+
+def test_no_adapter_receives_a_timeout_of_zero_or_less_after_a_late_throttle_sleep(genai_types):
+    pytest.importorskip("openai")
+    pytest.importorskip("anthropic")
+    from anthropic.types import Message as AnthropicMessage
+    from openai.types.chat import ChatCompletion
+
+    common = dict(requests_per_minute=6, deadline_s=10.0, max_retries=0, api_key="k")
+    openai_response = ChatCompletion.model_validate({
+        "id": "c", "object": "chat.completion", "created": 0, "model": "gpt-test",
+        "choices": [{"index": 0, "finish_reason": "stop", "message": {"role": "assistant", "content": "hi"}}],
+        "usage": {"prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 2},
+    })
+    anthropic_response = AnthropicMessage.model_validate({
+        "id": "m", "type": "message", "role": "assistant", "model": "claude-test", "stop_reason": "end_turn",
+        "content": [{"type": "text", "text": "hi"}], "usage": {"input_tokens": 1, "output_tokens": 1},
+    })
+    gemini_response = genai_types.GenerateContentResponse.model_validate({
+        "candidates": [{"content": {"role": "model", "parts": [{"text": "hi"}]}, "finish_reason": "STOP"}],
+        "usage_metadata": {"prompt_token_count": 1, "candidates_token_count": 1},
+        "model_version": "gemini-test",
+    })
+
+    recorder = _Recorder(openai_response)
+    client = _with_options(_ns(chat=_ns(completions=_ns(create=recorder))))
+    model, _, error = _late_model(OpenAIChatModel, LLMSettings(provider="openai", model="gpt-test", **common), client)
+    with pytest.raises(error, match="deadline"):
+        model.generate(MESSAGES)
+    assert client.timeouts and all(t > 0 for t in client.timeouts) and len(client.timeouts) == 1
+
+    recorder = _Recorder(anthropic_response)
+    client = _with_options(_ns(messages=_ns(create=recorder)))
+    model, _, error = _late_model(AnthropicChatModel, LLMSettings(provider="anthropic", model="claude-test", **common), client)
+    with pytest.raises(error, match="deadline"):
+        model.generate(MESSAGES)
+    assert client.timeouts and all(t > 0 for t in client.timeouts) and len(client.timeouts) == 1
+
+    seen = []
+
+    class Recording(_Recorder):
+        def __call__(self, **kwargs):
+            seen.append(kwargs["config"].http_options.timeout)
+            return super().__call__(**kwargs)
+
+    client = _ns(models=_ns(generate_content=Recording(gemini_response)))
+    model, _, error = _late_model(GeminiChatModel, LLMSettings(provider="gemini", model="gemini-test", **common), client)
+    with pytest.raises(error, match="deadline"):
+        model.generate(MESSAGES)
+    assert len(seen) == 1 and all(ms >= 1 for ms in seen)  # only the first call reached the stub
