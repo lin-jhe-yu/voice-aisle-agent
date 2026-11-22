@@ -39,11 +39,11 @@ Filtered search works as `rag.search` will use it: the metadata filters run on t
 
 Scores sit in a narrow band: every top-5 score above is between 0.84 and 0.90. The score is `(cosine + 1) / 2`, as the contract asks for [0, 1], and bge-small cosines between a short query and a product text are mostly 0.6 to 0.8. A score is good for ranking, not as an absolute threshold for "relevant".
 
-On macOS (checked by Matteo on a MacBook Air M4, Python 3.13) the build crashed with a segmentation fault as soon as embedding started, because faiss, torch, and scikit-learn each ship their own OpenMP runtime (`libomp`) and two of them in one process crash on the first multi-threaded call. With `OMP_NUM_THREADS=1`, which `scripts/build_index.sh` now sets by default, it builds and gives the same five rankings.
+On macOS (checked by Matteo on a MacBook Air M4, Python 3.13) the build crashed with a segmentation fault as soon as embedding started, because faiss, torch, and scikit-learn each ship their own OpenMP runtime (`libomp`) and two of them in one process crash on the first multi-threaded call. With `OMP_NUM_THREADS=1`, which `scripts/build_index.sh` now sets by default, it builds and gives the same five rankings. The same applies to anything else that imports faiss and torch in one process: a direct `VectorIndex` search from Python segfaulted without it (found by Lawrence), and the MCP server sets it too.
 
 ## Decision or next step
 
-1. Rebuild with `make index` whenever `products.parquet` or `EMBEDDING_MODEL` changes. `manifest.json` records the model and the products checksum; loading an index with another model is refused.
+1. Rebuild with `make index` whenever `products.parquet` or `EMBEDDING_MODEL` changes. `manifest.json` records the model and the products checksum; loading refuses an index built with another model, from a different products file, or whose `doc_ids.json` does not match the table's order.
 2. B1 (`rag.search`, Matteo): load once with `VectorIndex.load()`, apply the filters on the products table, pass the surviving `doc_id`s as `allowed_doc_ids`, and take `score` as returned. Do not threshold on the score without measuring first.
 3. B9: compare bge-small with all-MiniLM-L6-v2 on the 20 evaluation queries (decision 003), using `--model` and a second `--index-dir`.
 4. B12: add a query for a product the catalog does not have (the LEGO fire truck above).

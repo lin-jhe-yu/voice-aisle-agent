@@ -112,3 +112,105 @@ def test_default_model_is_bge_small(monkeypatch):
     assert bi.model_name_from_env() == "BAAI/bge-small-en-v1.5"
     monkeypatch.setenv("EMBEDDING_MODEL", "hash")
     assert bi.model_name_from_env() == "hash"
+
+
+# --- Follow-ups from the review of #59 (issue #70) -----------------------------------------------------
+
+class RecordingEmbedder(bi.HashEmbedder):
+    """Hash embedder that records every text it embeds and uses a query prefix, like the BGE models."""
+
+    name = "recording"
+
+    def __init__(self):
+        super().__init__()
+        self.query_prefix = "Q: "
+        self.seen: list[str] = []
+
+    def embed(self, texts):
+        self.seen.extend(texts)
+        return super().embed(texts)
+
+
+def test_documents_are_embedded_without_the_query_prefix(products_path, tmp_path):
+    embedder = RecordingEmbedder()
+    manifest = bi.build_index(products_path, tmp_path / "index", embedder)
+    assert manifest["query_prefix"] == "Q: "
+    assert len(embedder.seen) == len(PRODUCTS)
+    assert not any(text.startswith("Q: ") for text in embedder.seen)
+    assert not any(bi.BGE_QUERY_PREFIX in text for text in embedder.seen)  # the real BGE prefix either
+
+
+def test_search_puts_the_query_prefix_on_the_query(products_path, tmp_path):
+    embedder = RecordingEmbedder()
+    bi.build_index(products_path, tmp_path / "index", embedder)
+    index = bi.VectorIndex.load(tmp_path / "index", embedder)
+    embedder.seen.clear()
+    index.search("plush unicorn", top_k=1)
+    assert embedder.seen == ["Q: plush unicorn"]
+
+
+def _fake_sentence_transformers(monkeypatch):
+    """A stand-in for the sentence_transformers package: no torch, no download.
+
+    Its encode returns vectors of length 5 unless normalize_embeddings=True, so a missing normalization shows.
+    """
+    import sys
+    import types
+
+    class FakeModel:
+        def __init__(self, name, device=None):
+            self.name = name
+
+        def get_embedding_dimension(self):
+            return 3
+
+        def encode(self, texts, batch_size=32, normalize_embeddings=False, convert_to_numpy=True,
+                   show_progress_bar=False):
+            vectors = np.array([[3.0, 4.0, 0.0] for _ in texts], dtype=np.float32)
+            return vectors / 5.0 if normalize_embeddings else vectors
+
+    module = types.ModuleType("sentence_transformers")
+    module.SentenceTransformer = FakeModel
+    monkeypatch.setitem(sys.modules, "sentence_transformers", module)
+
+
+def test_the_real_embedder_returns_unit_vectors(monkeypatch):
+    _fake_sentence_transformers(monkeypatch)
+    vectors = bi.SentenceTransformerEmbedder("some/model").embed(["a", "b"])
+    assert vectors.dtype == np.float32
+    assert np.allclose(np.linalg.norm(vectors, axis=1), 1.0)
+
+
+def test_the_bge_prefix_goes_with_bge_models_only(monkeypatch):
+    _fake_sentence_transformers(monkeypatch)
+    assert bi.SentenceTransformerEmbedder("BAAI/bge-small-en-v1.5").query_prefix == bi.BGE_QUERY_PREFIX
+    assert bi.SentenceTransformerEmbedder("sentence-transformers/all-MiniLM-L6-v2").query_prefix == ""
+
+
+def test_load_refuses_a_different_products_file(built, tmp_path):
+    _, index_dir, _ = built
+    other = tmp_path / "other.parquet"
+    frame = pd.DataFrame(PRODUCTS, columns=["doc_id", "title", "features_text", "sub_category", "price"])
+    frame.assign(price=frame["price"].fillna(0) + 1).to_parquet(other, index=False)
+    with pytest.raises(ValueError, match="different"):
+        bi.VectorIndex.load(index_dir, bi.HashEmbedder(), products_path=other)
+
+
+def test_load_refuses_swapped_doc_ids_with_the_same_count(built):
+    _, index_dir, _ = built
+    ids_file = index_dir / bi.IDS_FILE
+    ids = json.loads(ids_file.read_text())
+    ids[0], ids[1] = ids[1], ids[0]
+    ids_file.write_text(json.dumps(ids))
+    with pytest.raises(ValueError, match="order"):
+        bi.VectorIndex.load(index_dir, bi.HashEmbedder())
+
+
+def test_load_needs_the_products_file_unless_told_to_skip(built, tmp_path):
+    products_path, index_dir, _ = built
+    moved = tmp_path / "moved.parquet"
+    products_path.rename(moved)
+    with pytest.raises(FileNotFoundError):
+        bi.VectorIndex.load(index_dir, bi.HashEmbedder())
+    assert bi.VectorIndex.load(index_dir, bi.HashEmbedder(), products_path=moved).index.ntotal == len(PRODUCTS)
+    assert bi.VectorIndex.load(index_dir, bi.HashEmbedder(), verify_products=False).index.ntotal == len(PRODUCTS)

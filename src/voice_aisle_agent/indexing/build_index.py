@@ -15,8 +15,9 @@ A product with no features text is embedded on its title alone. Every row of the
 rows too: the price_outlier and price_missing filters belong to the caller (rag.search), not to the index.
 
 The embedding model comes from EMBEDDING_MODEL, or BAAI/bge-small-en-v1.5 when that is empty
-(docs/decisions/003-embedding-model.md). On macOS, run it with OMP_NUM_THREADS=1 (scripts/build_index.sh sets it): faiss, torch, and scikit-learn each
-ship their own OpenMP runtime, and two in one process crash with a segmentation fault.
+(docs/decisions/003-embedding-model.md). On macOS, anything that imports faiss and torch in one process (this builder, a direct VectorIndex search, the
+MCP server) needs OMP_NUM_THREADS=1: faiss, torch, and scikit-learn each ship their own OpenMP runtime, and two
+in one process crash with a segmentation fault. scripts/build_index.sh sets it.
 The model name "hash" selects a small deterministic embedder that
 needs no download; tests use it, and it is useless for real retrieval.
 
@@ -194,6 +195,18 @@ def build_index(
     return manifest
 
 
+def _verify_products(products_path: Path, manifest: dict, doc_ids: list[str]) -> None:
+    """Refuse an index that no longer matches its products file (see VectorIndex.load)."""
+    if not products_path.exists():
+        raise FileNotFoundError(
+            f"{products_path} not found; pass products_path, or verify_products=False to skip the check"
+        )
+    if _sha256(products_path) != manifest.get("products_sha256"):
+        raise ValueError(f"the index was built from a different {products_path.name}; rebuild with make index")
+    if list(load_products(products_path)["doc_id"]) != list(doc_ids):
+        raise ValueError("doc_ids.json does not list the products' doc_ids in table order; rebuild with make index")
+
+
 @dataclass
 class Hit:
     doc_id: str
@@ -213,7 +226,19 @@ class VectorIndex:
         self._position = {doc_id: i for i, doc_id in enumerate(doc_ids)}
 
     @classmethod
-    def load(cls, index_dir: str | Path | None = None, embedder: Embedder | None = None) -> "VectorIndex":
+    def load(
+        cls,
+        index_dir: str | Path | None = None,
+        embedder: Embedder | None = None,
+        products_path: str | Path | None = None,
+        verify_products: bool = True,
+    ) -> "VectorIndex":
+        """Load the collection built by `build_index`.
+
+        With verify_products (the default), the products file (products_path, or the one recorded in the
+        manifest) must be the file the index was built from (same SHA-256), and doc_ids.json must list its
+        doc_ids in the same order; otherwise a vector could be cited under another product's doc_id.
+        """
         index_dir = Path(index_dir) if index_dir is not None else index_dir_from_env()
         manifest = json.loads((index_dir / MANIFEST_FILE).read_text(encoding="utf-8"))
         embedder = embedder or get_embedder(manifest["model"])
@@ -224,6 +249,8 @@ class VectorIndex:
             )
         index = faiss.read_index(str(index_dir / INDEX_FILE))
         doc_ids = json.loads((index_dir / IDS_FILE).read_text(encoding="utf-8"))
+        if verify_products:
+            _verify_products(Path(products_path or manifest["products_path"]), manifest, doc_ids)
         return cls(index, doc_ids, manifest, embedder)
 
     def search(self, query: str, top_k: int = 5, allowed_doc_ids: Sequence[str] | None = None) -> list[Hit]:
