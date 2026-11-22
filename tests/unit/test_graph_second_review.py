@@ -254,3 +254,28 @@ def test_second_e_the_worst_of_the_two_decisions_is_the_one_recorded():
 def test_second_e_no_guard_configured_is_allow_guard_disabled():
     result = _run_guard_out(None)
     assert result.guard == {"action": "ALLOW", "reasons": ["guard disabled"]} and "draft_answer" not in result.updates
+
+
+# ---- f: the part of prompts/router.md that is sent names every constraint the router reads ----------
+from voice_aisle_agent.agent.prompts import load_prompt  # noqa: E402
+
+
+def test_second_f_the_system_prompt_names_every_constraint_and_the_age_unit():
+    system = load_prompt("router").system
+    for name in ("max_price", "min_price", "child_age_years", "topic", "safety_flags"):
+        assert name in system, name
+    assert "years" in system and "1.5" in system      # the age is in years: 18 months is 1.5
+
+
+def test_second_f_the_prompt_the_model_receives_is_the_system_section():
+    sent: list = []
+
+    class Spy(_Model):
+        def generate(self, messages, response_schema=None, tools=None):
+            sent.extend(messages)
+            return super().generate(messages)
+
+    model = Spy(_reply())
+    router({"user_text": "a board game over $20", "memory_constraints": {}, "messages": [], "turn_index": 0},
+           Dependencies(rag_search=None, web_search=None, llm=model))
+    assert "min_price" in sent[0]["content"]

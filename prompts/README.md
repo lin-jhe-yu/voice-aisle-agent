@@ -4,6 +4,6 @@ One file per prompt, read by the code at run time (`voice_aisle_agent.agent.prom
 
 | File | Version | Used by | Issue |
 |---|---|---|---|
-| `router.md` | 0.1 | router node | A8, B3 |
+| `router.md` | 0.2 | router node | A8, B3 |
 
 Each prompt adds one row when its file is added.

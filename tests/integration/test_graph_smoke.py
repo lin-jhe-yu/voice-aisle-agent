@@ -190,7 +190,7 @@ def test_a_model_call_is_recorded_with_its_prompt_and_usage():
     trace = Conversation(make_deps(llm=llm)).ask("a puzzle under $20")
     check_contract(trace)
     router_step = trace["steps"][1]
-    assert router_step["prompt"] == {"file": "prompts/router.md", "version": "0.1"}
+    assert router_step["prompt"] == {"file": "prompts/router.md", "version": "0.2"}
     assert router_step["llm_calls"][0]["model_id"] == "fake-model" and llm.roles == ["router"]
     assert router_step["output"]["constraints"] == {"topic": "puzzle", "max_price": 20}
 
