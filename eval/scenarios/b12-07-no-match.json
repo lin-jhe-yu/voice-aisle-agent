@@ -15,7 +15,7 @@
         "forbidden_tools": ["web.search"],
         "checks": [
           "Explain that the catalog search returned no match for the requested model and that its catalog price cannot be verified.",
-          "Give no invented price, product citation or substitute presented as the requested model. Limit the no-match statement to the catalog search."
+          "Give no invented price or product citation, and do not recommend a substitute because the shopper wants only this model. Limit the no-match statement to the catalog search."
         ]
       }
     }
