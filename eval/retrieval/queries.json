@@ -1,5 +1,5 @@
 {
- "judging": "Relevance was judged by hand on 2026-11-21. For each query, the pool was the top 10 of three retrievers (the bge-small index, an all-MiniLM-L6-v2 index, and TF-IDF over the same title + features text) plus every product whose title matches a keyword pattern for the need (for example 'rattle' or 'pusheen'). A product is relevant if it meets the `need` sentence; products outside the pool count as not relevant. First pass written by Claude; Diana (dianachen1013) confirmed it on 2026-11-21 by spot-checking q08, q20, q22, q26, and q29 and the borderline calls (a LEGO rover is not a race car; a world-map puzzle counts whatever its piece count; Care Bears, decorated teddy bears, and a teddy-bear rattle count as teddy bears). `judged` is the pool size.",
+ "judging": "Relevance was judged by hand on 2026-11-21. For each query, the pool was the top 10 of three retrievers (the bge-small index, an all-MiniLM-L6-v2 index, and TF-IDF over the same title + features text) plus every product whose title matches a keyword pattern for the need (for example 'rattle' or 'pusheen'). A product is relevant if it meets the `need` sentence; products outside the pool count as not relevant. First pass written by Claude; Diana (dianachen1013) confirmed it on 2026-11-21 by spot-checking q08, q20, q22, q26, and q29 and the borderline calls (a LEGO rover is not a race car; a world-map puzzle counts whatever its piece count; Care Bears, decorated teddy bears, and a teddy-bear rattle count as teddy bears). `judged` is the pool size. Changed after review (2026-11-22): q22 asked for a 1,000-piece world map, which the catalog does not have, so it now asks for a world-map puzzle of any size (the same two positives); in q11, a Barbie career outfit sold without a doll was removed.",
  "catalog": "data/processed/products.parquet, 3,765 Toys & Games products (A4)",
  "queries": [
   {
@@ -333,7 +333,6 @@
     "c3d534c46994e4ce309434a52022b8cf",
     "d00efe3e71f5a18ef048dd2023bfdf00",
     "96e41ad271ebf7e08bf62a8f95f49833",
-    "e7ff386b78ec47bf635ff88fdf474172",
     "dae2cafdd91fe047283ed93933087b55",
     "a8bc9be8d8cdfd62e8d2e680070ed9f9",
     "835fc144e2ed6b0d3b97d099f30fd25e",
@@ -567,8 +566,8 @@
   {
    "id": "q22",
    "sub_category": "Puzzles",
-   "query": "1000 piece jigsaw puzzle of a world map",
-   "need": "A jigsaw puzzle whose picture is a map of the world.",
+   "query": "world map jigsaw puzzle",
+   "need": "A jigsaw puzzle whose picture is a map of the world (any piece count).",
    "expected_doc_ids": [
     "c26bdb5311c959b47679b68e04333f7d",
     "53570f7d0e3d875f888baed283f9fe0e"

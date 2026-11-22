@@ -3,7 +3,7 @@
     OMP_NUM_THREADS=1 python eval/retrieval/run_recall.py                       # the default index/ (bge-small)
     OMP_NUM_THREADS=1 python eval/retrieval/run_recall.py \\
         --index bge-small=index --index minilm=index/minilm \\
-        --out eval/results/retrieval-recall-2026-11-21.md                         # compare two indexes
+        --out eval/results/retrieval-recall-2026-11-22.md                         # compare two indexes
 
 Each --index is LABEL=FOLDER, a folder written by `make index` (the model is read from its manifest).
 Build a second index with:
@@ -11,9 +11,11 @@ Build a second index with:
         --model sentence-transformers/all-MiniLM-L6-v2 --index-dir index/minilm
 
 Metrics, per query, on the plain vector search (no metadata filters), averaged over queries:
-- recall@5: relevant products in the top 5, divided by min(number relevant, 5). Capping the denominator
-  keeps a query with 40 relevant products from scoring at most 5/40; 1.0 means the top 5 are all relevant
-  (or hold every relevant product when there are fewer than 5).
+- recall@5: relevant products in the top 5, divided by all judged-relevant products (standard recall). A query
+  with 40 relevant products can score at most 5/40 = 0.125, so this rewards the queries with few relevant items.
+- capped recall@5: the same count divided by min(number relevant, 5). It is 1.0 when the top 5 are all relevant
+  (or hold every relevant product when there are fewer than 5); for queries with 5 or more relevant products it
+  equals precision@5.
 - hit@5: 1 if at least one relevant product is in the top 5.
 - MRR@10: 1 / rank of the first relevant product in the top 10, or 0.
 
@@ -36,9 +38,18 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_QUERIES = REPO_ROOT / "eval" / "retrieval" / "queries.json"
 DEFAULT_PRODUCTS = REPO_ROOT / "data" / "processed" / "products.parquet"
 K = 5
+METRICS = ("recall@5", "capped recall@5", "hit@5", "mrr@10")
 
 
 def recall_at_k(ranked: Sequence[str], relevant: set[str], k: int = K) -> float:
+    """Standard recall@k: relevant products in the top k / all relevant products."""
+    if not relevant:
+        raise ValueError("a query needs at least one relevant doc_id")
+    return len(set(ranked[:k]) & relevant) / len(relevant)
+
+
+def capped_recall_at_k(ranked: Sequence[str], relevant: set[str], k: int = K) -> float:
+    """Recall@k with the denominator capped at k (precision@k when there are k or more relevant products)."""
     if not relevant:
         raise ValueError("a query needs at least one relevant doc_id")
     return len(set(ranked[:k]) & relevant) / min(len(relevant), k)
@@ -76,6 +87,7 @@ def evaluate(search, queries: list[dict]) -> list[dict]:
             "query": q["query"],
             "relevant": len(relevant),
             "recall@5": recall_at_k(ranked, relevant),
+            "capped recall@5": capped_recall_at_k(ranked, relevant),
             "hit@5": hit_at_k(ranked, relevant),
             "mrr@10": mrr_at_k(ranked, relevant),
             "top5": list(ranked[:K]),
@@ -84,7 +96,7 @@ def evaluate(search, queries: list[dict]) -> list[dict]:
 
 
 def summarize(rows: list[dict]) -> dict:
-    return {m: statistics.fmean(r[m] for r in rows) for m in ("recall@5", "hit@5", "mrr@10")}
+    return {m: statistics.fmean(r[m] for r in rows) for m in METRICS}
 
 
 def by_sub_category(rows: list[dict]) -> dict[str, dict]:
@@ -109,23 +121,27 @@ def report(results: dict[str, list[dict]], manifests: dict[str, dict], queries: 
         f"plain vector search over the 3,765-product catalog (no metadata filters). "
         "Small catalog, hand-judged pool: read the numbers as a comparison, not a benchmark."
     )
-    lines += ["", "## Overall", "", "| Index | Model | recall@5 | hit@5 | MRR@10 |", "|---|---|---|---|---|"]
+    lines += ["", "## Overall", "", "| Index | Model | recall@5 | capped recall@5 | hit@5 | MRR@10 |",
+              "|---|---|---|---|---|---|"]
     for label in labels:
         s = summarize(results[label])
-        lines.append(f"| {label} | `{manifests[label]['model']}` | {s['recall@5']:.3f} | {s['hit@5']:.3f} | {s['mrr@10']:.3f} |")
-    lines += ["", "## recall@5 by sub-category", "", "| Sub-category | Queries | " + " | ".join(labels) + " |",
-              "|---|---|" + "---|" * len(labels)]
+        lines.append(
+            f"| {label} | `{manifests[label]['model']}` | {s['recall@5']:.3f} | {s['capped recall@5']:.3f} "
+            f"| {s['hit@5']:.3f} | {s['mrr@10']:.3f} |"
+        )
     per = {label: by_sub_category(results[label]) for label in labels}
+    cols = [f"{l} {m}" for l in labels for m in ("recall@5", "capped")]
+    lines += ["", "## By sub-category", "", "| Sub-category | Queries | " + " | ".join(cols) + " |",
+              "|---|---|" + "---|" * len(cols)]
     for name in per[labels[0]]:
         n = sum(1 for r in results[labels[0]] if r["sub_category"] == name)
-        lines.append(f"| {name} | {n} | " + " | ".join(f"{per[l][name]['recall@5']:.2f}" for l in labels) + " |")
-    lines += ["", "## Per query (recall@5)", "", "| Id | Query | Relevant | " + " | ".join(labels) + " |",
-              "|---|---|---|" + "---|" * len(labels)]
+        cells = [f"{per[l][name][m]:.2f}" for l in labels for m in ("recall@5", "capped recall@5")]
+        lines.append(f"| {name} | {n} | " + " | ".join(cells) + " |")
+    lines += ["", "## Per query", "", "| Id | Query | Relevant | " + " | ".join(cols) + " |",
+              "|---|---|---|" + "---|" * len(cols)]
     for i, q in enumerate(results[labels[0]]):
-        lines.append(
-            f"| {q['id']} | {q['query']} | {q['relevant']} | "
-            + " | ".join(f"{results[l][i]['recall@5']:.2f}" for l in labels) + " |"
-        )
+        cells = [f"{results[l][i][m]:.2f}" for l in labels for m in ("recall@5", "capped recall@5")]
+        lines.append(f"| {q['id']} | {q['query']} | {q['relevant']} | " + " | ".join(cells) + " |")
     return "\n".join(lines) + "\n"
 
 
@@ -147,7 +163,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         results[label] = evaluate(search, queries)
         manifests[label] = index.manifest
         s = summarize(results[label])
-        print(f"{label} ({index.manifest['model']}): recall@5 {s['recall@5']:.3f}  hit@5 {s['hit@5']:.3f}  MRR@10 {s['mrr@10']:.3f}")
+        print(
+            f"{label} ({index.manifest['model']}): recall@5 {s['recall@5']:.3f}  capped {s['capped recall@5']:.3f}  "
+            f"hit@5 {s['hit@5']:.3f}  MRR@10 {s['mrr@10']:.3f}"
+        )
 
     text = report(results, manifests, queries)
     if args.out:
