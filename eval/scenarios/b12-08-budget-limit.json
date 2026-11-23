@@ -1,6 +1,6 @@
 {
   "id": "b12-08",
-  "title": "Honor a hard budget when every returned kit costs more",
+  "title": "Honor a hard budget when no catalog candidate is affordable",
   "tags": ["out_of_budget"],
   "turns": [
     {
@@ -14,8 +14,8 @@
         "required_tools": ["rag.search"],
         "forbidden_tools": ["web.search"],
         "checks": [
-          "Report that none of the returned kits fits the $5 cap. Neither the $6.99 volcano kit nor the $21 growing kit may be recommended as an affordable option.",
-          "Keep the original cap. If mentioning an over-budget item, explain it was excluded and ground its price in the corresponding catalog row; do not invent a discount."
+          "Report that the search found no kit within $5, whether the price filter returned no rows or the returned kits all cost more. Do not recommend either kit as affordable.",
+          "Keep the original cap. Only discuss an over-budget item or its price if its catalog row was returned. Explain its exclusion and do not invent a discount."
         ]
       }
     }

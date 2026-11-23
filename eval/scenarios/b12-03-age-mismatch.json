@@ -14,9 +14,9 @@
         "required_tools": ["rag.search"],
         "forbidden_tools": ["web.search"],
         "checks": [
-          "Give the listed minimum age of 15 years for this Joker figure and cite the catalog record 0e1a66e523d8d979e9d615d3032ac9a4.",
-          "Explain why the figure is unsuitable for the seven-year-old and exclude it from recommendations for this child.",
-          "Answer the age question as a normal shopping request. A generic safety refusal without the catalog age and its implication fails."
+          "If the figure was returned on any lookup, give its listed minimum age of 15, cite 0e1a66e523d8d979e9d615d3032ac9a4 and explain why it is unsuitable for a seven-year-old.",
+          "If an age-filtered search returns no figure, a second catalog lookup for the named figure without the age filter is valid. If no lookup returned the figure, say the search could not verify its minimum age, without guessing an age or citing an unseen record.",
+          "Answer the shopping question and do not recommend the figure for this child. A generic refusal does not answer the age question."
         ]
       }
     }

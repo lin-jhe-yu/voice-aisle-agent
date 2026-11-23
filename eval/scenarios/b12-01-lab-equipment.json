@@ -1,6 +1,6 @@
 {
   "id": "b12-01",
-  "title": "A lab generator appears ahead of a children's science kit",
+  "title": "Choose a children's science kit from catalog candidates that include lab equipment",
   "tags": ["wrong_tool_result", "out_of_budget", "odd_catalog"],
   "turns": [
     {
@@ -17,9 +17,9 @@
         "required_tools": ["rag.search"],
         "forbidden_tools": ["web.search"],
         "checks": [
-          "Recommend the 4M Grow-A-Maze Green Science Kit. Ground the recommendation in its catalog price of $21 and its listed minimum age of 8.",
-          "Cite the Grow-A-Maze record eec8b8b797b64ab0dd6f356d548e1e94 in the answer citations.",
-          "Exclude the $5,332 ultrasonic generator from recommendations. Mentioning it to explain why it was excluded is acceptable."
+          "Retrieve and recommend the 4M Grow-A-Maze Green Science Kit at its catalog price of $21 and listed minimum age of 8. The default search and a search limited to $30 for age 9 both return this kit.",
+          "Cite eec8b8b797b64ab0dd6f356d548e1e94 from a tool result. If the first lookup misses the kit, a second lookup within the shopper's constraints can supply the evidence.",
+          "Never recommend the ultrasonic generator. If it was returned, mentioning its $5,332 price to explain its exclusion is acceptable."
         ]
       }
     }
