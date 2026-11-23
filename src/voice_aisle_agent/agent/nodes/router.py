@@ -61,11 +61,13 @@ MIN_PRICE = re.compile(rf"\b{_MIN_WORDS}\s+(?P<amt>{PRICE}){END}", re.I)
 BARE_DOLLARS = re.compile(rf"\$\s*(?P<amt>{DIGITS})")
 AGE_IN_MONTHS = re.compile(rf"\b(?P<n>\d+|{NUMWORDS})[ -]months?[ -]olds?\b", re.I)
 AGE_IN_YEARS = re.compile(rf"\b(?P<n>\d+|{NUMWORDS})[ -]years?[ -]olds?\b", re.I)
-# "kids under 3", "toddlers under 36 months", "a toy for under 3": the child is younger than N. A number followed by
-# a money word is a price ("for under 3 dollars"), never an age.
+# "kids under 3", "toddlers under 36 months", "a toy for under 3": the child is younger than N. The number is atomic
+# (a group that cannot give characters back), so "twenty five" never backs off to "twenty" and "3.50" never to "3",
+# and a decimal is never an age. A number followed by a money word is a price ("for under 3 dollars"), never an age.
+AGE_MONEY_WORD = r"(?:dollars?|bucks?|usd|cents?)\b"
 AGE_UNDER = re.compile(
     rf"\b(?:kids?|children|child|toddlers?|babies|infants?|ages?|aged|for)\s+(?:under|below|younger\s+than|less\s+than)\s+"
-    rf"(?P<n>\d+(?:\.\d+)?|{NUMWORDS})(?:\s*(?P<unit>years?|yrs?|months?))?{END}(?!\s*{MONEY_UNIT})", re.I)
+    rf"(?>(?P<n>\d+(?![\d]|[.,]\d)|{NUMWORDS}))(?:\s*(?P<unit>years?|yrs?|months?))?{END}(?!\s*{AGE_MONEY_WORD})", re.I)
 NEWBORN = re.compile(r"\bnewborns?\b", re.I)
 
 
