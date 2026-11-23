@@ -1,5 +1,5 @@
 # 003 - Embedding model
-Issue: [A14]   Owner: Lawrence   Date: 2026-11-20   Status: proposed (accepted when this pull request merges; Diana, who builds A6, confirms)
+Issue: [A14]   Owner: Lawrence   Date: 2026-11-20   Status: accepted (confirmed by Diana with A6 and B9, 2026-11-22)
 
 ## Context
 
@@ -31,11 +31,12 @@ Third-party comparisons read on 2026-11-20; none of them used our data:
 - https://adityarajsingh.com/best-local-embedding-model/ (bge-small against larger models)
 - https://supermemory.ai/blog/best-open-source-embedding-models-benchmarked-and-ranked/ (query prefix)
 
-## Not verified
+## Verified (2026-11-22)
 
-- No model was run on our products: the environment where this note was drafted cannot reach Hugging Face. Diana runs the first build and B9 gives the real comparison.
-- Build time on a laptop CPU (a guess: minutes for 3,765 products), and the license text of the model.
-- How much the query prefix helps on product titles.
+- **On our products (B9, PR #73):** on 30 hand-labelled queries, bge-small beats all-MiniLM-L6-v2 on every metric: recall@5 0.421 vs 0.369, capped recall@5 0.812 vs 0.770, hit@5 1.000 vs 0.933, MRR@10 0.942 vs 0.887 (better on 10 queries, worse on 6, tied on 14). The decision stands. Details: `eval/results/retrieval-recall-2026-11-22.md`.
+- **Query prefix:** on the same queries, bge-small without the prefix scores recall@5 0.381, capped 0.762, hit@5 0.967, MRR@10 0.922, so the prefix helps (about +0.04 recall@5).
+- **Build (A6, PR #59):** 142 s to embed 3,765 products on a 2-vCPU cloud machine with no GPU; 72 s on a MacBook Air M4 (Matteo). Index 5.7 MB. On macOS the build needs `OMP_NUM_THREADS=1`, which `scripts/build_index.sh` sets. Details: `docs/findings/2026-11-20-index-build.md`.
+- **Licenses (Hugging Face model cards):** BAAI/bge-small-en-v1.5 is MIT; sentence-transformers/all-MiniLM-L6-v2 is Apache-2.0.
 
 ## Consequences
 
