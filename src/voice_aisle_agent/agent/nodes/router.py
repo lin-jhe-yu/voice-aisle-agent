@@ -7,9 +7,11 @@ Issue B3 turns this into the real model router.
 """
 from __future__ import annotations
 
+import copy
 import json
 import math
 import re
+from dataclasses import replace
 
 from voice_aisle_agent.agent.llm import LLMCallError
 from voice_aisle_agent.agent.prompts import load_prompt
@@ -235,23 +237,74 @@ def _problem(parsed) -> str | None:
     return None
 
 
-def _ask_model(state: dict, deps):
-    """(parsed reply or None, llm_calls, prompt for the trace, errors). A model failure never raises."""
-    prompt = load_prompt("router")           # a missing prompt file is a repository error and is raised
+REPAIR_REQUEST = ("Your last reply cannot be used: {problem}. Reply again with only the JSON object that has the fields "
+                  "intent, needs_live_data, constraints, and safety_flags.")
+
+
+def _repair_model(model, first_reply):
+    """The model to use for the one repair call, or None when no time is left.
+
+    The repair shares the deadline of the first call: its budget is what the first call left, and it is not retried.
+    The shared model is copied, never changed. A model without settings is used as it is.
+    """
+    settings = getattr(model, "settings", None)
+    deadline = getattr(settings, "deadline_s", 0) or 0
+    if deadline <= 0:
+        return model
+    remaining = deadline - (getattr(first_reply, "latency_ms", 0) or 0) / 1000
+    if remaining <= 0:
+        return None
+    clone = copy.copy(model)
+    clone.settings = replace(settings, deadline_s=remaining, max_retries=0)
+    return clone
+
+
+def _parse(reply):
+    """(parsed reply, None) or (None, why it is not JSON). A usable reply still has to pass _problem()."""
     try:
-        reply = deps.llm("router").generate(_messages(state, prompt.system), response_schema=SCHEMA)
+        return (reply.parsed if isinstance(reply.parsed, dict) else json.loads(reply.text)), None
+    except (TypeError, ValueError):
+        return None, "reply is not valid JSON"
+
+
+def _ask_model(state: dict, deps):
+    """(parsed reply or None, llm_calls, prompt for the trace, errors). A model failure never raises.
+
+    A reply that is JSON but has a missing field or a wrong type gets ONE repair call: the same messages plus the
+    reply and the specific problem, so the input really changes. A reply that is not JSON at all was already
+    repaired by the LLM layer, so it is not repaired again here. After the repair the rules decide.
+    """
+    prompt = load_prompt("router")           # a missing prompt file is a repository error and is raised
+    messages = _messages(state, prompt.system)
+    try:
+        model = deps.llm("router")
+        reply = model.generate(messages, response_schema=SCHEMA)
         call = reply.to_trace()
     except Exception as exc:                  # timeout, rate limit, provider error: no call is recorded
         return None, [], None, [f"router: model failed: {_short(exc)}; used rules"]
     trace_prompt = {"file": prompt.file, "version": prompt.version}
-    try:
-        parsed = reply.parsed if isinstance(reply.parsed, dict) else json.loads(reply.text)
-    except (TypeError, ValueError):
-        return None, [call], trace_prompt, ["router: model failed: reply is not valid JSON; used rules"]
+    parsed, not_json = _parse(reply)
+    if not_json:
+        return None, [call], trace_prompt, [f"router: model failed: {not_json}; used rules"]
     problem = _problem(parsed)
-    if problem:
-        return None, [call], trace_prompt, [f"router: model failed: {problem}; used rules"]
-    return parsed, [call], trace_prompt, []
+    if problem is None:
+        return parsed, [call], trace_prompt, []
+    repair_model = _repair_model(model, reply)
+    if repair_model is None:
+        return None, [call], trace_prompt, [f"router: model failed: {problem}; the deadline was used up, no repair; used rules"]
+    repair_messages = [*messages, {"role": "assistant", "content": (reply.text or "")[:2000]},
+                       {"role": "user", "content": REPAIR_REQUEST.format(problem=problem)}]
+    try:
+        second = repair_model.generate(repair_messages, response_schema=SCHEMA)
+        second_call = second.to_trace()
+    except Exception as exc:
+        return None, [call], trace_prompt, [f"router: model failed: {problem}; repair failed: {_short(exc)}; used rules"]
+    calls = [call, second_call]
+    parsed, not_json = _parse(second)
+    second_problem = not_json or _problem(parsed)
+    if second_problem:
+        return None, calls, trace_prompt, [f"router: model failed: {second_problem} after one repair (first: {problem}); used rules"]
+    return parsed, calls, trace_prompt, [f"router: reply repaired after one retry ({problem})"]
 
 
 def router(state: dict, deps) -> StepResult:
@@ -292,8 +345,10 @@ def router(state: dict, deps) -> StepResult:
         "unsafe": "Unsafe request: no retrieval, the answerer declines",
         "out_of_scope": "Request outside toy shopping: no retrieval, the answerer declines",
     }.get(intent, "Product search" + (" that asks for current data" if needs_live else ""))
-    if errors:
+    if errors and parsed is None:
         summary += " (model reply not used; rules decided)"
+    elif errors:
+        summary += " (model reply repaired after one retry)"
     return StepResult(
         updates={"intent": intent, "needs_live_data": needs_live, "constraints": constraints,
                  "inherited_from_turn": inherited, "safety_flags": flags},

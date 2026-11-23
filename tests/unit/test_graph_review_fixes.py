@@ -70,8 +70,11 @@ def test_item_a_a_model_that_raises_falls_back_to_the_rules_and_records_neither_
     Reply(parsed=valid(intent="banana")),                                    # intent outside the list
 ], ids=["prose", "missing-intent", "missing-needs-live-data", "invalid-intent"])
 def test_item_a_a_bad_reply_falls_back_to_the_rules_but_the_call_and_prompt_are_recorded(reply):
-    result = run_router("a puzzle under $20", llm=ScriptedModel(reply))
-    assert len(result.llm_calls) == 1 and result.llm_calls[0]["model_id"] == "fake-model"
+    model = ScriptedModel(reply)
+    result = run_router("a puzzle under $20", llm=model)
+    # prose is not repaired here (the LLM layer does that); a JSON reply with a missing field or a wrong value gets one
+    # repair call, and this model gives the same bad reply again, so the rules decide (changed in B3: 2 calls, not 1)
+    assert len(result.llm_calls) == len(model.calls) and 1 <= len(model.calls) <= 2 and result.llm_calls[0]["model_id"] == "fake-model"
     assert result.prompt == {"file": "prompts/router.md", "version": "0.3"}
     assert len(result.errors) == 1 and result.errors[0].startswith("router: model failed: ") and result.errors[0].endswith("; used rules")
     assert result.output["constraints"] == {"max_price": 20.0, "topic": "puzzle"}

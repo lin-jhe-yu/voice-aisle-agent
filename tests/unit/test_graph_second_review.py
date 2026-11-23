@@ -126,7 +126,7 @@ BAD_REPLIES = {
 @pytest.mark.parametrize("name", list(BAD_REPLIES))
 def test_second_c_a_reply_with_a_wrong_type_is_not_used_and_never_raises(name):
     result, model = _route(BAD_REPLIES[name])
-    assert model.calls == 1
+    assert model.calls == 2      # B3: one repair call, which gets the same bad reply again, so the rules decide
     assert any(e.startswith("router: model failed:") and e.endswith("used rules") for e in result.errors), result.errors
     assert result.updates["constraints"]["child_age_years"] == 1.5      # the rules read "18-month-old" as 1.5 years
     assert result.updates["safety_flags"] == ["for_child", "child_under_3"]     # a stated age also sets for_child (B3)

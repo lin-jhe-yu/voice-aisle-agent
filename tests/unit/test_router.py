@@ -15,9 +15,10 @@ from voice_aisle_agent.agent.nodes.router import router
 
 
 class Reply:
-    def __init__(self, parsed=None, text=None):
+    def __init__(self, parsed=None, text=None, latency_ms=5):
         self.parsed = parsed
         self.text = text if text is not None else json.dumps(parsed)
+        self.latency_ms = latency_ms
 
     def to_trace(self):
         return {"provider": "fake", "model_id": "fake-model", "input_tokens": 40, "output_tokens": 12, "thinking_tokens": 0,
@@ -217,7 +218,7 @@ def test_a_reply_that_is_not_usable_uses_the_rules_and_records_the_call_and_the_
     result, model = route("a puzzle under $20", reply)
     assert result.updates["constraints"] == {"max_price": 20.0, "topic": "puzzle"}
     assert len(result.errors) == 1 and result.errors[0].startswith("router: model failed:")
-    assert len(result.llm_calls) == 1 and result.prompt is not None             # the call really happened and is recorded
+    assert len(result.llm_calls) == len(model.calls) and 1 <= len(model.calls) <= 2 and result.prompt is not None   # every call that happened is recorded
 
 
 def test_the_model_is_not_called_when_there_is_no_llm_and_the_rules_decide():
@@ -310,3 +311,98 @@ def test_the_response_schema_declares_every_constraint_key_with_its_type():
     assert declared["sub_categories"] == {"type": "array", "items": {"type": "string"}}
     assert declared["preferences"] == {"type": "array", "items": {"type": "string"}}
     assert SCHEMA["required"] == ["intent", "needs_live_data", "constraints"]
+
+
+# ---- one router-level repair for a missing field or a wrong type ---------------------------------------------
+import copy  # noqa: E402
+from dataclasses import replace  # noqa: E402
+
+from voice_aisle_agent.agent.llm import LLMSettings  # noqa: E402
+
+GOOD = answer(constraints={"topic": "puzzle", "max_price": 20})
+NO_LIVE_FLAG = {"intent": "product_search", "constraints": {"topic": "puzzle", "max_price": 20}}
+
+
+def test_a_missing_field_gets_one_repair_and_the_repaired_reply_is_used():
+    result, model = route("a puzzle under $20", NO_LIVE_FLAG, GOOD)
+    assert len(model.calls) == 2 and len(result.llm_calls) == 2 and result.prompt is not None
+    assert result.updates["constraints"] == {"topic": "puzzle", "max_price": 20}
+    assert result.errors == ["router: reply repaired after one retry (reply has no needs_live_data)"]
+
+
+def test_a_wrong_type_gets_one_repair():
+    result, model = route("a puzzle under $20", answer(constraints={"max_price": "20"}), GOOD)
+    assert len(model.calls) == 2 and result.updates["constraints"]["max_price"] == 20
+    assert "constraint max_price is not a number" in result.errors[0]
+
+
+def test_the_repair_asks_again_with_the_reply_and_the_specific_problem_appended():
+    _, model = route("a puzzle under $20", NO_LIVE_FLAG, GOOD)
+    first, second = model.calls
+    assert second[:len(first)] == first and len(second) == len(first) + 2                     # the input really changes
+    assert second[-2] == {"role": "assistant", "content": json.dumps(NO_LIVE_FLAG)}
+    assert second[-1]["role"] == "user" and "reply has no needs_live_data" in second[-1]["content"]
+    assert "intent, needs_live_data, constraints, and safety_flags" in second[-1]["content"]
+
+
+def test_a_second_bad_reply_is_not_repaired_again_and_the_rules_decide():
+    result, model = route("a puzzle under $20", NO_LIVE_FLAG, answer(needs_live_data="no"))
+    assert len(model.calls) == 2                                                              # one repair only, no retry
+    assert result.updates["constraints"] == {"max_price": 20.0, "topic": "puzzle"}             # the rules
+    assert len(result.llm_calls) == 2 and "after one repair" in result.errors[0] and "needs_live_data is not true or false" in result.errors[0]
+
+
+def test_a_repair_call_that_fails_uses_the_rules_and_records_only_the_call_that_happened():
+    result, model = route("a puzzle under $20", NO_LIVE_FLAG, LLMCallError("gemini call failed with HTTP 503", status=503, attempts=1))
+    assert len(model.calls) == 2 and len(result.llm_calls) == 1 and result.prompt is not None
+    assert result.updates["constraints"] == {"max_price": 20.0, "topic": "puzzle"}
+    assert "repair failed" in result.errors[0] and "status=503" in result.errors[0] and "reply has no needs_live_data" in result.errors[0]
+
+
+@pytest.mark.parametrize("first", [Reply(parsed=None, text="I think you want a puzzle."), Reply(parsed=None, text='{"intent": "prod')])
+def test_a_reply_that_is_not_json_is_left_to_the_llm_layer_and_not_repaired_here(first):
+    result, model = route("a puzzle under $20", first, GOOD)
+    assert len(model.calls) == 1 and "not valid JSON" in result.errors[0]
+
+
+def test_a_good_reply_makes_exactly_one_call():
+    result, model = route("a puzzle under $20", GOOD)
+    assert len(model.calls) == 1 and len(result.llm_calls) == 1 and result.errors == []
+
+
+class TimedModel(FakeModel):
+    """A model with settings, like ChatModel: records the deadline and the retries in force at each call."""
+
+    def __init__(self, *replies, deadline_s=10.0):
+        super().__init__(*replies)
+        self.settings = LLMSettings(provider="fake", model="m", deadline_s=deadline_s, max_retries=4)
+        self.seen_settings = []
+
+    def generate(self, messages, response_schema=None, tools=None):
+        self.seen_settings.append((self.settings.deadline_s, self.settings.max_retries))
+        return super().generate(messages, response_schema, tools)
+
+    def __copy__(self):                       # the router copies the model and changes the copy's settings
+        clone = TimedModel.__new__(TimedModel)
+        clone.__dict__.update(self.__dict__)
+        return clone
+
+
+def _timed_route(first_latency_ms, deadline_s=10.0):
+    model = TimedModel(Reply(NO_LIVE_FLAG, latency_ms=first_latency_ms), GOOD, deadline_s=deadline_s)
+    state = {"user_text": "a puzzle under $20", "memory_constraints": {}, "messages": [], "turn_index": 1}
+    return router(state, Dependencies(rag_search=None, web_search=None, llm=model)), model
+
+
+def test_the_repair_shares_the_deadline_of_the_first_call_and_is_not_retried():
+    result, model = _timed_route(4000, deadline_s=10.0)
+    assert model.seen_settings[0] == (10.0, 4) and len(model.seen_settings) == 2
+    deadline, retries = model.seen_settings[1]
+    assert deadline == pytest.approx(6.0) and retries == 0                                     # what is left, and no retry
+    assert model.settings.deadline_s == 10.0 and model.settings.max_retries == 4               # the shared model is not changed
+
+
+def test_no_repair_is_tried_when_the_first_call_used_the_whole_deadline():
+    result, model = _timed_route(12000, deadline_s=10.0)
+    assert len(model.seen_settings) == 1 and len(result.llm_calls) == 1
+    assert result.updates["constraints"] == {"max_price": 20.0, "topic": "puzzle"} and "deadline" in result.errors[0]
