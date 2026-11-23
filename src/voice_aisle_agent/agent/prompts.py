@@ -5,11 +5,24 @@ that were actually read, so a trace always points to the text that was sent to t
 """
 from __future__ import annotations
 
+import os
 import re
 from dataclasses import dataclass
 from pathlib import Path
 
-PROMPTS_DIR = Path(__file__).resolve().parents[3] / "prompts"   # the repo root's prompts/ folder; tests may point it elsewhere
+
+
+def default_prompts_dir(env=os.environ) -> Path:
+    """The folder with the prompt files: $PROMPTS_DIR if it is set, else the repository's prompts/ folder.
+
+    The repository folder is found from this file's place in a source checkout or an editable install. After a
+    plain `pip install .` the package sits in site-packages and that path is wrong, so set PROMPTS_DIR there.
+    """
+    override = env.get("PROMPTS_DIR")
+    return Path(override) if override else Path(__file__).resolve().parents[3] / "prompts"
+
+
+PROMPTS_DIR = default_prompts_dir()   # tests may point it elsewhere
 
 
 class PromptError(RuntimeError):
@@ -29,7 +42,7 @@ def load_prompt(name: str) -> Prompt:
     try:
         text = path.read_text(encoding="utf-8")
     except FileNotFoundError:
-        raise PromptError(f"Prompt file {file} not found (looked in {path}). Every prompt must live in prompts/.") from None
+        raise PromptError(f"Prompt file {file} not found (looked in {path}). Every prompt must live in prompts/; set PROMPTS_DIR if the package is not run from a source checkout.") from None
     version = re.search(r"^Version:\s*(\S+)\s*$", text, re.MULTILINE)
     if not version:
         raise PromptError(f"{file} has no 'Version: <number>' line.")

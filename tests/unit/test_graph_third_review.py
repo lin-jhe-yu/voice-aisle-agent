@@ -72,3 +72,30 @@ def test_third_b_an_age_in_months_stays_in_months_not_years():
     assert parse_constraints("my 6 month old")["child_age_years"] == pytest.approx(0.5)
     assert parse_constraints("my 60 month old")["child_age_years"] == pytest.approx(5.0)    # no cap on the number
     assert parse_constraints("my sixty months old")["child_age_years"] == pytest.approx(5.0)
+
+
+# ---- d: the prompt folder is found after a non-editable install, or through PROMPTS_DIR --------------
+from pathlib import Path  # noqa: E402
+
+from voice_aisle_agent.agent import prompts as prompts_module  # noqa: E402
+
+
+def test_third_d_the_prompts_folder_defaults_to_the_repository_one():
+    default = prompts_module.default_prompts_dir({})
+    assert default == Path(prompts_module.__file__).resolve().parents[3] / "prompts" and (default / "router.md").exists()
+
+
+@pytest.mark.parametrize("value", ["", None])
+def test_third_d_an_empty_prompts_dir_variable_is_ignored(value):
+    env = {} if value is None else {"PROMPTS_DIR": value}
+    assert prompts_module.default_prompts_dir(env) == prompts_module.default_prompts_dir({})
+
+
+def test_third_d_the_prompts_dir_variable_overrides_the_default(tmp_path):
+    assert prompts_module.default_prompts_dir({"PROMPTS_DIR": str(tmp_path)}) == tmp_path
+
+
+def test_third_d_a_missing_prompt_tells_the_user_about_the_variable(tmp_path, monkeypatch):
+    monkeypatch.setattr(prompts_module, "PROMPTS_DIR", tmp_path)
+    with pytest.raises(prompts_module.PromptError, match="PROMPTS_DIR"):
+        prompts_module.load_prompt("router")
