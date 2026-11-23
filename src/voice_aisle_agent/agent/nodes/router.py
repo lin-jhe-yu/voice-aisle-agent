@@ -244,6 +244,11 @@ CONSTRAINT_CHECKS = {
 }
 
 
+# A model that has no value for these writes null. That counts as "omitted" (the rules may fill it), not as a wrong
+# type. For every other field None stays invalid and goes to the repair call.
+OMITTABLE = ("max_price", "min_price", "child_age_years")
+
+
 def _problem(parsed) -> str | None:
     """Why a parsed reply cannot be used, or None when it can. Every field the router reads is type-checked."""
     if not isinstance(parsed, dict):
@@ -261,7 +266,7 @@ def _problem(parsed) -> str | None:
         if not isinstance(constraints, dict):
             return "constraints is not an object"
         for key, (is_valid, expected) in CONSTRAINT_CHECKS.items():
-            if key in constraints and not is_valid(constraints[key]):
+            if key in constraints and not (key in OMITTABLE and constraints[key] is None) and not is_valid(constraints[key]):
                 return f"constraint {key} is not {expected}"
     if "safety_flags" in parsed:
         flags = parsed["safety_flags"]
@@ -346,13 +351,24 @@ def router(state: dict, deps) -> StepResult:
     if deps.llm is not None:
         parsed, llm_calls, prompt, errors = _ask_model(state, deps)
     memory = state.get("memory_constraints") or {}
+    rules = parse_constraints(text)            # what the words of this turn say; always computed, used to fill and to check
+    conflicts: list[str] = []                   # model and rules disagree; shown in the trace, not a repair
+    filled: list[str] = []
     if parsed is not None:
         intent = parsed["intent"]
-        constraints = {k: v for k, v in parsed.get("constraints", {}).items() if k in CONSTRAINT_CHECKS}   # _problem() checked the types
+        constraints = {k: v for k, v in parsed.get("constraints", {}).items()
+                       if k in CONSTRAINT_CHECKS and not (k in OMITTABLE and v is None)}      # _problem() checked the types
         needs_live = parsed["needs_live_data"]
         flags = list(parsed.get("safety_flags", []))
+        for key in OMITTABLE:                   # a price bound or an age the model left out: the rules' value, never the reverse
+            if key not in constraints and key in rules:
+                constraints[key] = rules[key]
+                filled.append(key)
+        for key in ("max_price", "min_price"):
+            if key in rules and key not in filled and constraints.get(key) is not None and constraints[key] != rules[key]:
+                conflicts.append(f"router_conflict: {key} model={constraints[key]} rules={rules[key]}")
     else:
-        constraints = parse_constraints(text)
+        constraints = dict(rules)
         needs_live = bool(LIVE_WORDS.search(text))
         intent = "comparison" if COMPARE_WORDS.search(text) and memory else "product_search"
         flags = []
@@ -365,13 +381,21 @@ def router(state: dict, deps) -> StepResult:
     nothing_to_go_on = not memory and not any(k in constraints for k in ("topic", "max_price", "min_price", "child_age_years"))
     if parsed is None and nothing_to_go_on:    # the rules ask a question; an intent from the model is never overwritten
         intent = "clarification_needed"
-    if (constraints.get("child_age_years") is not None or (parsed is None and CHILD_WORDS.search(text))) and "for_child" not in flags:
+    # The child safety flags follow the rules: they are set whenever the words say so, even if the model left them out
+    # or gave an older age. The model's own age value stays.
+    rules_age = rules.get("child_age_years")
+    if (constraints.get("child_age_years") is not None or rules_age is not None or CHILD_WORDS.search(text)) and "for_child" not in flags:
         flags.append("for_child")          # a gift for a child; the guardrail reads this and child_age_years (age may be unknown)
     if constraints.get("child_age_years") is not None and constraints["child_age_years"] < 3 and "child_under_3" not in flags:
         flags.append("child_under_3")
+    if rules_age is not None and rules_age < 3 and "child_under_3" not in flags:
+        flags.append("child_under_3")
+        conflicts.append("router_conflict: child_under_3 model=no rules=yes")
     output = {"intent": intent, "needs_live_data": needs_live, "constraints": constraints, "safety_flags": flags}
     if inherited is not None:
         output["inherited_from_turn"] = inherited
+    if filled:
+        output["filled_from_rules"] = filled
     summary = {
         "clarification_needed": "No product, budget, or age in the request: ask one question",
         "comparison": "Follow-up comparison; constraints inherited from the earlier turn",
@@ -385,5 +409,5 @@ def router(state: dict, deps) -> StepResult:
     return StepResult(
         updates={"intent": intent, "needs_live_data": needs_live, "constraints": constraints,
                  "inherited_from_turn": inherited, "safety_flags": flags},
-        summary=summary, output=output, llm_calls=llm_calls, prompt=prompt, errors=errors,
+        summary=summary, output=output, llm_calls=llm_calls, prompt=prompt, errors=errors + conflicts,
     )

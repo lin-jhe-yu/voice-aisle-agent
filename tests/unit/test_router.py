@@ -65,7 +65,7 @@ UTTERANCES = [
      "product_search", {"topic": "puzzle", "max_price": 30, "child_age_years": 9, "preferences": ["wooden"]}, ["for_child"]),
     ("Lego building sets for my son, about forty bucks",
      answer(constraints={"brand": "Lego", "topic": "building set", "max_price": 40}),
-     "product_search", {"brand": "Lego", "topic": "building set", "max_price": 40}, []),
+     "product_search", {"brand": "Lego", "topic": "building set", "max_price": 40}, ["for_child"]),      # "my son": set from the rules
     ("something for my eighteen month old",
      answer(constraints={"child_age_years": 1.5}),
      "product_search", {"child_age_years": 1.5}, ["for_child", "child_under_3"]),
@@ -406,3 +406,117 @@ def test_no_repair_is_tried_when_the_first_call_used_the_whole_deadline():
     result, model = _timed_route(12000, deadline_s=10.0)
     assert len(model.seen_settings) == 1 and len(result.llm_calls) == 1
     assert result.updates["constraints"] == {"max_price": 20.0, "topic": "puzzle"} and "deadline" in result.errors[0]
+
+
+# ---- the rules fill what the model left out (price bounds and age), and the child safety flags always follow the rules ----
+def run_fill(text, reply, memory=None):
+    result, model = route(text, reply, memory=memory)
+    return result, model
+
+
+def test_a_price_the_model_left_out_is_filled_from_the_rules():
+    result, model = run_fill("a toy under $25", answer(constraints={"topic": "toy"}))
+    assert result.updates["constraints"] == {"topic": "toy", "max_price": 25.0}
+    assert result.errors == [] and len(model.calls) == 1
+    assert result.output["filled_from_rules"] == ["max_price"]
+
+
+def test_min_price_and_the_age_are_filled_too():
+    result, _ = run_fill("dolls over $15 for my 5 year old", answer(constraints={"topic": "doll"}))
+    assert result.updates["constraints"] == {"topic": "doll", "min_price": 15.0, "child_age_years": 5.0}
+    assert result.output["filled_from_rules"] == ["min_price", "child_age_years"]
+
+
+def test_a_value_the_model_gave_is_never_overwritten_and_a_price_conflict_is_recorded():
+    result, _ = run_fill("a toy under $25", answer(constraints={"max_price": 30}))
+    assert result.updates["constraints"]["max_price"] == 30
+    assert result.errors == ["router_conflict: max_price model=30 rules=25.0"]
+    result, _ = run_fill("dolls over $20", answer(constraints={"min_price": 10}))
+    assert result.updates["constraints"]["min_price"] == 10 and result.errors == ["router_conflict: min_price model=10 rules=20.0"]
+
+
+def test_the_same_value_from_the_model_and_the_rules_is_no_conflict():
+    result, _ = run_fill("a toy under $25", answer(constraints={"max_price": 25}))
+    assert result.errors == [] and "filled_from_rules" not in result.output
+
+
+def test_the_models_age_is_never_overwritten_by_the_rules():
+    result, _ = run_fill("a toy for my 5 year old", answer(constraints={"child_age_years": 6}))
+    assert result.updates["constraints"]["child_age_years"] == 6 and result.errors == []
+
+
+def test_the_topic_is_never_filled_from_the_rules():
+    result, _ = run_fill("a puzzle under $20", answer(constraints={"max_price": 20}))
+    assert "topic" not in result.updates["constraints"]
+
+
+def test_nothing_is_invented_when_the_rules_found_nothing():
+    result, _ = run_fill("something nice", answer(constraints={"topic": "toy"}))
+    assert result.updates["constraints"] == {"topic": "toy"} and result.updates["safety_flags"] == []
+    assert "filled_from_rules" not in result.output and result.errors == []
+
+
+@pytest.mark.parametrize("key", ["max_price", "min_price", "child_age_years"])
+def test_none_means_omitted_for_the_price_bounds_and_the_age(key):
+    text = {"max_price": "a toy under $25", "min_price": "a toy over $25", "child_age_years": "a toy for my 5 year old"}[key]
+    result, model = run_fill(text, answer(constraints={"topic": "toy", key: None}))
+    assert result.errors == [] and len(model.calls) == 1                                  # no repair call, no fallback
+    assert result.updates["constraints"][key] == {"max_price": 25.0, "min_price": 25.0, "child_age_years": 5.0}[key]
+    assert result.output["filled_from_rules"] == [key]
+
+
+@pytest.mark.parametrize("key", ["max_price", "min_price", "child_age_years"])
+def test_none_with_no_rules_value_leaves_the_key_out(key):
+    result, model = run_fill("something nice", answer(constraints={"topic": "toy", key: None}))
+    assert key not in result.updates["constraints"] and result.errors == [] and len(model.calls) == 1
+
+
+@pytest.mark.parametrize("reply", [answer(constraints={"topic": None}), answer(constraints={"brand": None}),
+                                   answer(constraints={"sub_categories": None}), answer(safety_flags=None),
+                                   answer(intent=None), answer(needs_live_data=None), answer(constraints=None)])
+def test_none_stays_invalid_for_every_other_field_and_still_goes_to_the_repair_call(reply):
+    result, model = run_fill("a toy under $25", reply, )
+    assert len(model.calls) == 2                                                          # the one repair call
+    assert result.updates["constraints"] == {"max_price": 25.0}                           # then the rules decide
+
+
+def test_the_rules_value_of_this_turn_beats_the_memory():
+    result, _ = run_fill("a toy under $25", answer(constraints={}), memory={"max_price": 40, "child_age_years": 5})
+    assert result.updates["constraints"]["max_price"] == 25.0 and result.updates["constraints"]["child_age_years"] == 5   # age from memory
+    assert result.updates["inherited_from_turn"] is not None
+
+
+# ---- the child safety flags follow the rules ---------------------------------------------------------------
+def test_a_toddler_flag_the_model_omitted_is_set_from_the_rules():
+    result, _ = run_fill("a toy for kids under 3", answer(constraints={"topic": "toy"}))
+    assert result.updates["constraints"]["child_age_years"] == 2.0
+    assert result.updates["safety_flags"] == ["for_child", "child_under_3"] and result.errors == []
+
+
+def test_a_denied_toddler_flag_is_overridden_and_the_conflict_is_recorded():
+    result, _ = run_fill("a toy for kids under 3", answer(constraints={"child_age_years": 5}))
+    assert result.updates["constraints"]["child_age_years"] == 5                          # the model's age value stays
+    assert result.updates["safety_flags"] == ["for_child", "child_under_3"]
+    assert result.errors == ["router_conflict: child_under_3 model=no rules=yes"]
+
+
+def test_for_child_is_set_from_a_child_word_even_when_the_model_omitted_it():
+    result, _ = run_fill("a gift for my son", answer(constraints={"topic": "toy"}))
+    assert "for_child" in result.updates["safety_flags"] and result.errors == []
+
+
+def test_no_child_flags_when_the_rules_see_no_child():
+    result, _ = run_fill("a board game under $30", answer(constraints={"topic": "board game"}))
+    assert result.updates["safety_flags"] == []
+
+
+# ---- a conflict line is not a repair ------------------------------------------------------------------------
+def test_a_conflict_line_does_not_make_the_summary_say_the_reply_was_repaired():
+    result, _ = run_fill("a toy under $25", answer(constraints={"max_price": 30}))
+    assert result.errors and result.summary == "Product search"
+    assert "repaired" not in result.summary and "not used" not in result.summary
+
+
+def test_a_real_repair_still_says_so_in_the_summary():
+    result, _ = route("a puzzle under $20", NO_LIVE_FLAG, GOOD)
+    assert "repaired after one retry" in result.summary

@@ -99,11 +99,9 @@ BAD_REPLIES = {
     "string child_age_years": _reply(constraints={"child_age_years": "2"}),
     "child age written in months": _reply(constraints={"child_age_years": "18 months"}),
     "bool child_age_years": _reply(constraints={"child_age_years": True}),
-    "null child_age_years": _reply(constraints={"child_age_years": None}),
     "negative child_age_years": _reply(constraints={"child_age_years": -1}),
     "string max_price": _reply(constraints={"max_price": "20"}),
     "string min_price": _reply(constraints={"min_price": "$5"}),
-    "null max_price": _reply(constraints={"max_price": None}),
     "nan max_price": _reply(constraints={"max_price": float("nan")}),
     "infinite max_price": _reply(constraints={"max_price": float("inf")}),
     "negative max_price": _reply(constraints={"max_price": -5}),
@@ -158,7 +156,8 @@ def test_second_c_a_reply_without_optional_fields_is_used():
 def test_second_c_months_and_years_stay_explicit():
     result, _ = _route(_reply(constraints={"child_age_years": 1.5}))
     assert result.errors == [] and result.updates["safety_flags"] == ["for_child", "child_under_3"]
-    result, _ = _route(_reply(constraints={"child_age_years": 18}))   # 18 is years, not months
+    # the request text is a neutral one: with "a gift for my 18-month-old" the rules would now (B3) override the flag
+    result, _ = _route(_reply(constraints={"child_age_years": 18}), text="a gift for a teenager")   # 18 is years, not months
     assert result.errors == [] and result.updates["safety_flags"] == ["for_child"]
 
 
