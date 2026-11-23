@@ -206,23 +206,118 @@ def apply_age_policy(products: Sequence[Mapping[str, Any]], child_age_years: flo
 # ---------------------------------------------------------------------------------------------
 # The answer
 # ---------------------------------------------------------------------------------------------
-def unsupported_claims(answer_text: str, evidence_texts: Sequence[str]) -> list[str]:
-    """Safety, age, or material claims in the answer that none of the evidence texts makes (lowercase, no repeats)."""
-    evidence = " ".join(t for t in evidence_texts if t)
-    found: list[str] = []
-    for pattern in CLAIM_PATTERNS:
-        if pattern.search(evidence):
+# A claim belongs to the products named in its own sentence. A sentence that names none follows the nearest earlier
+# sentence that names any ("It has no small parts."). A plural word, or no product named before the claim, means every
+# product in the answer table. Every product the claim belongs to must have it in its own retrieved text.
+PLURAL_WORDS = re.compile(r"\b(?:both|all|each|these|every)\b", re.IGNORECASE)
+SENTENCE_END = re.compile(r"[.!?]+(?=\s)|\n+")
+
+
+def _text(value: Any) -> str:
+    return value if isinstance(value, str) else ""
+
+
+def _rows(rows: Any) -> list[Mapping[str, Any]]:
+    return [r for r in rows or [] if isinstance(r, Mapping)]
+
+
+def _title_pattern(title: str) -> re.Pattern[str]:
+    return re.compile(r"\s+".join(re.escape(word) for word in title.split()), re.IGNORECASE)
+
+
+def _doc_id_pattern(doc_id: str) -> re.Pattern[str]:
+    return re.compile(rf"(?<![\w-]){re.escape(doc_id)}(?![\w-])")      # case-sensitive, a whole token
+
+
+def _products_by_key(table: Sequence[Mapping[str, Any]], evidence: Sequence[Mapping[str, Any]]) -> dict[Any, dict]:
+    """Every product the answer can name, by doc_id: its title(s) and its retrieved text. A table row without a
+    doc_id gets a key of its own and no evidence row, so a claim about it is unsupported."""
+    products: dict[Any, dict] = {}
+    for position, row in enumerate(table):
+        key = _text(row.get("doc_id")) or ("row", position)
+        entry = products.setdefault(key, {"doc_id": key if isinstance(key, str) else None, "titles": set(), "text": None, "in_table": True})
+        entry["titles"].add(_text(row.get("title")).strip())
+    for row in evidence:
+        key = _text(row.get("doc_id"))
+        if not key:
             continue
-        for match in pattern.finditer(answer_text or ""):
-            claim = " ".join(match.group(0).lower().split())
-            if claim not in found:
-                found.append(claim)
+        entry = products.setdefault(key, {"doc_id": key, "titles": set(), "text": None, "in_table": False})
+        entry["titles"].add(_text(row.get("title")).strip())
+        entry["text"] = f"{_text(row.get('title'))} {_text(row.get('features_text'))}"
+    for entry in products.values():
+        entry["titles"].discard("")
+        entry["patterns"] = [_title_pattern(t) for t in entry["titles"]] + ([_doc_id_pattern(entry["doc_id"])] if entry["doc_id"] else [])
+    return products
+
+
+def _sentences(text: str, products: dict) -> list[str]:
+    """Sentences of the answer. A period inside a product title ("Mr. Potato Head") does not end one."""
+    inside = [m.span() for entry in products.values() for pattern in entry["patterns"] for m in pattern.finditer(text)]
+    sentences, start = [], 0
+    for end in SENTENCE_END.finditer(text):
+        if any(a < end.start() < b for a, b in inside):
+            continue
+        sentences.append(text[start:end.end()])
+        start = end.end()
+    sentences.append(text[start:])
+    return [s for s in sentences if s.strip()]
+
+
+def _owners(sentences: list[str], index: int, products: dict) -> list:
+    """The keys of the products that the claim in sentences[index] is about."""
+    in_table = [key for key, entry in products.items() if entry["in_table"]]
+    if PLURAL_WORDS.search(sentences[index]):
+        return in_table
+    for earlier in range(index, -1, -1):
+        named = [key for key, entry in products.items() if any(p.search(sentences[earlier]) for p in entry["patterns"])]
+        if named:
+            return named
+    return in_table
+
+
+def claim_problems(answer_text: str, table: Sequence[Mapping[str, Any]] | None,
+                   evidence: Sequence[Mapping[str, Any]] | None) -> dict[str, list[str]]:
+    """Claims in the answer that a product they are about does not make: {claim: [doc_id or title of each such product]}.
+
+    `table` is the answer's comparison_table (rows with doc_id and title); `evidence` is the retrieved products
+    (rows with doc_id, title, features_text, as rag.search returns them). There is no fallback to "any evidence
+    text": a product without an evidence row, or with no text, never supports a claim, and a claim with no product
+    to check it against is unsupported.
+    """
+    products = _products_by_key(_rows(table), _rows(evidence))
+    sentences = _sentences(_text(answer_text), products)
+    found: dict[str, list[str]] = {}
+    for pattern in CLAIM_PATTERNS:
+        for index, sentence in enumerate(sentences):
+            for match in pattern.finditer(sentence):
+                claim = " ".join(match.group(0).lower().split())
+                owners = _owners(sentences, index, products)
+                failing = [key for key in owners if not (products[key]["text"] and pattern.search(products[key]["text"]))]
+                if failing or not owners:
+                    labels = found.setdefault(claim, [])
+                    for key in failing:
+                        label = products[key]["doc_id"] or next(iter(sorted(products[key]["titles"])), "") or "unknown product"
+                        if label not in labels:
+                            labels.append(label)
     return found
 
 
+def unsupported_claims(answer_text: str, table: Sequence[Mapping[str, Any]] | None,
+                       evidence: Sequence[Mapping[str, Any]] | None) -> list[str]:
+    """Safety, age, or material claims in the answer that a product they are about does not make (lowercase, no repeats).
+
+    See claim_problems for the arguments and for how a claim is tied to its products.
+    """
+    return list(claim_problems(answer_text, table, evidence))
+
+
 def violations(answer: Mapping[str, Any], assessments_by_doc_id: Mapping[str, Assessment],
-               evidence_texts: Sequence[str]) -> list[str]:
-    """Problems that the critic or the output guard must fix before the answer is shown."""
+               evidence: Sequence[Mapping[str, Any]]) -> list[str]:
+    """Problems that the critic or the output guard must fix before the answer is shown.
+
+    `evidence` is the list of retrieved products (doc_id, title, features_text); each claim in the text is checked
+    against the product it is about, not against all of them.
+    """
     problems: list[str] = []
     answer_flags = set((answer.get("safety") or {}).get("flags") or [])
     for row in answer.get("comparison_table") or []:
@@ -236,6 +331,7 @@ def violations(answer: Mapping[str, Any], assessments_by_doc_id: Mapping[str, As
             missing = [f for f in assessment.flags if f not in answer_flags]
             if missing:
                 problems.append(f"table row {doc_id} needs the safety flags {', '.join(missing)}")
-    for claim in unsupported_claims(answer.get("text") or "", evidence_texts):
-        problems.append(f"unsupported claim: {claim}")
+    for claim, labels in claim_problems(answer.get("text") or "", answer.get("comparison_table"), evidence).items():
+        where = f" (not in the retrieved text of {', '.join(labels)})" if labels else ""
+        problems.append(f"unsupported claim: {claim}{where}")
     return problems
