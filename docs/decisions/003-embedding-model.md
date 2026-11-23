@@ -1,5 +1,5 @@
 # 003 - Embedding model
-Issue: [A14]   Owner: Lawrence   Date: 2026-11-20   Status: proposed (accepted when this pull request merges; Diana, who builds A6, confirms)
+Issue: [A14]   Owner: Lawrence   Date: 2026-11-20   Status: accepted (confirmed by Diana with A6 and B9, 2026-11-22)
 
 ## Context
 
