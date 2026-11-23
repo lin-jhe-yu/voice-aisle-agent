@@ -5,12 +5,9 @@ Needs the dev dependency `jsonschema>=4.18` (it brings the `referencing` package
 import json
 from pathlib import Path
 
-import jsonschema
 import pytest
-from referencing import Registry, Resource
 
 ROOT = Path(__file__).resolve().parents[2]
-CONTRACTS = ROOT / "docs" / "contracts"
 FIXTURES = ROOT / "fixtures"
 
 MAX_SPOKEN_WORDS = 40  # about 15 seconds at 150-160 words per minute; confirm with real TTS timings
@@ -18,18 +15,6 @@ MAX_SPOKEN_WORDS = 40  # about 15 seconds at 150-160 words per minute; confirm w
 
 def load(path: Path):
     return json.loads(path.read_text(encoding="utf-8"))
-
-
-SCHEMAS = {p.name: load(p) for p in CONTRACTS.glob("*.schema.json")}
-REGISTRY = Registry().with_resources(
-    [(schema["$id"], Resource.from_contents(schema)) for schema in SCHEMAS.values()]
-)
-
-
-def validator(schema_file: str, definition: str | None = None) -> jsonschema.Draft202012Validator:
-    """Validator for a whole schema file, or for one entry of its $defs (request or response)."""
-    ref = SCHEMAS[schema_file]["$id"] + (f"#/$defs/{definition}" if definition else "")
-    return jsonschema.Draft202012Validator({"$ref": ref}, registry=REGISTRY)
 
 
 PRODUCTS = load(FIXTURES / "products_sample.json")
@@ -45,23 +30,23 @@ TRACE_IDS = [t["trace_id"] for t in TRACES]
 # ---- schema validation -------------------------------------------------------------------
 
 @pytest.mark.parametrize("product", PRODUCTS, ids=[p["doc_id"] for p in PRODUCTS])
-def test_each_product_matches_the_product_schema(product):
-    validator("product.schema.json").validate(product)
+def test_each_product_matches_the_product_schema(product, contract_validator):
+    contract_validator("product.schema.json").validate(product)
 
 
-def test_rag_search_request_and_response_match():
-    validator("rag_search.schema.json", "request").validate(RAG["request"])
-    validator("rag_search.schema.json", "response").validate(RAG["response"])
+def test_rag_search_request_and_response_match(contract_validator):
+    contract_validator("rag_search.schema.json", "request").validate(RAG["request"])
+    contract_validator("rag_search.schema.json", "response").validate(RAG["response"])
 
 
-def test_web_search_request_and_response_match():
-    validator("web_search.schema.json", "request").validate(WEB["request"])
-    validator("web_search.schema.json", "response").validate(WEB["response"])
+def test_web_search_request_and_response_match(contract_validator):
+    contract_validator("web_search.schema.json", "request").validate(WEB["request"])
+    contract_validator("web_search.schema.json", "response").validate(WEB["response"])
 
 
 @pytest.mark.parametrize("trace", TRACES, ids=TRACE_IDS)
-def test_trace_matches_the_trace_schema(trace):
-    validator("trace.schema.json").validate(trace)
+def test_trace_matches_the_trace_schema(trace, contract_validator):
+    contract_validator("trace.schema.json").validate(trace)
 
 
 # ---- product rules -------------------------------------------------------------------
