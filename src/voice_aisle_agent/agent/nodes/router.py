@@ -228,7 +228,8 @@ def router(state: dict, deps) -> StepResult:
     for key in ("max_price", "min_price", "child_age_years", "topic"):
         if key not in constraints and key in memory and CONSTRAINT_CHECKS[key][0](memory[key]):   # a bad value is dropped
             constraints[key] = memory[key]
-            inherited = state.get("turn_index", 1) - 1
+            memory_turn = state.get("memory_turn")
+            inherited = memory_turn if memory_turn is not None else state.get("turn_index", 1) - 1
     nothing_to_go_on = not memory and not any(k in constraints for k in ("topic", "max_price", "min_price", "child_age_years"))
     if parsed is None and nothing_to_go_on:    # the rules ask a question; an intent from the model is never overwritten
         intent = "clarification_needed"

@@ -56,13 +56,13 @@ def build_graph(deps: Dependencies, overrides: dict[str, Callable] | None = None
 
 
 def run_turn(graph, deps: Dependencies, *, user_text: str, conversation_id: str, turn_index: int = 0,
-             messages: list | None = None, memory_constraints: dict | None = None,
+             messages: list | None = None, memory_constraints: dict | None = None, memory_turn: int | None = None,
              modality: str = "text", asr: dict | None = None) -> dict:
     """Run one user turn through the graph and return the trace (docs/contracts/trace.schema.json)."""
     messages = messages or []
     initial: AgentState = {
         "trace_id": f"trace-{deps.new_id()}", "conversation_id": conversation_id, "turn_index": turn_index,
-        "started_at": utc_now(), "messages": messages, "memory_constraints": memory_constraints or {},
+        "started_at": utc_now(), "messages": messages, "memory_constraints": memory_constraints or {}, "memory_turn": memory_turn,
         "user_text": user_text, "input_modality": modality, "asr": asr, "revisions": 0, "steps": [], "errors": [],
     }
     final = graph.invoke(initial)

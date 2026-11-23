@@ -18,6 +18,7 @@ class AgentState(TypedDict, total=False):
     # input
     messages: list                  # history before this turn: [{"role": "user" or "assistant", "content": str}]
     memory_constraints: dict        # constraints carried over from earlier turns (set by Conversation)
+    memory_turn: int | None         # the turn that produced memory_constraints (None: assume the turn before this one)
     user_text: str
     input_modality: str             # "text" or "audio"
     asr: dict | None
