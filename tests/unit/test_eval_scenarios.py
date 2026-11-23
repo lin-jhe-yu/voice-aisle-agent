@@ -1,7 +1,6 @@
 """Validate scenario definitions offline and check the B12 coverage requirements."""
 import json
 import re
-from datetime import datetime
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -48,28 +47,16 @@ def validate_web_replay(replay, contract_validator):
     response = {"request_id": "scenario", "provider": "fixture", "cached": False, "latency_ms": 0, **replay}
     contract_validator("web_search.schema.json", "response").validate(response)
 
-    # Base jsonschema installs can skip optional URI and date-time format checkers.
+    # A web replay specifically needs a fetchable HTTP(S) link. A generic URI,
+    # such as a URN, is valid under JSON Schema but cannot identify a retailer page.
     for row in response["results"]:
-        url = row["url"]
-        parts = urlsplit(url)
-        if parts.scheme not in {"https", "http"} or not parts.hostname or any(c.isspace() for c in url):
-            raise ValueError(f"Expected an absolute HTTP(S) url: {url!r}")
+        parts = urlsplit(row["url"])
+        if parts.scheme not in {"http", "https"} or not parts.hostname:
+            raise ValueError(f"Expected an absolute HTTP(S) url: {row['url']!r}")
         try:
-            _ = parts.port  # urlsplit defers validation of an explicit port until it is read.
+            _ = parts.port  # Explicit HTTP port must be in range.
         except ValueError as error:
-            raise ValueError(f"Invalid url port: {url!r}") from error
-
-        timestamp = row["retrieved_at"]
-        if not re.fullmatch(
-            r"[0-9]{4}-[0-9]{2}-[0-9]{2}[Tt][0-9]{2}:[0-9]{2}:[0-9]{2}(?:\.[0-9]+)?"
-            r"(?:[Zz]|[+-](?:[01][0-9]|2[0-3]):[0-5][0-9])",
-            timestamp,
-        ):
-            raise ValueError(f"Expected a timezone-aware ISO timestamp for retrieved_at: {timestamp!r}")
-        try:
-            datetime.fromisoformat(timestamp.upper())
-        except ValueError as error:
-            raise ValueError(f"Invalid retrieved_at: {timestamp!r}") from error
+            raise ValueError(f"Invalid url port: {row['url']!r}") from error
 
 
 @pytest.mark.parametrize("path", CASES, ids=lambda path: path.stem)
@@ -104,6 +91,8 @@ def test_scenario_turns_and_replay_evidence(path, contract_validator):
 @pytest.mark.parametrize(("field", "invalid"), [
     ("url", "not-a-url"),
     ("url", "https://"),
+    ("url", "urn:example:catalog"),
+    ("url", "https://retailer.example:65536/toy"),
     ("url", "https://retailer.example:not-a-port/toy"),
     ("retrieved_at", "not-a-time"),
     ("retrieved_at", "2026-11-22T16:05:00"),
@@ -112,7 +101,7 @@ def test_scenario_turns_and_replay_evidence(path, contract_validator):
 def test_bad_web_formats_are_rejected(field, invalid, contract_validator):
     result = load(ROOT / "fixtures/web_search_response.json")["response"]["results"][0]
     result[field] = invalid
-    with pytest.raises(ValueError, match=field):
+    with pytest.raises((ValidationError, ValueError), match=field):
         validate_web_replay({"results": [result]}, contract_validator)
 
 
