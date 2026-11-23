@@ -129,7 +129,7 @@ def test_second_c_a_reply_with_a_wrong_type_is_not_used_and_never_raises(name):
     assert model.calls == 1
     assert any(e.startswith("router: model failed:") and e.endswith("used rules") for e in result.errors), result.errors
     assert result.updates["constraints"]["child_age_years"] == 1.5      # the rules read "18-month-old" as 1.5 years
-    assert result.updates["safety_flags"] == ["child_under_3"]
+    assert result.updates["safety_flags"] == ["for_child", "child_under_3"]     # a stated age also sets for_child (B3)
     assert result.updates["intent"] == "product_search" and result.updates["needs_live_data"] is False
 
 
@@ -146,7 +146,7 @@ def test_second_c_a_valid_reply_is_used_as_it_is():
     result, _ = _route(reply, text="which one is cheapest")
     assert result.errors == []
     assert result.updates["constraints"] == {"max_price": 30, "min_price": 5.5, "child_age_years": 2, "topic": "doll"}
-    assert result.updates["safety_flags"] == ["small_parts", "child_under_3"]
+    assert result.updates["safety_flags"] == ["small_parts", "for_child", "child_under_3"]
     assert result.updates["intent"] == "comparison" and result.updates["needs_live_data"] is True
 
 
@@ -157,9 +157,9 @@ def test_second_c_a_reply_without_optional_fields_is_used():
 
 def test_second_c_months_and_years_stay_explicit():
     result, _ = _route(_reply(constraints={"child_age_years": 1.5}))
-    assert result.errors == [] and result.updates["safety_flags"] == ["child_under_3"]
+    assert result.errors == [] and result.updates["safety_flags"] == ["for_child", "child_under_3"]
     result, _ = _route(_reply(constraints={"child_age_years": 18}))   # 18 is years, not months
-    assert result.errors == [] and result.updates["safety_flags"] == []
+    assert result.errors == [] and result.updates["safety_flags"] == ["for_child"]
 
 
 def test_second_c_a_wrongly_typed_age_in_the_memory_cannot_crash_the_turn():

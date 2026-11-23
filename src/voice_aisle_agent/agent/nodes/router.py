@@ -69,6 +69,10 @@ AGE_UNDER = re.compile(
     rf"\b(?:kids?|children|child|toddlers?|babies|infants?|ages?|aged|for)\s+(?:under|below|younger\s+than|less\s+than)\s+"
     rf"(?>(?P<n>\d+(?![\d]|[.,]\d)|{NUMWORDS}))(?:\s*(?P<unit>years?|yrs?|months?))?{END}(?!\s*{AGE_MONEY_WORD})", re.I)
 NEWBORN = re.compile(r"\bnewborns?\b", re.I)
+# A gift for a child ("for my son", "my toddler's birthday", "for our kids"). A stated child age also counts.
+CHILD_WORDS = re.compile(
+    r"\b(?:my|our)\s+(?:son|daughter|kid|kids|child|children|toddler|baby|grandson|granddaughter|grandchild|grandchildren|niece|nephew|boy|girl)s?\b"
+    r"|\bfor\s+(?:a|an|the)\s+(?:kid|child|toddler|baby|boy|girl|newborn)\b|\bnewborns?\b|\btoddlers?\b", re.I)
 
 
 def _number(token: str) -> float | None:
@@ -174,11 +178,24 @@ def _is_number(value, *, minimum: float = 0.0) -> bool:
 
 
 # What each constraint must be. child_age_years is in YEARS: 18 months is 1.5, never the string "18 months".
+def _is_text(value) -> bool:
+    return isinstance(value, str)
+
+
+def _is_text_list(value) -> bool:
+    return isinstance(value, list) and all(isinstance(item, str) for item in value)
+
+
+# These are the constraint keys of docs/contracts/agent_state.md; any other key from the model is dropped.
+# brand is a soft hint (it can be misheard by the ASR): it is never turned into a filter here; B4 and B5 may rank by it.
 CONSTRAINT_CHECKS = {
     "max_price": (_is_number, "a number of dollars, zero or more"),
     "min_price": (_is_number, "a number of dollars, zero or more"),
     "child_age_years": (_is_number, "a number of years, zero or more"),
-    "topic": (lambda v: isinstance(v, str), "a string"),
+    "topic": (_is_text, "a string"),
+    "brand": (_is_text, "a string"),
+    "sub_categories": (_is_text_list, "a list of strings"),
+    "preferences": (_is_text_list, "a list of strings (material, color, theme)"),
 }
 
 
@@ -235,7 +252,7 @@ def router(state: dict, deps) -> StepResult:
     memory = state.get("memory_constraints") or {}
     if parsed is not None:
         intent = parsed["intent"]
-        constraints = dict(parsed.get("constraints", {}))     # _problem() checked every type
+        constraints = {k: v for k, v in parsed.get("constraints", {}).items() if k in CONSTRAINT_CHECKS}   # _problem() checked the types
         needs_live = parsed["needs_live_data"]
         flags = list(parsed.get("safety_flags", []))
     else:
@@ -244,7 +261,7 @@ def router(state: dict, deps) -> StepResult:
         intent = "comparison" if COMPARE_WORDS.search(text) and memory else "product_search"
         flags = []
     inherited = None
-    for key in ("max_price", "min_price", "child_age_years", "topic"):
+    for key in CONSTRAINT_CHECKS:
         if key not in constraints and key in memory and CONSTRAINT_CHECKS[key][0](memory[key]):   # a bad value is dropped
             constraints[key] = memory[key]
             memory_turn = state.get("memory_turn")
@@ -252,6 +269,8 @@ def router(state: dict, deps) -> StepResult:
     nothing_to_go_on = not memory and not any(k in constraints for k in ("topic", "max_price", "min_price", "child_age_years"))
     if parsed is None and nothing_to_go_on:    # the rules ask a question; an intent from the model is never overwritten
         intent = "clarification_needed"
+    if (constraints.get("child_age_years") is not None or (parsed is None and CHILD_WORDS.search(text))) and "for_child" not in flags:
+        flags.append("for_child")          # a gift for a child; the guardrail reads this and child_age_years (age may be unknown)
     if constraints.get("child_age_years") is not None and constraints["child_age_years"] < 3 and "child_under_3" not in flags:
         flags.append("child_under_3")
     output = {"intent": intent, "needs_live_data": needs_live, "constraints": constraints, "safety_flags": flags}
