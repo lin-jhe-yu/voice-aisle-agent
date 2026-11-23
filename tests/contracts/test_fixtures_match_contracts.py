@@ -1,11 +1,12 @@
 """Contract tests: fixtures must match the schemas in docs/contracts/, and the trace must be internally consistent.
 
-Needs the dev dependency `jsonschema>=4.18` (it brings the `referencing` package).
+Uses the project dev dependencies for schema and format validation.
 """
 import json
 from pathlib import Path
 
 import pytest
+from jsonschema import ValidationError
 
 ROOT = Path(__file__).resolve().parents[2]
 FIXTURES = ROOT / "fixtures"
@@ -47,6 +48,23 @@ def test_web_search_request_and_response_match(contract_validator):
 @pytest.mark.parametrize("trace", TRACES, ids=TRACE_IDS)
 def test_trace_matches_the_trace_schema(trace, contract_validator):
     contract_validator("trace.schema.json").validate(trace)
+
+
+def test_invalid_web_fixture_url_is_rejected(contract_validator):
+    response = {**WEB["response"], "results": [{**WEB["response"]["results"][0], "url": "not-a-url"}]}
+    with pytest.raises(ValidationError) as error:
+        contract_validator("web_search.schema.json", "response").validate(response)
+    assert list(error.value.path) == ["results", 0, "url"]
+
+
+def test_invalid_trace_calendar_date_is_rejected(contract_validator):
+    with pytest.raises(ValidationError) as error:
+        contract_validator("trace.schema.json").validate({**TRACE, "started_at": "2026-02-30T16:05:00Z"})
+    assert list(error.value.path) == ["started_at"]
+
+
+def test_product_uri_accepts_an_absolute_non_web_scheme(contract_validator):
+    contract_validator("product.schema.json").validate({**PRODUCTS[0], "product_url": "urn:example:catalog:item"})
 
 
 # ---- product rules -------------------------------------------------------------------
