@@ -1,0 +1,272 @@
+"""Router: intent, constraints, live-data need, and safety flags.
+
+Skeleton: rules only (budget and age in words or digits, a few topic words). If deps.llm is set, the model is
+asked first and its answer is used when it is valid; if the call fails or the reply is not usable, the problem is
+recorded in the trace errors and the rules decide. The system prompt is read from prompts/router.md at run time.
+Issue B3 turns this into the real model router.
+"""
+from __future__ import annotations
+
+import json
+import math
+import re
+
+from voice_aisle_agent.agent.prompts import load_prompt
+from voice_aisle_agent.agent.runtime import StepResult
+
+SCHEMA = {
+    "type": "object",
+    "required": ["intent", "needs_live_data", "constraints"],
+    "properties": {
+        "intent": {"enum": ["product_search", "comparison", "availability_check", "clarification_needed", "unsafe", "out_of_scope"]},
+        "needs_live_data": {"type": "boolean"},
+        "constraints": {"type": "object"},
+        "safety_flags": {"type": "array", "items": {"type": "string"}},
+    },
+}
+ALLOWED_INTENTS = SCHEMA["properties"]["intent"]["enum"]
+HISTORY_MESSAGES = 6          # how many earlier messages the model sees
+
+_UNITS = {"zero": 0, "one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7, "eight": 8, "nine": 9,
+          "ten": 10, "eleven": 11, "twelve": 12, "thirteen": 13, "fourteen": 14, "fifteen": 15, "sixteen": 16,
+          "seventeen": 17, "eighteen": 18, "nineteen": 19}
+_TENS = {"twenty": 20, "thirty": 30, "forty": 40, "fifty": 50, "sixty": 60, "seventy": 70, "eighty": 80, "ninety": 90}
+_WORDS = sorted([*_UNITS, *_TENS, "hundred"], key=len, reverse=True)
+_WORD = "|".join(_WORDS)
+# a number written as words: "nine", "twenty five", "twenty-five", "one hundred"
+NUMWORDS = rf"\b(?:{_WORD})\b(?:[ -](?:{_WORD})\b)*"
+DIGITS = r"(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?"   # 1000, 1,000, 1,000.50 (the comma form comes first)
+NUMBER = rf"(?:{DIGITS}|{NUMWORDS})"
+AMOUNT = rf"\$?\s*{NUMBER}"
+END = r"(?![\w-])"
+
+TOPICS = ["science kit", "jigsaw puzzle", "puzzle", "board game", "card game", "plush", "stuffed animal", "doll",
+          "building set", "craft kit", "toy car", "action figure", "stacking cups", "train"]
+LIVE_WORDS = re.compile(r"\b(current|currently|latest|in stock|available now|availability|right now|today)\b", re.I)
+COMPARE_WORDS = re.compile(r"\b(cheapest|compare|which of those|which one|best)\b", re.I)
+
+MONEY_UNIT = r"(?:dollars?|bucks?|usd)\b"
+# A price needs a dollar sign or a money word. A bare number after under, over, age, or for ("kids under 3") is an age.
+PRICE = rf"(?:\$\s*{NUMBER}|{NUMBER}\s*{MONEY_UNIT})"
+_MAX_WORDS = r"(?:under|below|less than|up to|at most|no more than|max(?:imum)?(?:\s+of)?)"
+_MIN_WORDS = r"(?:over|more than|above|at least|min(?:imum)?(?:\s+of)?)"
+BETWEEN = re.compile(rf"\bbetween\s+(?P<lo>{AMOUNT})\s+(?:and|to)\s+(?P<hi>{AMOUNT}){END}(?P<unit>\s*{MONEY_UNIT})?", re.I)
+# A dash only joins digits ("$10-$30", "10-30 dollars"); words need "to" ("twenty to thirty dollars"), because
+# "twenty-five" is one number, not the range twenty to five.
+DOLLAR_RANGE = re.compile(rf"(?P<lo>\$\s*{DIGITS})\s*(?:-|\u2013|to)\s*(?P<hi>\$?\s*{NUMBER}){END}", re.I)
+WORD_RANGE = re.compile(
+    rf"(?:(?P<lo>{DIGITS})\s*(?:-|\u2013|to)|(?P<lo2>{NUMWORDS})\s+to)\s*(?P<hi>{NUMBER})\s*{MONEY_UNIT}", re.I)
+MAX_PRICE = re.compile(rf"\b{_MAX_WORDS}\s+(?P<amt>{PRICE}){END}", re.I)
+MIN_PRICE = re.compile(rf"\b{_MIN_WORDS}\s+(?P<amt>{PRICE}){END}", re.I)
+BARE_DOLLARS = re.compile(rf"\$\s*(?P<amt>{DIGITS})")
+AGE_IN_MONTHS = re.compile(rf"\b(?P<n>\d+|{NUMWORDS})[ -]months?[ -]olds?\b", re.I)
+AGE_IN_YEARS = re.compile(rf"\b(?P<n>\d+|{NUMWORDS})[ -]years?[ -]olds?\b", re.I)
+# "kids under 3", "toddlers under 36 months", "a toy for under 3": the child is younger than N. The number is atomic
+# (a group that cannot give characters back), so "twenty five" never backs off to "twenty" and "3.50" never to "3",
+# and a decimal is never an age. A number followed by a money word is a price ("for under 3 dollars"), never an age.
+AGE_MONEY_WORD = r"(?:dollars?|bucks?|usd|cents?)\b"
+AGE_UNDER = re.compile(
+    rf"\b(?:kids?|children|child|toddlers?|babies|infants?|ages?|aged|for)\s+(?:under|below|younger\s+than|less\s+than)\s+"
+    rf"(?>(?P<n>\d+(?![\d]|[.,]\d)|{NUMWORDS}))(?:\s*(?P<unit>years?|yrs?|months?))?{END}(?!\s*{AGE_MONEY_WORD})", re.I)
+NEWBORN = re.compile(r"\bnewborns?\b", re.I)
+
+
+def _number(token: str) -> float | None:
+    """A number written in digits (with or without a dollar sign) or in words; None if it is neither."""
+    token = re.sub(rf"\s*{MONEY_UNIT}$", "", token.replace("$", "").strip().lower())
+    if re.fullmatch(DIGITS, token):
+        return float(token.replace(",", ""))
+    parts = [p for p in re.split(r"[ -]+", token) if p]
+    if not parts or any(p not in _UNITS and p not in _TENS and p != "hundred" for p in parts):
+        return None
+    total = current = 0
+    for part in parts:
+        if part == "hundred":
+            current = max(current, 1) * 100
+        else:
+            current += _UNITS.get(part, _TENS.get(part, 0))
+    return float(total + current)
+
+
+def _free(match: re.Match, taken: list) -> bool:
+    return not any(match.start() < end and start < match.end() for start, end in taken)
+
+
+def _parse_budget(text: str) -> dict:
+    """min_price and max_price from the words around the amount; a bare $N is a ceiling."""
+    found: dict = {}
+    taken: list[tuple[int, int]] = []
+    for pattern in (BETWEEN, DOLLAR_RANGE, WORD_RANGE):
+        for match in pattern.finditer(text):
+            low_text = match["lo"] or match.groupdict().get("lo2") or ""
+            lo, hi = _number(low_text), _number(match["hi"])
+            money = "$" in low_text or "$" in match["hi"] or pattern is not BETWEEN or bool(match.groupdict().get("unit"))
+            if lo is None or hi is None or not money or not _free(match, taken):
+                continue
+            found["min_price"], found["max_price"] = min(lo, hi), max(lo, hi)
+            taken.append(match.span())
+    for key, pattern in (("max_price", MAX_PRICE), ("min_price", MIN_PRICE)):
+        for match in pattern.finditer(text):
+            amount = _number(match["amt"])
+            if amount is not None and key not in found and _free(match, taken):
+                found[key] = amount
+                taken.append(match.span())
+    if not found:
+        bare = BARE_DOLLARS.search(text)
+        if bare:
+            found["max_price"] = _number(bare["amt"])
+    return found
+
+
+def _parse_age(text: str) -> float | None:
+    """The child's age in YEARS. Months are divided by 12 ("18 months old" is 1.5).
+
+    "under N" stores the oldest age that is still under N (N - 1, in the unit that was written): "kids under 3" is 2.0,
+    "under 36 months" is 35/12. That is below the guardrail's under-3 threshold exactly when the child can be under 3,
+    so the under-3 rule fires for "under 3" and not for "under 4".
+    """
+    for pattern, divisor in ((AGE_IN_MONTHS, 12), (AGE_IN_YEARS, 1)):
+        match = pattern.search(text)
+        if match:
+            value = _number(match["n"])
+            if value is not None:
+                return value / divisor
+    under = AGE_UNDER.search(text)
+    if under:
+        value = _number(under["n"])
+        if value is not None:
+            in_months = (under["unit"] or "").lower().startswith("month")
+            return max(value - 1, 0.0) / (12 if in_months else 1)
+    return 0.0 if NEWBORN.search(text) else None
+
+
+def parse_constraints(text: str) -> dict:
+    found = _parse_budget(text)
+    age = _parse_age(text)
+    if age is not None:
+        found["child_age_years"] = age
+    for topic in TOPICS:
+        if re.search(rf"\b{re.escape(topic)}s?\b", text, re.I):   # whole words: "doll" must not match "dollars"
+            found["topic"] = topic
+            break
+    return found
+
+
+# ---- the model path ------------------------------------------------------------------------------
+def _short(exc: Exception) -> str:
+    return " ".join(f"{type(exc).__name__}: {exc}".split())[:120]
+
+
+def _messages(state: dict, system_text: str) -> list:
+    memory = state.get("memory_constraints") or {}
+    history = [{"role": m["role"], "content": m["content"]} for m in (state.get("messages") or [])[-HISTORY_MESSAGES:]]
+    return [
+        {"role": "system", "content": system_text},
+        {"role": "system", "content": "Constraints from earlier turns: " + json.dumps(memory, sort_keys=True)},
+        *history,
+        {"role": "user", "content": state["user_text"]},
+    ]
+
+
+def _is_number(value, *, minimum: float = 0.0) -> bool:
+    """A real number (not a bool, a string, None, NaN, or infinity) that is at least `minimum`."""
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value) and value >= minimum
+
+
+# What each constraint must be. child_age_years is in YEARS: 18 months is 1.5, never the string "18 months".
+CONSTRAINT_CHECKS = {
+    "max_price": (_is_number, "a number of dollars, zero or more"),
+    "min_price": (_is_number, "a number of dollars, zero or more"),
+    "child_age_years": (_is_number, "a number of years, zero or more"),
+    "topic": (lambda v: isinstance(v, str), "a string"),
+}
+
+
+def _problem(parsed) -> str | None:
+    """Why a parsed reply cannot be used, or None when it can. Every field the router reads is type-checked."""
+    if not isinstance(parsed, dict):
+        return "reply is not a JSON object"
+    if "intent" not in parsed:
+        return "reply has no intent"
+    if not isinstance(parsed["intent"], str) or parsed["intent"] not in ALLOWED_INTENTS:
+        return f"intent {parsed['intent']!r} is not allowed"
+    if "needs_live_data" not in parsed:
+        return "reply has no needs_live_data"
+    if not isinstance(parsed["needs_live_data"], bool):
+        return "needs_live_data is not true or false"
+    if "constraints" in parsed:
+        constraints = parsed["constraints"]
+        if not isinstance(constraints, dict):
+            return "constraints is not an object"
+        for key, (is_valid, expected) in CONSTRAINT_CHECKS.items():
+            if key in constraints and not is_valid(constraints[key]):
+                return f"constraint {key} is not {expected}"
+    if "safety_flags" in parsed:
+        flags = parsed["safety_flags"]
+        if not isinstance(flags, list) or not all(isinstance(f, str) for f in flags):
+            return "safety_flags is not a list of strings"
+    return None
+
+
+def _ask_model(state: dict, deps):
+    """(parsed reply or None, llm_calls, prompt for the trace, errors). A model failure never raises."""
+    prompt = load_prompt("router")           # a missing prompt file is a repository error and is raised
+    try:
+        reply = deps.llm("router").generate(_messages(state, prompt.system), response_schema=SCHEMA)
+        call = reply.to_trace()
+    except Exception as exc:                  # timeout, rate limit, provider error: no call is recorded
+        return None, [], None, [f"router: model failed: {_short(exc)}; used rules"]
+    trace_prompt = {"file": prompt.file, "version": prompt.version}
+    try:
+        parsed = reply.parsed if isinstance(reply.parsed, dict) else json.loads(reply.text)
+    except (TypeError, ValueError):
+        return None, [call], trace_prompt, ["router: model failed: reply is not valid JSON; used rules"]
+    problem = _problem(parsed)
+    if problem:
+        return None, [call], trace_prompt, [f"router: model failed: {problem}; used rules"]
+    return parsed, [call], trace_prompt, []
+
+
+def router(state: dict, deps) -> StepResult:
+    text = state["user_text"]
+    llm_calls, prompt, errors, parsed = [], None, [], None
+    if deps.llm is not None:
+        parsed, llm_calls, prompt, errors = _ask_model(state, deps)
+    memory = state.get("memory_constraints") or {}
+    if parsed is not None:
+        intent = parsed["intent"]
+        constraints = dict(parsed.get("constraints", {}))     # _problem() checked every type
+        needs_live = parsed["needs_live_data"]
+        flags = list(parsed.get("safety_flags", []))
+    else:
+        constraints = parse_constraints(text)
+        needs_live = bool(LIVE_WORDS.search(text))
+        intent = "comparison" if COMPARE_WORDS.search(text) and memory else "product_search"
+        flags = []
+    inherited = None
+    for key in ("max_price", "min_price", "child_age_years", "topic"):
+        if key not in constraints and key in memory and CONSTRAINT_CHECKS[key][0](memory[key]):   # a bad value is dropped
+            constraints[key] = memory[key]
+            memory_turn = state.get("memory_turn")
+            inherited = memory_turn if memory_turn is not None else state.get("turn_index", 1) - 1
+    nothing_to_go_on = not memory and not any(k in constraints for k in ("topic", "max_price", "min_price", "child_age_years"))
+    if parsed is None and nothing_to_go_on:    # the rules ask a question; an intent from the model is never overwritten
+        intent = "clarification_needed"
+    if constraints.get("child_age_years") is not None and constraints["child_age_years"] < 3 and "child_under_3" not in flags:
+        flags.append("child_under_3")
+    output = {"intent": intent, "needs_live_data": needs_live, "constraints": constraints, "safety_flags": flags}
+    if inherited is not None:
+        output["inherited_from_turn"] = inherited
+    summary = {
+        "clarification_needed": "No product, budget, or age in the request: ask one question",
+        "comparison": "Follow-up comparison; constraints inherited from the earlier turn",
+        "unsafe": "Unsafe request: no retrieval, the answerer declines",
+        "out_of_scope": "Request outside toy shopping: no retrieval, the answerer declines",
+    }.get(intent, "Product search" + (" that asks for current data" if needs_live else ""))
+    if errors:
+        summary += " (model reply not used; rules decided)"
+    return StepResult(
+        updates={"intent": intent, "needs_live_data": needs_live, "constraints": constraints,
+                 "inherited_from_turn": inherited, "safety_flags": flags},
+        summary=summary, output=output, llm_calls=llm_calls, prompt=prompt, errors=errors,
+    )
