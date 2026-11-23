@@ -11,6 +11,7 @@ import json
 import math
 import re
 
+from voice_aisle_agent.agent.llm import LLMCallError
 from voice_aisle_agent.agent.prompts import load_prompt
 from voice_aisle_agent.agent.runtime import StepResult
 
@@ -158,7 +159,11 @@ def parse_constraints(text: str) -> dict:
 
 # ---- the model path ------------------------------------------------------------------------------
 def _short(exc: Exception) -> str:
-    return " ".join(f"{type(exc).__name__}: {exc}".split())[:120]
+    """One line for the trace errors. A failed provider call keeps its status and, for a deadline, the last provider status."""
+    line = " ".join(f"{type(exc).__name__}: {exc}".split())[:120]
+    if isinstance(exc, LLMCallError):
+        line += f" (status={exc.status}, last_status={exc.last_status})"
+    return line
 
 
 def _messages(state: dict, system_text: str) -> list:
