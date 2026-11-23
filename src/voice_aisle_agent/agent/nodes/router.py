@@ -59,8 +59,13 @@ WORD_RANGE = re.compile(
 MAX_PRICE = re.compile(rf"\b{_MAX_WORDS}\s+(?P<amt>{PRICE}){END}", re.I)
 MIN_PRICE = re.compile(rf"\b{_MIN_WORDS}\s+(?P<amt>{PRICE}){END}", re.I)
 BARE_DOLLARS = re.compile(rf"\$\s*(?P<amt>{DIGITS})")
-AGE_IN_MONTHS = re.compile(rf"\b(?P<n>\d+|{NUMWORDS})[ -]months?[ -]old\b", re.I)
-AGE_IN_YEARS = re.compile(rf"\b(?P<n>\d+|{NUMWORDS})[ -]years?[ -]old\b", re.I)
+AGE_IN_MONTHS = re.compile(rf"\b(?P<n>\d+|{NUMWORDS})[ -]months?[ -]olds?\b", re.I)
+AGE_IN_YEARS = re.compile(rf"\b(?P<n>\d+|{NUMWORDS})[ -]years?[ -]olds?\b", re.I)
+# "kids under 3", "toddlers under 36 months", "a toy for under 3": the child is younger than N. A number followed by
+# a money word is a price ("for under 3 dollars"), never an age.
+AGE_UNDER = re.compile(
+    rf"\b(?:kids?|children|child|toddlers?|babies|infants?|ages?|aged|for)\s+(?:under|below|younger\s+than|less\s+than)\s+"
+    rf"(?P<n>\d+(?:\.\d+)?|{NUMWORDS})(?:\s*(?P<unit>years?|yrs?|months?))?{END}(?!\s*{MONEY_UNIT})", re.I)
 NEWBORN = re.compile(r"\bnewborns?\b", re.I)
 
 
@@ -112,12 +117,24 @@ def _parse_budget(text: str) -> dict:
 
 
 def _parse_age(text: str) -> float | None:
+    """The child's age in YEARS. Months are divided by 12 ("18 months old" is 1.5).
+
+    "under N" stores the oldest age that is still under N (N - 1, in the unit that was written): "kids under 3" is 2.0,
+    "under 36 months" is 35/12. That is below the guardrail's under-3 threshold exactly when the child can be under 3,
+    so the under-3 rule fires for "under 3" and not for "under 4".
+    """
     for pattern, divisor in ((AGE_IN_MONTHS, 12), (AGE_IN_YEARS, 1)):
         match = pattern.search(text)
         if match:
             value = _number(match["n"])
-            if value is not None and not (divisor == 12 and value > 24 and not match["n"].isdigit()):
+            if value is not None:
                 return value / divisor
+    under = AGE_UNDER.search(text)
+    if under:
+        value = _number(under["n"])
+        if value is not None:
+            in_months = (under["unit"] or "").lower().startswith("month")
+            return max(value - 1, 0.0) / (12 if in_months else 1)
     return 0.0 if NEWBORN.search(text) else None
 
 
