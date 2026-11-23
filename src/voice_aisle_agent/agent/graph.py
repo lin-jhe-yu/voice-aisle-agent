@@ -83,6 +83,7 @@ def run_turn(graph, deps: Dependencies, *, user_text: str, conversation_id: str,
             scan = make_node("guard_out", guard_out, deps)({**final, "draft_answer": repaired})
             repaired = scan.get("draft_answer", repaired)
             steps += scan["steps"]
+            errors += scan["errors"]
         answer = repaired
     return {
         "trace_id": final["trace_id"], "conversation_id": conversation_id, "turn_index": turn_index,
