@@ -298,3 +298,15 @@ def test_the_prompt_states_the_rules_the_router_relies_on():
         assert needle in system, needle
     assert "soft hint" in system and "never" in system.lower()
     assert load_prompt("router").version == "0.3"
+
+
+# ---- the schema sent with the call (found by the live test: a bare {"type": "object"} gets {} back from Gemini) ----
+def test_the_response_schema_declares_every_constraint_key_with_its_type():
+    from voice_aisle_agent.agent.nodes.router import SCHEMA
+    declared = SCHEMA["properties"]["constraints"]["properties"]
+    assert set(declared) == set(CONSTRAINT_CHECKS)
+    assert {k: declared[k]["type"] for k in ("max_price", "min_price", "child_age_years", "topic", "brand")} == {
+        "max_price": "number", "min_price": "number", "child_age_years": "number", "topic": "string", "brand": "string"}
+    assert declared["sub_categories"] == {"type": "array", "items": {"type": "string"}}
+    assert declared["preferences"] == {"type": "array", "items": {"type": "string"}}
+    assert SCHEMA["required"] == ["intent", "needs_live_data", "constraints"]

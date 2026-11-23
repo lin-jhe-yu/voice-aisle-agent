@@ -21,7 +21,12 @@ SCHEMA = {
     "properties": {
         "intent": {"enum": ["product_search", "comparison", "availability_check", "clarification_needed", "unsafe", "out_of_scope"]},
         "needs_live_data": {"type": "boolean"},
-        "constraints": {"type": "object"},
+        # Declared key by key: with a bare {"type": "object"} Gemini's structured output returns an empty object.
+        "constraints": {"type": "object", "properties": {
+            "max_price": {"type": "number"}, "min_price": {"type": "number"}, "child_age_years": {"type": "number"},
+            "topic": {"type": "string"}, "brand": {"type": "string"},
+            "sub_categories": {"type": "array", "items": {"type": "string"}},
+            "preferences": {"type": "array", "items": {"type": "string"}}}},
         "safety_flags": {"type": "array", "items": {"type": "string"}},
     },
 }
