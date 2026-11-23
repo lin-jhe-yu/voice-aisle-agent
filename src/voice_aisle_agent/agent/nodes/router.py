@@ -67,15 +67,26 @@ WORD_RANGE = re.compile(
 MAX_PRICE = re.compile(rf"\b{_MAX_WORDS}\s+(?P<amt>{PRICE}){END}", re.I)
 MIN_PRICE = re.compile(rf"\b{_MIN_WORDS}\s+(?P<amt>{PRICE}){END}", re.I)
 BARE_DOLLARS = re.compile(rf"\$\s*(?P<amt>{DIGITS})")
+# "budget 20 dollars", "budget of $20", "my budget is 20" (the word budget makes a bare number a price) and
+# "a $20 budget", "a 20 dollar budget"; they set max_price when no under/below price did.
+BUDGET_AFTER = re.compile(rf"\bbudget\s+(?:of\s+|is\s+|around\s+|about\s+|at\s+)?(?P<amt>\$?\s*{NUMBER})(?:\s*{MONEY_UNIT})?{END}", re.I)
+BUDGET_BEFORE = re.compile(rf"(?P<amt>\$\s*{NUMBER}|{NUMBER}[ -]?{MONEY_UNIT})[ -]*budget\b", re.I)
 AGE_IN_MONTHS = re.compile(rf"\b(?P<n>\d+|{NUMWORDS})[ -]months?[ -]olds?\b", re.I)
 AGE_IN_YEARS = re.compile(rf"\b(?P<n>\d+|{NUMWORDS})[ -]years?[ -]olds?\b", re.I)
 # "kids under 3", "toddlers under 36 months", "a toy for under 3": the child is younger than N. The number is atomic
-# (a group that cannot give characters back), so "twenty five" never backs off to "twenty" and "3.50" never to "3",
-# and a decimal is never an age. A number followed by a money word is a price ("for under 3 dollars"), never an age.
+# (a group that cannot give characters back), so "twenty five" never backs off to "twenty" and "3.50" never to "3".
+# A decimal is an age only after a word that is clearly about a child ("kids under 2.5"), never after a bare "for".
+# A number followed by a money word is a price ("for under 3 dollars"), never an age.
 AGE_MONEY_WORD = r"(?:dollars?|bucks?|usd|cents?)\b"
+_UNDER = r"(?:under|below|younger\s+than|less\s+than)"
 AGE_UNDER = re.compile(
-    rf"\b(?:kids?|children|child|toddlers?|babies|infants?|ages?|aged|for)\s+(?:under|below|younger\s+than|less\s+than)\s+"
-    rf"(?>(?P<n>\d+(?![\d]|[.,]\d)|{NUMWORDS}))(?:\s*(?P<unit>years?|yrs?|months?))?{END}(?!\s*{AGE_MONEY_WORD})", re.I)
+    rf"\b(?P<lead>kids?|children|child|toddlers?|babies|baby|infants?|ages?|aged|for)\s+{_UNDER}\s+"
+    rf"(?>(?P<n>\d+\.\d+|\d+(?![\d]|[.,]\d)|{NUMWORDS}))(?:\s*(?P<unit>years?|yrs?|months?))?{END}(?!\s*{AGE_MONEY_WORD})", re.I)
+CHILD_LEADS = {"kid", "kids", "child", "children", "toddler", "toddlers", "baby", "babies", "infant", "infants"}
+# "under 36 months" with no lead word is an age too, unless it is about a warranty, a contract, and so on.
+AGE_UNDER_MONTHS = re.compile(rf"\b{_UNDER}\s+(?>(?P<n>\d+(?![\d]|[.,]\d)|{NUMWORDS}))\s*months?\b", re.I)
+NOT_AN_AGE = re.compile(r"\b(?:warranty|warranties|guarantee|guaranteed|contract|subscription|plan|lease|membership|insurance|trial|financing|"
+                        r"installments?|payments?|term|loan|return)\b", re.I)
 NEWBORN = re.compile(r"\bnewborns?\b", re.I)
 # A gift for a child ("for my son", "my toddler's birthday", "for our kids"). A stated child age also counts.
 CHILD_WORDS = re.compile(
@@ -123,11 +134,28 @@ def _parse_budget(text: str) -> dict:
             if amount is not None and key not in found and _free(match, taken):
                 found[key] = amount
                 taken.append(match.span())
+    if "max_price" not in found and "min_price" not in found:
+        for pattern in (BUDGET_AFTER, BUDGET_BEFORE):
+            budget = pattern.search(text)
+            amount = _number(budget["amt"]) if budget else None
+            if amount is not None:
+                found["max_price"] = amount
+                break
     if not found:
         bare = BARE_DOLLARS.search(text)
         if bare:
             found["max_price"] = _number(bare["amt"])
     return found
+
+
+def _oldest_age_under(n: float) -> float:
+    """The oldest age that is still under n: 3 gives 2, and 2.5 gives 2 (a 2-year-old is under 2.5)."""
+    return float(max(math.ceil(n) - 1, 0))
+
+
+def _about_a_contract(text: str, match: re.Match) -> bool:
+    """"under 12 months warranty" and "a subscription under 6 months" are not about a child."""
+    return bool(NOT_AN_AGE.search(text[max(0, match.start() - 40): match.end() + 30]))
 
 
 def _parse_age(text: str) -> float | None:
@@ -143,12 +171,17 @@ def _parse_age(text: str) -> float | None:
             value = _number(match["n"])
             if value is not None:
                 return value / divisor
-    under = AGE_UNDER.search(text)
-    if under:
-        value = _number(under["n"])
-        if value is not None:
-            in_months = (under["unit"] or "").lower().startswith("month")
-            return max(value - 1, 0.0) / (12 if in_months else 1)
+    for match in AGE_UNDER.finditer(text):
+        value = _number(match["n"])
+        decimal = "." in match["n"]
+        in_months = (match["unit"] or "").lower().startswith("month")
+        if value is None or (decimal and match["lead"].lower() not in CHILD_LEADS) or (in_months and _about_a_contract(text, match)):
+            continue
+        return _oldest_age_under(value) / (12 if in_months else 1)
+    for match in AGE_UNDER_MONTHS.finditer(text):
+        value = _number(match["n"])
+        if value is not None and not _about_a_contract(text, match):
+            return _oldest_age_under(value) / 12
     return 0.0 if NEWBORN.search(text) else None
 
 
