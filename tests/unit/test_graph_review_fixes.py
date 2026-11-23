@@ -72,7 +72,7 @@ def test_item_a_a_model_that_raises_falls_back_to_the_rules_and_records_neither_
 def test_item_a_a_bad_reply_falls_back_to_the_rules_but_the_call_and_prompt_are_recorded(reply):
     result = run_router("a puzzle under $20", llm=ScriptedModel(reply))
     assert len(result.llm_calls) == 1 and result.llm_calls[0]["model_id"] == "fake-model"
-    assert result.prompt == {"file": "prompts/router.md", "version": "0.2"}
+    assert result.prompt == {"file": "prompts/router.md", "version": "0.3"}
     assert len(result.errors) == 1 and result.errors[0].startswith("router: model failed: ") and result.errors[0].endswith("; used rules")
     assert result.output["constraints"] == {"max_price": 20.0, "topic": "puzzle"}
 
@@ -141,9 +141,9 @@ def test_item_g_ages_are_not_read_as_prices(text):
 def test_item_f_the_router_prompt_file_exists_and_its_version_is_read():
     prompt = load_prompt("router")
     assert prompts_module.PROMPTS_DIR.joinpath("router.md").exists()
-    assert prompt.file == "prompts/router.md" and prompt.version == "0.2" and "intent" in prompt.system
+    assert prompt.file == "prompts/router.md" and prompt.version == "0.3" and "intent" in prompt.system
     text = prompts_module.PROMPTS_DIR.joinpath("router.md").read_text(encoding="utf-8")
-    assert "Version: 0.2" in text and "Used by: router node (A8, B3)" in text
+    assert "Version: 0.3" in text and "Used by: router node (A8, B3)" in text
     for heading in ("## System prompt", "## Output", "## Notes"):
         assert heading in text
 
