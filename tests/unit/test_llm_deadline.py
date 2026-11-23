@@ -31,6 +31,20 @@ class Clock:
         self.now += seconds
 
 
+class LateClock(Clock):
+    """A clock whose sleeps can wake up late. wakes[i] is the absolute time the i-th sleep ends at
+    (None: it sleeps exactly as long as asked)."""
+
+    def __init__(self, wakes):
+        super().__init__()
+        self.wakes = list(wakes)
+
+    def sleep(self, seconds):
+        self.sleeps.append(seconds)
+        wake = self.wakes.pop(0) if self.wakes else None
+        self.now = self.now + seconds if wake is None else wake
+
+
 class Scripted(FakeChatModel):
     """Each step is (duration_s, outcome): outcome is "503" or the reply text. A step longer than the
     timeout it is given is cut at the timeout and raises a timeout error, as a real SDK client would."""
@@ -148,3 +162,50 @@ def test_a_deadline_error_is_the_error_callers_already_handle():
     with pytest.raises(LLMCallError) as info:  # a node catching LLMCallError (or LLMError) takes its fallback
         model.generate(MSG)
     assert isinstance(info.value, LLMError) and "deadline" in str(info.value) and info.value.status is None
+
+
+# ---------------------------------------------------------------- the time left after the throttle sleep (issue #75)
+# rpm=6 spaces calls 10 s apart. The first attempt fails at t=0, the 1 s backoff ends at t=1, and the
+# throttle then asks for 9 s more: 11 s are left of the 12 s deadline when that sleep starts.
+def _after_a_failed_first_attempt(wakes, steps=None, **settings):
+    clock = LateClock(wakes)
+    model = Scripted(clock, steps or [(0.0, "503"), (0.0, "never reached")],
+                     requests_per_minute=6, deadline_s=12.0, max_retries=1, **settings)
+    return clock, model
+
+
+def test_a_throttle_sleep_that_overshoots_the_deadline_raises_the_deadline_error():  # a
+    clock, model = _after_a_failed_first_attempt([None, 13.0])  # the second sleep ends 1 s after the deadline
+    with pytest.raises(LLMCallError, match="deadline") as info:
+        model.generate(MSG)
+    assert info.value.status is None and info.value.last_status == 503
+    assert len(model.starts) == 1 and all(t > 0 for t in model.timeouts)  # no second request, no bad timeout
+
+
+def test_a_throttle_sleep_that_ends_exactly_at_the_deadline_also_raises():  # c
+    clock, model = _after_a_failed_first_attempt([None, 12.0])  # remaining is exactly 0
+    with pytest.raises(LLMCallError, match="deadline") as info:
+        model.generate(MSG)
+    assert info.value.status is None and info.value.last_status == 503
+    assert len(model.starts) == 1
+
+
+def test_a_late_throttle_sleep_before_the_repair_call_does_not_send_a_negative_timeout():  # b
+    clock = LateClock([13.0])
+    model = Scripted(clock, [(0.0, "not json"), (0.0, '{"a": 1}')], requests_per_minute=6, deadline_s=12.0)
+    with pytest.raises(LLMCallError, match="deadline"):
+        model.generate(MSG, response_schema=SCHEMA)
+    assert len(model.starts) == 1  # the repair request was never sent
+
+
+@pytest.mark.parametrize("wakes,steps,schema", [
+    ([], [(5.0, "ok")], None),                                                        # plain attempt
+    ([], [(10.0, "503"), (10.0, "503"), (10.0, "ok")], None),                         # backoff paths
+    ([], [(20.0, "not json"), (1.0, '{"a": 1}')], SCHEMA),                            # repair path
+    ([None, 11.0], [(0.0, "503"), (0.0, "ok")], None),                           # a throttle sleep, on time
+])
+def test_every_timeout_the_model_receives_is_positive(wakes, steps, schema):  # b
+    clock = LateClock(wakes)
+    model = Scripted(clock, steps, requests_per_minute=6, deadline_s=60.0, max_retries=3)
+    model.generate(MSG, response_schema=schema)
+    assert model.timeouts and all(t is not None and t > 0 for t in model.timeouts)
