@@ -29,7 +29,7 @@ def pytest_configure(config):
 @pytest.fixture(scope="session")
 def contract_validator():
     """Build validators against the local contract registry, including cross-file references."""
-    from jsonschema import Draft202012Validator
+    from jsonschema import Draft202012Validator, FormatChecker
     from referencing import Registry, Resource
 
     contracts = Path(__file__).resolve().parents[1] / "docs" / "contracts"
@@ -38,9 +38,11 @@ def contract_validator():
         (schema["$id"], Resource.from_contents(schema)) for schema in schemas.values()
     )
 
+    formats = FormatChecker(formats=["uri", "date-time"])
+
     @cache
     def validator(schema_file: str, definition: str | None = None) -> Draft202012Validator:
         ref = schemas[schema_file]["$id"] + (f"#/$defs/{definition}" if definition else "")
-        return Draft202012Validator({"$ref": ref}, registry=registry)
+        return Draft202012Validator({"$ref": ref}, registry=registry, format_checker=formats)
 
     return validator
