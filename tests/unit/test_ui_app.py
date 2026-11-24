@@ -92,6 +92,16 @@ def test_step_rows_list_tools_prompts_and_guards(trace):
     assert by_node["guard_in"]["LLM tokens"] == "-"
 
 
+def test_step_rows_count_thinking_tokens_once():
+    # The trace schema says output_tokens already includes thinking_tokens.
+    call = {"provider": "fake", "model_id": "m", "input_tokens": 100, "output_tokens": 40, "thinking_tokens": 25,
+            "latency_ms": 5, "attempts": 1, "finish_reason": "stop"}
+    step = {"index": 0, "node": "router", "summary": "s", "tool_calls": [], "prompt": None, "guard": None,
+            "llm_calls": [call, call], "latency_ms": 10}
+    rows = app.step_rows({"steps": [step]})
+    assert rows[0]["LLM tokens"] == "280"
+
+
 def test_tool_call_rows_keep_request_and_result_ids(trace):
     retriever = next(s for s in trace["steps"] if s["node"] == "retriever")
     rows = app.tool_call_rows(retriever)

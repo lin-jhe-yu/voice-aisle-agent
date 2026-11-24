@@ -157,7 +157,8 @@ def step_rows(trace: dict[str, Any]) -> list[dict[str, str]]:
         prompt = step.get("prompt")
         guard = step.get("guard")
         llm_calls = step.get("llm_calls", [])
-        tokens = sum(c["input_tokens"] + c["output_tokens"] + c["thinking_tokens"] for c in llm_calls)
+        # output_tokens already includes thinking_tokens (trace schema), so thinking is not added again.
+        tokens = sum(c["input_tokens"] + c["output_tokens"] for c in llm_calls)
         rows.append(
             {
                 "#": str(step["index"]),
