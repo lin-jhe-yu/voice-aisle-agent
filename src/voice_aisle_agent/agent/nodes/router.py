@@ -76,7 +76,8 @@ BARE_DOLLARS = re.compile(rf"\$\s*(?P<amt>{DIGITS})")
 BUDGET_AFTER = re.compile(rf"\bbudget\s+(?:of\s+|is\s+|around\s+|about\s+|at\s+)?(?P<amt>\$?\s*{NUMBER})(?:\s*{MONEY_UNIT})?{END}", re.I)
 BUDGET_BEFORE = re.compile(rf"(?P<amt>\$\s*{NUMBER}|{NUMBER}[ -]?{MONEY_UNIT})[ -]*budget\b", re.I)
 AGE_IN_MONTHS = re.compile(rf"\b(?P<n>\d+|{NUMWORDS})[ -]months?[ -]olds?\b", re.I)
-AGE_IN_YEARS = re.compile(rf"\b(?P<n>\d+|{NUMWORDS})[ -]years?[ -]olds?\b", re.I)
+# "10 year old", "10-yr-old", "10yo", "10 y/o": a child's age in years.
+AGE_IN_YEARS = re.compile(rf"\b(?P<n>\d+|{NUMWORDS})(?:[ -]?(?:years?|yrs?)[ -]?olds?\b|[ -]?y/?o\b|\s?y\.o\.)", re.I)
 # "kids under 3", "toddlers under 36 months", "a toy for under 3": the child is younger than N. The number is atomic
 # (a group that cannot give characters back), so "twenty five" never backs off to "twenty" and "3.50" never to "3".
 # A decimal is an age only after a word that is clearly about a child ("kids under 2.5"), never after a bare "for".
@@ -99,6 +100,11 @@ AGE_RANGE = re.compile(
     rf"(?:\s*(?P<dash>-|\u2013)\s*|\s+(?P<word>to|and)\s+)(?P<hi>{_RANGE_NUM})(?:[ -]?(?P<hu>{_RANGE_UNIT}))?"
     rf"(?:[ -]olds?)?(?!\d)(?!\s*{AGE_MONEY_WORD})", re.I)
 AGE_WORDS = {"kid", "kids", "child", "children", "toddler", "toddlers", "baby", "babies", "infant", "infants", "age", "ages", "aged"}
+# "twins aged 4", "a child aged 4 months", "age 7": a number right after an age word. A range after it is handled by
+# AGE_RANGE first, and a number followed by a money word is a price.
+AGE_AFTER_WORD = re.compile(
+    rf"\b(?:aged?|ages)\s+(?>(?P<n>\d+(?:\.\d+)?(?![\d.,]\d)|{NUMWORDS}))(?:\s*(?P<unit>years?|yrs?|months?))?\b"
+    rf"(?!\s*(?:-|\u2013|to\s)\s*\d)(?!\s*{AGE_MONEY_WORD})", re.I)
 CHILD_LEADS = {"kid", "kids", "child", "children", "toddler", "toddlers", "baby", "babies", "infant", "infants"}
 # "under 36 months" with no lead word is an age too, unless it is about a warranty, a contract, and so on.
 AGE_UNDER_MONTHS = re.compile(rf"\b{_UNDER}\s+(?>(?P<n>\d+(?![\d]|[.,]\d)|{NUMWORDS}))\s*months?\b", re.I)
@@ -214,6 +220,10 @@ def _parse_age(text: str) -> float | None:
             value = _number(match["n"])
             if value is not None:
                 return value / divisor
+    for match in AGE_AFTER_WORD.finditer(text):
+        value = _number(match["n"])
+        if value is not None and not _about_a_contract(text, match):
+            return value / (12 if (match["unit"] or "").lower().startswith("month") else 1)
     for match in AGE_UNDER.finditer(text):
         value = _number(match["n"])
         decimal = "." in match["n"]

@@ -677,3 +677,26 @@ def test_a_range_never_takes_the_price_that_follows_it():
 def test_the_prompt_tells_the_model_to_use_the_youngest_age_of_a_range():
     system = load_prompt("router").system
     assert "YOUNGEST" in system and "ages 2-4" in system
+# ---- the rules path reads these ways of writing an age (nits of the same review) ----------------------
+@pytest.mark.parametrize("text,expected", [
+    ("a gift for my 10yo under 30 bucks", 10.0),
+    ("a gift for my 10 y/o", 10.0),
+    ("a gift for my 10-yr-old", 10.0),
+    ("a gift for my 10 yr old", 10.0),
+    ("a toy for twins aged 4", 4.0),
+    ("a toy for a child aged 4 months", 4 / 12),
+    ("a toy for age 7", 7.0),
+])
+def test_other_ways_to_write_an_age(text, expected):
+    assert _age(text) == pytest.approx(expected)
+
+
+@pytest.mark.parametrize("text", ["a gift under 30 bucks", "a gift for 10 dollars", "a toy aged 4 dollars", "a gift for 10yo".replace("10yo", "10 bucks")])
+def test_a_price_word_after_a_number_is_never_an_age(text):
+    assert _age(text) is None
+
+
+def test_the_price_next_to_an_age_stays_a_price():
+    from voice_aisle_agent.agent.nodes.router import parse_constraints
+    found = parse_constraints("a gift for my 10yo under 30 bucks")
+    assert found["max_price"] == 30.0 and found["child_age_years"] == 10.0
