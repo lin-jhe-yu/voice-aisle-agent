@@ -1,8 +1,12 @@
 """Retriever: rag.search, then web.search when the plan asks for it, then reconcile private and live data.
 
-Skeleton: one rag.search with the constraints as filters, one web.search about the top private match, and a
-reconciliation by title (a missing price is never reported as an agreement). Issue B5 makes this a real hybrid retrieval. A failed tool is recorded and the turn
-continues with what is available.
+One rag.search with the constraints as filters, one web.search about the top private match, and a reconciliation by title
+(a missing price is never reported as an agreement). A failed tool is recorded and the turn continues with what is available.
+
+The query is the topic (or, for a bare follow-up such as "which is cheapest", the last user message), plus the brand and the
+preferences as words. The brand is a soft word, never a filter: a call that finds nothing is retried once without it and the step
+output says brand_dropped. The tool is asked for TOOL_TOP_K results and the answer keeps MAX_PRIVATE, so the age policy can drop
+products and still leave a full list. The step output also says which plan fields the results can serve.
 """
 from __future__ import annotations
 
@@ -46,8 +50,80 @@ def reconcile(private_results: list, live_results: list) -> list:
     return out
 
 
+TOOL_TOP_K = 10          # asked of rag.search: some products may be dropped after the search
+MAX_PRIVATE = 3          # kept for the answerer (it shows at most three rows)
+
+
 def _is_text(value) -> bool:
     return isinstance(value, str) and bool(value.strip())
+
+
+def _clean(value) -> str | None:
+    return value.strip() if _is_text(value) else None
+
+
+def _clean_list(value) -> list[str]:
+    return [item.strip() for item in value if _is_text(item)] if isinstance(value, list) else []
+
+
+def _last_user_message(messages) -> str | None:
+    """The text of the last user message in the history, or None (an odd history never raises)."""
+    for message in reversed(messages if isinstance(messages, list) else []):
+        if isinstance(message, dict) and message.get("role") == "user" and _is_text(message.get("content")):
+            return message["content"].strip()
+    return None
+
+
+def _query(state: dict, constraints: dict, *, with_brand: bool = True) -> str:
+    """Topic (own or remembered), else the last user message for a bare follow-up, else the user text; plus brand and preferences."""
+    memory = state.get("memory_constraints")
+    topic = _clean(constraints.get("topic")) or _clean((memory if isinstance(memory, dict) else {}).get("topic"))
+    base = topic
+    if base is None and state.get("intent") == "comparison":
+        base = _last_user_message(state.get("messages"))         # a bare follow-up: the question it is about
+    if base is None:
+        base = str(state.get("user_text") or "").strip()
+    parts = [base]
+    extras = ([_clean(constraints.get("brand"))] if with_brand else []) + _clean_list(constraints.get("preferences"))
+    for word in extras:
+        if word and word.lower() not in " ".join(parts).lower():
+            parts.append(word)
+    return " ".join(p for p in parts if p)
+
+
+def _filters(constraints: dict) -> dict:
+    filters = {k: constraints[k] for k in ("max_price", "min_price", "child_age_years") if constraints.get(k) is not None}
+    sub_categories = _clean_list(constraints.get("sub_categories"))
+    if sub_categories:
+        filters["sub_categories"] = sub_categories            # already mapped to the ten names by the router
+    return filters
+
+
+# Which product field serves each comparison criterion of the plan. "source" is always served (the retriever names the source).
+CRITERION_FIELD = {"price": "price", "recommended age": "min_age_years", "minimum age": "min_age_years", "brand": "brand",
+                   "citation": "doc_id", "piece count": "piece_count", "price per piece": "price_per_piece",
+                   "small-parts warning": "features_text"}
+
+
+def _coverage(plan, private: list, live: list) -> dict:
+    """Which of the plan's retrieval_fields and comparison_criteria these results can serve. Nothing is stripped."""
+    plan = plan if isinstance(plan, dict) else {}
+    fields, criteria = _clean_list(plan.get("retrieval_fields")), _clean_list(plan.get("comparison_criteria"))
+    products = [r["product"] for r in private]
+
+    def has(field: str) -> bool:
+        return any(p.get(field) is not None for p in products)
+
+    def served(criterion: str) -> bool:
+        if criterion == "source":
+            return True
+        if criterion == "availability":                         # only when a live result says it explicitly
+            return any(r.get("availability") in ("in_stock", "out_of_stock") for r in live)
+        field = CRITERION_FIELD.get(criterion)
+        return field is not None and has(field)
+
+    return {"fields": {"requested": fields, "missing": [f for f in fields if not has(f)]},
+            "criteria": {"requested": criteria, "served": [c for c in criteria if served(c)], "not_served": [c for c in criteria if not served(c)]}}
 
 
 def _private_problem(entry) -> str | None:
@@ -63,6 +139,8 @@ def _private_problem(entry) -> str | None:
         return "no product"
     if not _is_text(product.get("title")) or not _is_text(product.get("doc_id")):
         return "the product has no title or doc_id"
+    if entry["doc_id"] != product["doc_id"]:       # the answerer cites the product's id; a mismatch would drop it without a trace
+        return "doc_id does not match the product's doc_id"
     return None
 
 
@@ -96,15 +174,24 @@ def retriever(state: dict, deps) -> StepResult:
     sources = state.get("plan", {}).get("sources", ["rag"])
     tool_calls, errors, private, live = [], [], [], []
 
-    filters = {k: constraints[k] for k in ("max_price", "min_price", "child_age_years") if constraints.get(k) is not None}
-    request = {"query": constraints.get("topic") or state["user_text"], "top_k": 3, "filters": filters}
+    brand = _clean(constraints.get("brand"))
+    query = _query(state, constraints)
+    request = {"query": query, "top_k": TOOL_TOP_K, "filters": _filters(constraints)}
     response, record = timed_tool_call("rag.search", deps.rag_search, request, "doc_id")
     tool_calls.append(record)
+    brand_dropped = False
+    retry_query = _query(state, constraints, with_brand=False)
+    if response is not None and brand and not response["results"] and retry_query != query:
+        brand_dropped = True                                       # the brand is a soft word: ask again without it, once
+        request = {**request, "query": retry_query}
+        response, record = timed_tool_call("rag.search", deps.rag_search, request, "doc_id")
+        tool_calls.append(record)
     if response is None:
         errors.append(f"rag.search failed: {record['error']}")
     else:
         private, notes = _usable("rag.search", response["results"], _private_problem)
         errors.extend(notes)
+        private = private[:MAX_PRIVATE]
 
     if "web" in sources and private:
         top = private[0]["product"]["title"]
@@ -123,5 +210,7 @@ def retriever(state: dict, deps) -> StepResult:
         + (f"; {conflicts} price conflict(s)" if conflicts else "") + (" (a tool failed or a result was skipped)" if errors else "")
     return StepResult(
         updates={"private_results": private, "live_results": live, "reconciled": reconciled},
-        summary=summary, output={"reconciled": reconciled}, tool_calls=tool_calls, errors=errors,
+        summary=summary, tool_calls=tool_calls, errors=errors,
+        output={"reconciled": reconciled, "query": request["query"], "top_k": TOOL_TOP_K, "brand_dropped": brand_dropped,
+                "plan_coverage": _coverage(state.get("plan"), private, live)},
     )
