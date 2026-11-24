@@ -12,8 +12,8 @@ import uuid
 from functools import lru_cache
 from pathlib import Path
 
+from ...data.filters import applied_filters, passes
 from ..contracts import REPO_ROOT
-from .rag_filters import applied_rag_filters, passes_filters
 
 FIXTURES = REPO_ROOT / "fixtures"
 _WORD = re.compile(r"[a-z0-9]+")
@@ -34,11 +34,11 @@ def _words(text: str) -> set[str]:
 
 
 def rag_search(request: dict) -> dict:
-    filters = applied_rag_filters(request.get("filters"))
+    filters = applied_filters(request.get("filters"))
     query = _words(request["query"])
     scored = []
     for product in _products():
-        if not passes_filters(product, filters):
+        if not passes(product, filters):
             continue
         text = _words(product["title"] + " " + product.get("features_text", ""))
         overlap = len(query & text) / len(query) if query else 0.0

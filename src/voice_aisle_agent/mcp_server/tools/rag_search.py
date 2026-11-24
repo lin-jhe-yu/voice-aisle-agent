@@ -1,20 +1,20 @@
 """rag.search over the real vector index (issue B1).
 
 Hybrid retrieval in two steps:
-1. Metadata filters (price, age, sub-category, flagged rows; see rag_filters.py) run on the products
-   table and give the doc_ids that are allowed.
+1. Metadata filters (price, age, sub-category, flagged rows; the shared rules of data/filters.py, B8)
+   run on the products table and give the doc_ids that are allowed.
 2. The FAISS index built by A6 (`VectorIndex`) ranks only those doc_ids by cosine similarity to the
    query. Scores are (cosine + 1) / 2 in [0, 1], as the contract asks.
 
 Each result carries the full product record from products.parquet, restricted to the fields of
 product.schema.json, with real nulls. Nothing is filled in: a missing brand, age, or price stays null.
 
-The index and the products table must come from the same build: the index manifest stores the
-products file's SHA-256 and a mismatch is refused (rebuild with `make index`).
+The index and the products table must come from the same build: VectorIndex.load compares the
+products file's SHA-256 and doc_id order with the index manifest and refuses a mismatch (rebuild with
+`make index`).
 """
 from __future__ import annotations
 
-import hashlib
 import json
 import logging
 import os
@@ -24,7 +24,7 @@ from pathlib import Path
 from typing import Any
 
 from ..contracts import contracts_dir
-from .rag_filters import applied_rag_filters, passes_filters
+from ...data.filters import applied_filters, passes
 
 logger = logging.getLogger("voice_aisle_agent.mcp_server")
 
@@ -39,14 +39,6 @@ def products_path_from_env() -> Path:
 def _product_fields() -> list[str]:
     schema = json.loads((contracts_dir() / "product.schema.json").read_text(encoding="utf-8"))
     return list(schema["properties"])
-
-
-def _sha256(path: Path) -> str:
-    digest = hashlib.sha256()
-    with open(path, "rb") as handle:
-        for chunk in iter(lambda: handle.read(1 << 20), b""):
-            digest.update(chunk)
-    return digest.hexdigest()
 
 
 class RagSearch:
@@ -68,13 +60,9 @@ class RagSearch:
         self.products_path = Path(products_path) if products_path else products_path_from_env()
         if not self.products_path.exists():
             raise FileNotFoundError(f"{self.products_path} not found; build it with `make data`")
-        self.index = VectorIndex.load(index_dir, embedder)
-        if check_checksum:
-            expected = self.index.manifest.get("products_sha256")
-            if expected and expected != _sha256(self.products_path):
-                raise ValueError(
-                    f"the index was built from a different {self.products_path.name}; rebuild with `make index`"
-                )
+        self.index = VectorIndex.load(
+            index_dir, embedder, products_path=self.products_path, verify_products=check_checksum
+        )
 
         fields = _product_fields()
         records = product_records(load_products(self.products_path))
@@ -87,11 +75,11 @@ class RagSearch:
         )
 
     def allowed_doc_ids(self, applied: dict) -> list[str]:
-        return [doc_id for doc_id, product in self.products.items() if passes_filters(product, applied)]
+        return [doc_id for doc_id, product in self.products.items() if passes(product, applied)]
 
     def __call__(self, request: dict) -> dict:
         started = time.perf_counter()
-        applied = applied_rag_filters(request.get("filters"))
+        applied = applied_filters(request.get("filters"))
         allowed = self.allowed_doc_ids(applied)
         hits = self.index.search(request["query"], top_k=request.get("top_k", 5), allowed_doc_ids=allowed)
         results = [

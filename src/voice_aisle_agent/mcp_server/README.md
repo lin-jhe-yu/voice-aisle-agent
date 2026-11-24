@@ -94,12 +94,12 @@ Issue [B1]. Backend: `tools/rag_search.py` (`RagSearch`), used when `MCP_BACKEND
 
 **How it searches (hybrid: metadata filters plus vectors)**
 
-1. The filters (`tools/rag_filters.py`) run on the products table and give the allowed `doc_id`s.
+1. The shared metadata filters (`data/filters.py`, from B8) run on the products table and give the allowed `doc_id`s.
 2. The FAISS index from A6 (`IndexFlatIP`, `BAAI/bge-small-en-v1.5`, normalized vectors, BGE query prefix) ranks only those `doc_id`s. Because the filter is applied before the ranking, a filter never empties a `top_k` that had matches lower down.
 3. `score = (cosine + 1) / 2`. Scores are for ordering, not a relevance threshold: top results sit between 0.84 and 0.92 even when the catalog has no true match (for example "LEGO fire truck").
 4. Each result carries the product record from `products.parquet`, restricted to the contract fields, with real nulls. Brand, age, price, and piece count are never filled in, and `rating` and `ingredients` are always null.
 
-**Safety checks at start-up:** the products file must exist (`make data`), and the index manifest's SHA-256 of the products file must match (otherwise run `make index`). Every indexed `doc_id` must exist in the table.
+**Safety checks at start-up:** the products file must exist (`make data`), and `VectorIndex.load` checks that the index manifest's SHA-256 and doc_id order match the products file (otherwise run `make index`). Every indexed `doc_id` must exist in the table.
 
 **Settings:** `DATA_DIR` (products at `$DATA_DIR/processed/products.parquet`, or `RAG_PRODUCTS_PATH`), `INDEX_DIR`, `EMBEDDING_MODEL` (must equal the model in the index manifest).
 
@@ -121,7 +121,6 @@ Written in issue B2 (search API terms, cache TTL, rate limit, domain allow-list)
 | `calllog.py` | The JSONL call log |
 | `tools/fixture_backends.py` | Fixture backends for both tools (tests, offline development) |
 | `tools/rag_search.py` | Real `rag.search`: filters plus FAISS ranking (B1) |
-| `tools/rag_filters.py` | The metadata filters, shared by both `rag.search` backends |
 | `__main__.py` | `python -m voice_aisle_agent.mcp_server` |
 
 SDK: `mcp==2.3.0` (released 2026-10-02). In the 2.x SDK, `FastMCP` became `MCPServer`. We use the low-level `Server` so that the advertised schemas are exactly the contracts and not schemas generated from Python type hints.
