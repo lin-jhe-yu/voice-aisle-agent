@@ -298,7 +298,7 @@ def test_the_prompt_states_the_rules_the_router_relies_on():
                    "bucks", "N - 1", "1.5", "JSON object"):
         assert needle in system, needle
     assert "soft hint" in system and "never" in system.lower()
-    assert load_prompt("router").version == "0.3"
+    assert load_prompt("router").version == "0.4"
 
 
 # ---- the schema sent with the call (found by the live test: a bare {"type": "object"} gets {} back from Gemini) ----
@@ -520,3 +520,88 @@ def test_a_conflict_line_does_not_make_the_summary_say_the_reply_was_repaired():
 def test_a_real_repair_still_says_so_in_the_summary():
     result, _ = route("a puzzle under $20", NO_LIVE_FLAG, GOOD)
     assert "repaired after one retry" in result.summary
+
+
+# ---- sub_categories are mapped to the ten names of config/slice.yaml (Diana's review of #84, item 1) ----
+TEN_NAMES = ["Games & Accessories", "Arts & Crafts", "Learning & Education", "Puzzles", "Baby & Toddler Toys", "Building Toys",
+             "Stuffed Animals & Plush Toys", "Toy Figures & Playsets", "Dolls & Accessories", "Play Vehicles"]
+
+
+def _sub_categories(model_value, memory=None):
+    result, _ = route("a puzzle for my 9 year old", answer(constraints={"topic": "puzzle", "sub_categories": model_value}), memory=memory)
+    return result
+
+
+def test_the_ten_names_come_from_the_slice_config():
+    from voice_aisle_agent.agent.nodes.router import slice_sub_categories
+    assert list(slice_sub_categories()) == TEN_NAMES
+
+
+@pytest.mark.parametrize("value,expected", [
+    (["Puzzles"], ["Puzzles"]),
+    (["puzzles"], ["Puzzles"]),
+    (["  PUZZLES  "], ["Puzzles"]),
+    (["dolls & accessories", "play vehicles"], ["Dolls & Accessories", "Play Vehicles"]),
+    (["Puzzles", "Puzzles"], ["Puzzles"]),
+    (["Puzzles", "puzzles", " PUZZLES"], ["Puzzles"]),
+    (["Building Toys", "Puzzles", "Building Toys"], ["Building Toys", "Puzzles"]),      # first-seen order is kept
+    ([], []),
+])
+def test_a_model_sub_category_is_mapped_to_the_exact_name_in_order_without_duplicates(value, expected):
+    result = _sub_categories(value)
+    assert result.updates["constraints"]["sub_categories"] == expected
+    assert result.errors == []
+
+
+@pytest.mark.parametrize("value,kept,dropped", [
+    (["Puzzle"], [], ["Puzzle"]),                                     # no fuzzy matching: singular is unknown
+    (["Toys"], [], ["Toys"]),
+    (["Puzzles", "Toys"], ["Puzzles"], ["Toys"]),
+    (["Toys", "Puzzles", "Toys"], ["Puzzles"], ["Toys", "Toys"]),
+    (["Games and Accessories"], [], ["Games and Accessories"]),
+    ([""], [], [""]),
+])
+def test_an_unknown_sub_category_is_dropped_with_a_note(value, kept, dropped):
+    result = _sub_categories(value)
+    assert result.updates["constraints"]["sub_categories"] == kept
+    assert [e for e in result.errors if e.startswith("router_note:")] == [
+        f"router_note: dropped unknown sub_category {item}" for item in dropped]
+
+
+def test_a_note_about_a_dropped_sub_category_never_makes_the_summary_say_repaired():
+    result = _sub_categories(["Toys", "Puzzles"])
+    assert "router_note:" in " ".join(result.errors)
+    assert "repaired" not in result.summary and "model reply not used" not in result.summary
+    assert result.llm_calls and len(result.llm_calls) == 1                     # no repair call was made
+
+
+def test_the_note_sits_with_the_conflict_lines_after_any_repair_line():
+    result, _ = route("a gift for my 2-year-old under $20", {"intent": "bad"},
+                      answer(constraints={"sub_categories": ["Toys"]}))
+    assert result.errors[0].startswith("router: reply repaired")
+    assert result.errors[-1] == "router_note: dropped unknown sub_category Toys"
+
+
+def test_sub_categories_of_the_rules_path_and_memory_are_left_alone():
+    memory = {"sub_categories": ["Building Toys"]}
+    result, _ = route("which one is cheapest", answer(intent="comparison"), memory=memory, turn_index=2)
+    assert result.updates["constraints"]["sub_categories"] == ["Building Toys"]
+    assert result.errors == []
+    odd = {"sub_categories": ["not in the ten"]}                      # memory is not mapped here: it was mapped the turn it came in
+    result, _ = route("which one is cheapest", answer(intent="comparison"), memory=odd, turn_index=2)
+    assert result.updates["constraints"]["sub_categories"] == ["not in the ten"]
+
+
+@pytest.mark.parametrize("value", ["Puzzles", None, 5, [1], [None], {"a": 1}])
+def test_a_wrongly_typed_sub_category_does_not_crash(value):
+    result = _sub_categories(value)
+    assert any(e.startswith("router: model failed:") for e in result.errors)       # the existing type check and repair path
+    assert "sub_categories" not in result.updates["constraints"] or isinstance(result.updates["constraints"]["sub_categories"], list)
+
+
+def test_the_prompt_lists_all_ten_names_and_says_to_copy_them_exactly():
+    from voice_aisle_agent.agent.nodes.router import slice_sub_categories
+    system = load_prompt("router").system
+    for name in slice_sub_categories():
+        assert name in system, name
+    assert "exactly as written" in system and "Leave the key out" in system

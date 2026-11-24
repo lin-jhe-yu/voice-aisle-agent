@@ -12,6 +12,10 @@ import json
 import math
 import re
 from dataclasses import replace
+from functools import lru_cache
+from pathlib import Path
+
+import yaml
 
 from voice_aisle_agent.agent.llm import LLMCallError
 from voice_aisle_agent.agent.prompts import load_prompt
@@ -244,6 +248,31 @@ CONSTRAINT_CHECKS = {
 }
 
 
+@lru_cache(maxsize=1)
+def slice_sub_categories() -> tuple:
+    """The ten sub-category names, read from config/slice.yaml (the one place the list lives)."""
+    path = Path(__file__).resolve().parents[4] / "config" / "slice.yaml"
+    with open(path, encoding="utf-8") as handle:
+        return tuple(yaml.safe_load(handle)["slice"]["sub_categories"])
+
+
+def _map_sub_categories(values: list) -> tuple[list, list]:
+    """Each model value mapped to one of the ten names: trimmed, case-insensitive exact match, no fuzzy matching.
+
+    Order is kept, duplicates are dropped, unknown names are dropped and named in a note (the retrieval filter and
+    the rag.search contract accept only the ten names, so one unknown name would fail the whole call).
+    """
+    by_lower = {name.lower(): name for name in slice_sub_categories()}
+    kept, notes = [], []
+    for value in values:
+        name = by_lower.get(value.strip().lower())
+        if name is None:
+            notes.append(f"router_note: dropped unknown sub_category {value}")
+        elif name not in kept:
+            kept.append(name)
+    return kept, notes
+
+
 # A model that has no value for these writes null. That counts as "omitted" (the rules may fill it), not as a wrong
 # type. For every other field None stays invalid and goes to the repair call.
 OMITTABLE = ("max_price", "min_price", "child_age_years")
@@ -352,12 +381,15 @@ def router(state: dict, deps) -> StepResult:
         parsed, llm_calls, prompt, errors = _ask_model(state, deps)
     memory = state.get("memory_constraints") or {}
     rules = parse_constraints(text)            # what the words of this turn say; always computed, used to fill and to check
-    conflicts: list[str] = []                   # model and rules disagree; shown in the trace, not a repair
+    conflicts: list[str] = []                   # router_conflict and router_note lines: shown in the trace, never a repair
     filled: list[str] = []
     if parsed is not None:
         intent = parsed["intent"]
         constraints = {k: v for k, v in parsed.get("constraints", {}).items()
                        if k in CONSTRAINT_CHECKS and not (k in OMITTABLE and v is None)}      # _problem() checked the types
+        if "sub_categories" in constraints:     # the model's value only; memory was mapped on the turn it came in
+            constraints["sub_categories"], notes = _map_sub_categories(constraints["sub_categories"])
+            conflicts.extend(notes)
         needs_live = parsed["needs_live_data"]
         flags = list(parsed.get("safety_flags", []))
         for key in OMITTABLE:                   # a price bound or an age the model left out: the rules' value, never the reverse
