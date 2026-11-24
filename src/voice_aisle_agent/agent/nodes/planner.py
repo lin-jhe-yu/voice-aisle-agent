@@ -16,7 +16,10 @@ import re
 
 from voice_aisle_agent.agent.runtime import StepResult
 
-LIVE_WORDS = re.compile(r"\b(?:current(?:ly)?|latest|available now|in stock|price today|today'?s price|right now)\b", re.I)
+# "today" alone is not a live word ("a gift for today"); "price today" and "today's price" are. "available" and "availability" are
+# ("unavailable" is not: the word boundary stops it).
+LIVE_WORDS = re.compile(
+    r"\b(?:current(?:ly)?|latest|available(?:\s+now)?|availability|in[ -]stock|price today|today'?s price|right now)\b", re.I)
 PIECE_WORDS = re.compile(r"\b(?:pieces?|piece count|per piece)\b", re.I)
 # Piece counts exist where the catalog sells things in pieces: Puzzles (68% of its products) and Building Toys (50%), see
 # docs/findings/2026-11-22-price-per-piece-coverage.md. So those two sub-categories, and the words puzzle, jigsaw, lego and

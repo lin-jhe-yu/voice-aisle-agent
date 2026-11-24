@@ -214,3 +214,19 @@ def test_the_topic_still_triggers_the_piece_fields():
     assert has_piece_fields(plan)
 
 
+# ---- availability words add web.search -----------------------------------------------------------
+@pytest.mark.parametrize("text", [
+    "is this still available", "what is its availability", "is it in-stock", "is it in stock", "is it available now", "AVAILABLE?",
+    "Availability of the Lego Classic box", "is the in-stock version cheaper",
+])
+def test_available_availability_and_in_stock_add_web(text):
+    _, plan = plan_for(text)
+    assert plan["sources"] == ["rag", "web"] and "availability" in plan["comparison_criteria"]
+    assert "text says" in plan["reason"]
+
+
+@pytest.mark.parametrize("text", ["a gift for today", "what do you have today", "an unavailable toy", "the stockpile", "availably"])
+def test_today_alone_and_words_that_only_contain_those_words_do_not_add_web(text):
+    assert plan_for(text)[1]["sources"] == ["rag"], text
+
+
