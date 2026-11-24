@@ -14,6 +14,7 @@ import wave
 from pathlib import Path
 
 import jsonschema
+import numpy as np
 import pytest
 from referencing import Registry, Resource
 
@@ -59,6 +60,24 @@ def write_tone(path, seconds=1.0, rate=16_000):
         wav.setframerate(rate)
         wav.writeframes(b"".join(struct.pack("<h", int(8000 * math.sin(2 * math.pi * 440 * i / rate))) for i in range(frames)))
     return str(path)
+
+
+def write_samples(path, samples, rate=16_000):
+    """Float samples in [-1, 1] as a 16-bit mono WAV."""
+    with wave.open(str(path), "wb") as wav:
+        wav.setnchannels(1)
+        wav.setsampwidth(2)
+        wav.setframerate(rate)
+        wav.writeframes((np.clip(samples, -1, 1) * 32767).astype("<i2").tobytes())
+    return str(path)
+
+
+# Three seconds without speech, at 16 kHz
+CLIPS = {
+    "silence": lambda: np.zeros(48_000),
+    "white noise": lambda: 0.05 * np.random.default_rng(0).standard_normal(48_000),
+    "60 Hz hum": lambda: 0.1 * np.sin(2 * np.pi * 60 * np.arange(48_000) / 16_000),
+}
 
 
 def wav_seconds(path):
@@ -221,6 +240,30 @@ def test_a_recording_without_words_raises_before_the_agent_runs(monkeypatch, tmp
     assert issubclass(NoSpeechError, AudioInputError)   # the UI catches one error type for bad input
 
 
+def test_whisper_runs_with_voice_activity_detection(monkeypatch, tmp_path):
+    # A stand-in for faster_whisper.WhisperModel: no model is loaded. VAD finds no speech in the clip, so it
+    # returns no segments, as the real model does with vad_filter=True on silence, noise, or hum.
+    import faster_whisper
+
+    seen = {}
+
+    class NoSpeechModel:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        def transcribe(self, audio, **kwargs):
+            seen.update(kwargs)
+            return iter([]), type("Info", (), {"language": "en"})()
+
+    monkeypatch.setattr(faster_whisper, "WhisperModel", NoSpeechModel)
+    monkeypatch.setenv("ASR_PROVIDER", "faster-whisper")
+    agent = StubAgent()
+    with pytest.raises(NoSpeechError):
+        voice_turn(agent, write_samples(tmp_path / "empty.wav", CLIPS["silence"]()))
+    assert seen.get("vad_filter") is True
+    assert agent.calls == []
+
+
 def test_speak_does_not_change_the_trace_it_was_given():
     trace = StubAgent().ask("typed question")
     spoken = speak(trace)
@@ -252,3 +295,14 @@ def test_live_spoken_question_to_spoken_answer(monkeypatch, tmp_path):
     assert 1 < trace["tts"]["duration_s"] <= MAX_SPOKEN_SECONDS
     answer_heard = asr.transcribe(str(tmp_path / trace["tts"]["audio_path"]))["text"].lower()
     assert answer_heard, "the spoken answer should be recognizable speech"
+
+
+@pytest.mark.skipif(os.environ.get("VOICE_LIVE") != "1", reason="set VOICE_LIVE=1 to run the real models")
+@pytest.mark.parametrize("clip", ["silence", "white noise", "60 Hz hum"])
+def test_live_a_recording_without_speech_never_reaches_the_agent(monkeypatch, tmp_path, clip):
+    # Without voice activity detection, Whisper base.en hears "You" in all three clips (B10 review).
+    monkeypatch.setenv("ASR_PROVIDER", "faster-whisper")
+    agent = StubAgent()
+    with pytest.raises(NoSpeechError):
+        voice_turn(agent, write_samples(tmp_path / "empty.wav", CLIPS[clip]()))
+    assert agent.calls == []

@@ -139,7 +139,9 @@ class _FasterWhisperEngine:
         )
 
     def transcribe(self, audio, language: str | None):
-        segments_iter, info = self._model.transcribe(audio, language=language, beam_size=5)
+        # vad_filter: without it, Whisper hears "You" in silence, noise, or hum (B10 review), so an empty
+        # recording would reach the agent as a question. With it, such a clip has no segments and an empty text.
+        segments_iter, info = self._model.transcribe(audio, language=language, beam_size=5, vad_filter=True)
         segments = [
             {"start": round(seg.start, 2), "end": round(seg.end, 2), "text": seg.text.strip()}
             for seg in segments_iter  # the generator runs the recognition
