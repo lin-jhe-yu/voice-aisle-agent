@@ -298,7 +298,7 @@ def test_the_prompt_states_the_rules_the_router_relies_on():
                    "bucks", "N - 1", "1.5", "JSON object"):
         assert needle in system, needle
     assert "soft hint" in system and "never" in system.lower()
-    assert load_prompt("router").version == "0.4"
+    assert load_prompt("router").version == "0.5"
 
 
 # ---- the schema sent with the call (found by the live test: a bare {"type": "object"} gets {} back from Gemini) ----
@@ -605,3 +605,75 @@ def test_the_prompt_lists_all_ten_names_and_says_to_copy_them_exactly():
     for name in slice_sub_categories():
         assert name in system, name
     assert "exactly as written" in system and "Leave the key out" in system
+
+
+# ---- age ranges keep the YOUNGEST age (Diana's review of #84, item 2) -----------------------------------
+def _age(text):
+    from voice_aisle_agent.agent.nodes.router import parse_constraints
+    return parse_constraints(text).get("child_age_years")
+
+
+@pytest.mark.parametrize("text,expected", [
+    ("a puzzle for a 6 to 8 year old", 6.0),
+    ("a puzzle for a 6-8 year old", 6.0),
+    ("a toy for a 2 to 4 year old", 2.0),
+    ("a toy for 2 to 4 years old", 2.0),
+    ("a toy for kids between 3 and 5 years", 3.0),
+    ("a toy for a child between three and five years", 3.0),
+    ("a toy for 6 to 12 months", 0.5),                         # one unit on one side applies to both numbers
+    ("a toy for 6 to 12 month olds", 0.5),
+    ("a toy for twelve to eighteen months", 1.0),
+    ("a toy for a 6 months to 2 years", 0.5),                  # each side keeps its own unit; the youngest wins
+    ("a toy for 2 years to 6 months", 0.5),
+    ("a toy for 18 months to 3 years old", 1.5),
+    ("a toy for 9 months to 2", 2 / 12),                       # a unit written on the first number only still covers both
+    ("a game for ages 2-4", 2.0),                              # "ages" is an age word: no unit and no child word needed
+    ("a game for ages 2 to 4", 2.0),
+    ("a game for aged 5-7", 5.0),
+    ("a toy for toddlers between 2 and 4", 2.0),               # a child word makes a unit-less range an age
+    ("a toy for kids 3-5", 3.0),
+    ("something for a 3 to 5", 3.0),                           # "for a" counts as a child word
+    ("a toy for infants 0 to 12 months", 0.0),
+])
+def test_a_range_gives_the_youngest_age(text, expected):
+    assert _age(text) == expected
+
+
+@pytest.mark.parametrize("text", [
+    "something between 3 and 5 dollars",
+    "something for 3 to 5 bucks",
+    "something between 3 and 5",
+    "something 2-4 usd",
+    "something for a 3 to 5 dollar gift",
+    "a puzzle between $10 and $30",
+    "a 100 to 200 piece puzzle",
+    "a toy with a 2 to 3 years warranty",
+])
+def test_a_range_that_is_a_price_or_has_no_age_word_gives_no_age(text):
+    assert _age(text) is None
+
+
+def test_ages_2_to_4_is_an_age_because_ages_is_an_age_word_even_without_a_child_word():
+    assert _age("games for ages 2-4") == 2.0 and _age("games 2-4") is None
+
+
+@pytest.mark.parametrize("text", ["a toy for a 2 to 4 year old", "a game for ages 2-4", "toddlers 2-4", "a toy for 6 to 12 months",
+                                  "a toy for a 6 months to 2 years"])
+def test_a_range_that_starts_under_three_fires_child_under_3(text):
+    result, _ = route(text)
+    assert "child_under_3" in result.updates["safety_flags"] and "for_child" in result.updates["safety_flags"]
+
+
+def test_a_range_from_three_up_does_not_fire_child_under_3():
+    result, _ = route("a toy for a 3 to 5 year old")
+    assert "child_under_3" not in result.updates["safety_flags"]
+
+
+def test_a_range_never_takes_the_price_that_follows_it():
+    result, _ = route("a toy for a 6 to 8 year old under $20")
+    assert result.updates["constraints"]["child_age_years"] == 6.0 and result.updates["constraints"]["max_price"] == 20.0
+
+
+def test_the_prompt_tells_the_model_to_use_the_youngest_age_of_a_range():
+    system = load_prompt("router").system
+    assert "YOUNGEST" in system and "ages 2-4" in system

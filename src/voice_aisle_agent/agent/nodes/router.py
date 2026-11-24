@@ -86,6 +86,19 @@ _UNDER = r"(?:under|below|younger\s+than|less\s+than)"
 AGE_UNDER = re.compile(
     rf"\b(?P<lead>kids?|children|child|toddlers?|babies|baby|infants?|ages?|aged|for)\s+{_UNDER}\s+"
     rf"(?>(?P<n>\d+\.\d+|\d+(?![\d]|[.,]\d)|{NUMWORDS}))(?:\s*(?P<unit>years?|yrs?|months?))?{END}(?!\s*{AGE_MONEY_WORD})", re.I)
+# An age range ("6 to 8 year old", "ages 2-4", "between 3 and 5 years", "6 to 12 months", "6 months to 2 years"): the
+# YOUNGEST age wins, because that keeps the under-3 rule firing for "2 to 4". A unit on one side applies to both numbers;
+# when each side has its own unit, each keeps it. A range with no unit is an age only after an age word or a child word
+# ("ages 2-4", "toddlers between 2 and 4", "for a 3 to 5"). A number followed by a money word is a price, never an age.
+# Written like the other age patterns so the numbers are atomic; a dash joins digits only ("twenty-five" is one number).
+_RANGE_NUM = rf"(?>\d+(?:\.\d+)?(?![\d.,]\d)|{NUMWORDS})"
+_RANGE_UNIT = r"(?:years?|yrs?|months?|mos?)\b"
+AGE_RANGE = re.compile(
+    rf"(?:\b(?P<lead>kids?|children|child|toddlers?|babies|baby|infants?|ages?|aged|for\s+an?)\s+(?:(?:between|from|of)\s+)?)?"
+    rf"(?:between\s+)?(?<![$\d.])(?P<lo>{_RANGE_NUM})(?:\s*(?P<lu>{_RANGE_UNIT}))?"
+    rf"(?:\s*(?P<dash>-|\u2013)\s*|\s+(?P<word>to|and)\s+)(?P<hi>{_RANGE_NUM})(?:[ -]?(?P<hu>{_RANGE_UNIT}))?"
+    rf"(?:[ -]olds?)?(?!\d)(?!\s*{AGE_MONEY_WORD})", re.I)
+AGE_WORDS = {"kid", "kids", "child", "children", "toddler", "toddlers", "baby", "babies", "infant", "infants", "age", "ages", "aged"}
 CHILD_LEADS = {"kid", "kids", "child", "children", "toddler", "toddlers", "baby", "babies", "infant", "infants"}
 # "under 36 months" with no lead word is an age too, unless it is about a warranty, a contract, and so on.
 AGE_UNDER_MONTHS = re.compile(rf"\b{_UNDER}\s+(?>(?P<n>\d+(?![\d]|[.,]\d)|{NUMWORDS}))\s*months?\b", re.I)
@@ -162,6 +175,29 @@ def _about_a_contract(text: str, match: re.Match) -> bool:
     return bool(NOT_AN_AGE.search(text[max(0, match.start() - 40): match.end() + 30]))
 
 
+def _age_range(text: str) -> float | None:
+    """The youngest age of a range in the text, in years, or None when there is no age range."""
+    for match in AGE_RANGE.finditer(text):
+        lo, hi = _number(match["lo"]), _number(match["hi"])
+        if lo is None or hi is None:
+            continue
+        if match["dash"] and not (match["lo"].isdigit() and match["hi"].isdigit()):
+            continue                                    # a dash joins digits only
+        if match["word"] and match["word"].lower() == "and" and not re.search(r"\bbetween\b", match.group(0), re.I):
+            continue                                    # "3 and 5" is a range only after "between"
+        lead = (match["lead"] or "").lower()
+        has_unit = bool(match["lu"] or match["hu"])
+        if not (has_unit or lead in AGE_WORDS or lead.startswith("for")):
+            continue                                    # no unit, no age word, no child word: not an age
+        lo_unit = (match["lu"] or match["hu"] or "years").lower()
+        hi_unit = (match["hu"] or match["lu"] or "years").lower()
+        if _about_a_contract(text, match):
+            continue
+        ages = [lo / (12 if lo_unit.startswith("m") else 1), hi / (12 if hi_unit.startswith("m") else 1)]
+        return min(ages)
+    return None
+
+
 def _parse_age(text: str) -> float | None:
     """The child's age in YEARS. Months are divided by 12 ("18 months old" is 1.5).
 
@@ -169,6 +205,9 @@ def _parse_age(text: str) -> float | None:
     "under 36 months" is 35/12. That is below the guardrail's under-3 threshold exactly when the child can be under 3,
     so the under-3 rule fires for "under 3" and not for "under 4".
     """
+    in_a_range = _age_range(text)
+    if in_a_range is not None:
+        return in_a_range
     for pattern, divisor in ((AGE_IN_MONTHS, 12), (AGE_IN_YEARS, 1)):
         match = pattern.search(text)
         if match:
