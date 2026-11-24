@@ -55,20 +55,31 @@ def _usable(decision) -> dict:
     return {"action": decision["action"], "reasons": reasons}
 
 
-def scan_output(deps, answer: dict) -> dict:
-    """Scan the answer text and the spoken summary (what the TTS reads); the decision is the strictest of the two."""
+def scan_output(deps, answer: dict) -> tuple[dict, list]:
+    """Scan the answer text and the spoken summary (what the TTS reads); the decision is the strictest of the two.
+
+    Returns (decision, errors). A guard that raises fails closed: that text counts as a BLOCK and the error is recorded.
+    """
     texts = list(dict.fromkeys(answer.get(key, "") for key in ("text", "spoken_summary")))
-    decisions = [_usable(_scan(deps, "output", text)) for text in texts]
+    decisions, errors = [], []
+    for text in texts:
+        try:
+            decisions.append(_usable(_scan(deps, "output", text)))
+        except Exception as exc:                   # a scanner that breaks must not let the answer through, nor crash the turn
+            message = f"{type(exc).__name__}: {exc}"
+            decisions.append({"action": "BLOCK", "reasons": [f"Guard failed: treated as BLOCK ({message})"]})
+            if f"guard_out failed: {message}" not in errors:      # the same failure on both texts is one line
+                errors.append(f"guard_out failed: {message}")
     strictest = max(decisions, key=lambda d: KNOWN_ACTIONS.index(d["action"]))
     relevant = decisions if strictest["action"] == "ALLOW" else [d for d in decisions if d["action"] != "ALLOW"]   # no "ok" next to a block
-    return {"action": strictest["action"], "reasons": list(dict.fromkeys(r for d in relevant for r in d["reasons"]))}
+    return {"action": strictest["action"], "reasons": list(dict.fromkeys(r for d in relevant for r in d["reasons"]))}, errors
 
 
 def guard_out(state: dict, deps) -> StepResult:
     """Only ALLOW lets the answer through. MASK and REVIEW also replace it with the safe text: the contract gives a
     MASK decision no masked text, and a REVIEW needs a person, so neither can be sent as it is."""
     answer = state["draft_answer"]
-    decision = scan_output(deps, answer)
+    decision, errors = scan_output(deps, answer)
     updates: dict = {"guard_out": decision}
     summary = "Output scan: allowed"
     if decision["action"] != "ALLOW":
@@ -81,4 +92,4 @@ def guard_out(state: dict, deps) -> StepResult:
             "safety": {"blocked": True, "flags": list(answer.get("safety", {}).get("flags", [])) + ["blocked_by_guard_out"]},
         }
         summary = f"Output scan: {decision['action']}, answer replaced by a refusal"
-    return StepResult(updates=updates, summary=summary, guard=decision)
+    return StepResult(updates=updates, summary=summary, guard=decision, errors=errors)
