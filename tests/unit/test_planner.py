@@ -83,7 +83,7 @@ BASE = ["price", "recommended age", "brand", "source", "citation"]      # CLAUDE
 
 
 def test_the_base_criteria_follow_the_comparison_table_of_claude_md():
-    _, plan = plan_for()
+    _, plan = plan_for("a plush bear under $20")          # not about pieces: the two piece criteria are not in the base
     assert plan["comparison_criteria"] == BASE
     assert "minimum age" not in plan["comparison_criteria"] and "min_age_years" not in plan["retrieval_fields"]
 
@@ -164,3 +164,53 @@ def test_a_live_request_reaches_web_search_through_the_graph():
     planner_step = next(s for s in trace["steps"] if s["node"] == "planner")
     assert planner_step["output"]["sources"] == ["rag", "web"] and planner_step["summary"] == planner_step["output"]["reason"]
     assert {c["tool"] for s in trace["steps"] for c in s["tool_calls"]} == {"rag.search", "web.search"}
+# ---- pieces: the sub-categories and the words that mean "this has a piece count" -------------------------
+PIECE_FIELD_NAMES = {"piece_count", "price_per_piece"}
+
+
+def has_piece_fields(plan):
+    return PIECE_FIELD_NAMES <= set(plan["retrieval_fields"]) and "piece count" in plan["comparison_criteria"] \
+        and "price per piece" in plan["comparison_criteria"]
+
+
+@pytest.mark.parametrize("sub_categories", [["Puzzles"], ["Building Toys"], ["Dolls & Accessories", "Puzzles"], ["Building Toys", "Puzzles"]])
+def test_a_puzzles_or_building_toys_sub_category_adds_the_piece_fields(sub_categories):
+    _, plan = plan_for("something for a rainy day", constraints={"sub_categories": sub_categories})
+    assert has_piece_fields(plan), plan
+
+
+@pytest.mark.parametrize("sub_categories", [[], ["Dolls & Accessories"], ["Arts & Crafts", "Play Vehicles"], None, "Puzzles", [None], 5])
+def test_other_sub_categories_and_junk_add_no_piece_fields(sub_categories):
+    _, plan = plan_for("something for a rainy day", constraints={"sub_categories": sub_categories})
+    assert not PIECE_FIELD_NAMES & set(plan["retrieval_fields"]) and "price per piece" not in plan["comparison_criteria"]
+
+
+@pytest.mark.parametrize("text", [
+    "a jigsaw for my dad", "a wooden puzzle", "Puzzle night", "PUZZLES for adults", "a lego set", "Lego sets for my son", "legos",
+    "building blocks", "a building set", "something for building things", "a 3D jigsaw",
+])
+def test_the_words_puzzle_jigsaw_lego_and_building_add_the_piece_fields_in_any_case(text):
+    _, plan = plan_for(text)
+    assert has_piece_fields(plan), text
+
+
+@pytest.mark.parametrize("text", ["a plush bear", "a doll under $20", "a puzzling gift", "a gift for a legoland fan", "a rebuilding project",
+                                  "construction trucks", "hello"])
+def test_words_that_only_contain_those_words_do_not_trigger(text):
+    _, plan = plan_for(text)
+    assert not PIECE_FIELD_NAMES & set(plan["retrieval_fields"]), text
+
+
+def test_a_known_false_positive_a_gift_for_a_building_manager_gets_the_piece_fields():
+    """Whole-word matching cannot tell "building" the toy word from "building" the place. The cost of the false
+    positive is two extra fields and criteria the answerer fills with null or "unknown", so it is accepted and
+    written down here instead of hidden."""
+    _, plan = plan_for("a gift for a building manager")
+    assert has_piece_fields(plan)
+
+
+def test_the_topic_still_triggers_the_piece_fields():
+    _, plan = plan_for("something fun", constraints={"topic": "jigsaw puzzle"})
+    assert has_piece_fields(plan)
+
+

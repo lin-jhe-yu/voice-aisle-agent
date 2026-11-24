@@ -18,7 +18,11 @@ from voice_aisle_agent.agent.runtime import StepResult
 
 LIVE_WORDS = re.compile(r"\b(?:current(?:ly)?|latest|available now|in stock|price today|today'?s price|right now)\b", re.I)
 PIECE_WORDS = re.compile(r"\b(?:pieces?|piece count|per piece)\b", re.I)
-PIECE_TOPICS = ("puzzle", "jigsaw puzzle", "building set")
+# Piece counts exist where the catalog sells things in pieces: Puzzles (68% of its products) and Building Toys (50%), see
+# docs/findings/2026-11-22-price-per-piece-coverage.md. So those two sub-categories, and the words puzzle, jigsaw, lego and
+# building (whole words, any case), mean "this request is about pieces". Known false positive: "a gift for a building manager".
+PIECE_TOPIC_WORDS = re.compile(r"\b(?:puzzles?|jigsaws?|legos?|building)\b", re.I)
+PIECE_SUB_CATEGORIES = {"puzzles", "building toys"}
 NO_RETRIEVAL = {"clarification_needed", "unsafe", "out_of_scope"}      # the graph never sends these here; kept in case a caller does
 CHILD_FLAGS = {"for_child", "child_under_3"}
 
@@ -42,6 +46,16 @@ def _unusable(state: dict) -> list[str]:
         "safety_flags": lambda v: isinstance(v, list) and all(isinstance(f, str) for f in v),
     }
     return [key for key, ok in checks.items() if key in state and not ok(state[key])]
+
+
+def _about_pieces(text: str, constraints: dict) -> bool:
+    if PIECE_WORDS.search(text) or PIECE_TOPIC_WORDS.search(text):
+        return True
+    topic = constraints.get("topic")
+    if isinstance(topic, str) and PIECE_TOPIC_WORDS.search(topic):
+        return True
+    names = constraints.get("sub_categories")
+    return isinstance(names, list) and any(isinstance(n, str) and n.strip().casefold() in PIECE_SUB_CATEGORIES for n in names)
 
 
 def planner(state: dict, deps) -> StepResult:
@@ -69,9 +83,9 @@ def planner(state: dict, deps) -> StepResult:
     if child:
         fields += AGE_FIELDS
         criteria += ["minimum age", "small-parts warning"]
-    if PIECE_WORDS.search(text) or constraints.get("topic") in PIECE_TOPICS:
+    if _about_pieces(text, constraints):
         fields += PIECE_FIELDS
-        criteria.append("price per piece")
+        criteria += ["piece count", "price per piece"]
     if "web" in sources:
         criteria.append("availability")
 
