@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import re
 
+from voice_aisle_agent.agent.guardrails.age_safety import UNDER_3, apply_age_policy
 from voice_aisle_agent.agent.runtime import StepResult, timed_tool_call
 
 
@@ -50,6 +51,7 @@ def reconcile(private_results: list, live_results: list) -> list:
     return out
 
 
+UNDER_3_FLAG_AGE = 2.0   # child_under_3 with no stated age: the router's convention for "under 3" (N - 1)
 TOOL_TOP_K = 10          # asked of rag.search: some products may be dropped after the search
 MAX_PRIVATE = 3          # kept for the answerer (it shows at most three rows)
 
@@ -91,12 +93,48 @@ def _query(state: dict, constraints: dict, *, with_brand: bool = True) -> str:
     return " ".join(p for p in parts if p)
 
 
-def _filters(constraints: dict) -> dict:
-    filters = {k: constraints[k] for k in ("max_price", "min_price", "child_age_years") if constraints.get(k) is not None}
+def _filters(constraints: dict, age_plan: dict) -> dict:
+    filters = {k: constraints[k] for k in ("max_price", "min_price") if constraints.get(k) is not None}
+    if age_plan["child_age_years"] is not None:
+        filters["child_age_years"] = age_plan["child_age_years"]      # the stated age, or 2 for the child_under_3 flag alone
+    if age_plan["exclude_unknown_age"]:
+        filters["exclude_unknown_age"] = True
     sub_categories = _clean_list(constraints.get("sub_categories"))
     if sub_categories:
         filters["sub_categories"] = sub_categories            # already mapped to the ten names by the router
     return filters
+
+
+def _age_plan(state: dict, constraints: dict) -> dict:
+    """What the age policy needs from the flags and the constraints (docs/safety.md, B7).
+
+    A child flag or a stated age turns the policy on. A known age is used as it is. A `child_under_3` flag with no age uses
+    UNDER_3_FLAG_AGE. A child under 3 also asks the tool to leave out products with an unknown age. `for_child` with no age sends
+    nothing extra; the policy then only drops collector products (13+) and warns about unknown age and small parts.
+    """
+    flags = state.get("safety_flags")
+    flags = {f for f in flags if isinstance(f, str)} if isinstance(flags, list) else set()
+    age = constraints.get("child_age_years")
+    age = float(age) if isinstance(age, (int, float)) and not isinstance(age, bool) else None
+    under_3_flag = "child_under_3" in flags
+    for_child = bool(flags & {"for_child", "child_under_3"}) or age is not None
+    if age is None and under_3_flag:
+        age = UNDER_3_FLAG_AGE
+    return {"applied": for_child, "child_age_years": age, "for_child": for_child,
+            "exclude_unknown_age": age is not None and age < UNDER_3}
+
+
+def _apply_age_policy(private: list, plan: dict) -> tuple[list, dict]:
+    """The entries the policy keeps (in order), and the part of the step output that says what it dropped."""
+    report = {**plan, "excluded_doc_ids": [], "excluded_count": 0, "excluded_reasons": {}}
+    if not plan["applied"] or not private:
+        return private, report
+    result = apply_age_policy([entry["product"] for entry in private], plan["child_age_years"], plan["for_child"])
+    excluded = {item.product["doc_id"]: item.assessment.reasons for item in result.excluded}
+    kept = [entry for entry in private if entry["product"]["doc_id"] not in excluded]
+    report.update(excluded_doc_ids=[e["product"]["doc_id"] for e in private if e["product"]["doc_id"] in excluded],
+                  excluded_count=len(excluded), excluded_reasons=excluded)
+    return kept, report
 
 
 # Which product field serves each comparison criterion of the plan. "source" is always served (the retriever names the source).
@@ -176,7 +214,9 @@ def retriever(state: dict, deps) -> StepResult:
 
     brand = _clean(constraints.get("brand"))
     query = _query(state, constraints)
-    request = {"query": query, "top_k": TOOL_TOP_K, "filters": _filters(constraints)}
+    age_plan = _age_plan(state, constraints)
+    request = {"query": query, "top_k": TOOL_TOP_K, "filters": _filters(constraints, age_plan)}
+    age_report = {**age_plan, "excluded_doc_ids": [], "excluded_count": 0, "excluded_reasons": {}}
     response, record = timed_tool_call("rag.search", deps.rag_search, request, "doc_id")
     tool_calls.append(record)
     brand_dropped = False
@@ -191,6 +231,7 @@ def retriever(state: dict, deps) -> StepResult:
     else:
         private, notes = _usable("rag.search", response["results"], _private_problem)
         errors.extend(notes)
+        private, age_report = _apply_age_policy(private, age_plan)      # excluded products never reach the answerer
         private = private[:MAX_PRIVATE]
 
     if "web" in sources and private:
@@ -212,5 +253,5 @@ def retriever(state: dict, deps) -> StepResult:
         updates={"private_results": private, "live_results": live, "reconciled": reconciled},
         summary=summary, tool_calls=tool_calls, errors=errors,
         output={"reconciled": reconciled, "query": request["query"], "top_k": TOOL_TOP_K, "brand_dropped": brand_dropped,
-                "plan_coverage": _coverage(state.get("plan"), private, live)},
+                "age_policy": age_report, "plan_coverage": _coverage(state.get("plan"), private, live)},
     )
