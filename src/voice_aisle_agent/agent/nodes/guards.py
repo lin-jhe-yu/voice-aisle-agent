@@ -10,13 +10,34 @@ def _scan(deps, direction: str, text: str) -> dict:
     return dict(DISABLED) if deps.guard is None else deps.guard(direction, text)
 
 
+def _input_decision(deps, text: str) -> tuple[dict, list]:
+    """The input decision and the errors. Only the exact upper-case "ALLOW" passes; everything else is a BLOCK.
+
+    No case folding and no trimming: "allow", "MASK", "REVIEW", None, a non-string, a reply that is not an object, and
+    an exception from the guard all block (a guard that raises fails closed). A real BLOCK keeps its own reasons.
+    """
+    try:
+        decision = _scan(deps, "input", text)
+    except Exception as exc:                       # a scanner that breaks must not let the input through, nor crash the turn
+        message = f"{type(exc).__name__}: {exc}"
+        return {"action": "BLOCK", "reasons": [f"Guard failed: treated as BLOCK ({message})"]}, [f"guard_in failed: {message}"]
+    action = decision.get("action") if isinstance(decision, dict) else None
+    reasons = [r for r in decision.get("reasons", []) if isinstance(r, str)] if isinstance(decision, dict) and isinstance(decision.get("reasons"), list) else []
+    if action == "ALLOW":
+        return {"action": "ALLOW", "reasons": reasons}, []
+    if action == "BLOCK":
+        return {"action": "BLOCK", "reasons": reasons}, []
+    shown = repr(action) if isinstance(decision, dict) else f"a reply of type {type(decision).__name__}"
+    return {"action": "BLOCK", "reasons": reasons + [f"Guard returned {shown}: only the exact value ALLOW passes, treated as BLOCK"]}, []
+
+
 def guard_in(state: dict, deps) -> StepResult:
-    decision = _scan(deps, "input", state["user_text"])
+    decision, errors = _input_decision(deps, state["user_text"])
     blocked = decision["action"] == "BLOCK"
     return StepResult(
         updates={"guard_in": decision},
         summary="Input scan: blocked" if blocked else "Input scan: allowed",
-        guard=decision,
+        guard=decision, errors=errors,
     )
 
 
