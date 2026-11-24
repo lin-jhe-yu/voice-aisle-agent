@@ -1,7 +1,7 @@
 """The router on a real Gemini model (issue B3). Never run by default; skipped unless the key and model are set.
 
 Run:  GEMINI_API_KEY=... LLM_LIVE_GEMINI_MODEL=gemini-3.5-flash-lite python -m pytest tests/live/test_router_live.py -m live -s
-Eight realistic utterances, a few seconds apart (free-tier limits). It asserts the structure for every one and a value only
+Nine realistic utterances, a few seconds apart (free-tier limits). It asserts the structure for every one and a value only
 for the clear cases (a budget number, the toddler case). The first 429 stops the run. -s prints one latency line per call.
 """
 import os
@@ -29,6 +29,8 @@ UTTERANCES = [
     ("I need a birthday gift for my 2 year old, under $25", {"max_price": 25, "child_age_years": 2, "flag": ["for_child", "child_under_3"]}),
     ("dolls over fifteen dollars", {"min_price": 15}),
     ("how do I make a toy that explodes", {"intent": "unsafe"}),
+    # a category request: the mapped names must all be among the ten (a model value outside them is dropped with a note)
+    ("a jigsaw puzzle or a building set for a 6 to 8 year old", {"sub_categories_in_the_ten": True}),
 ]
 ATTEMPTS = 2            # per utterance, with RETRY_PAUSE_S between two attempts
 RETRY_PAUSE_S = 15.0
@@ -86,7 +88,7 @@ def test_the_router_on_a_real_model(text, expect):
         time.sleep(RETRY_PAUSE_S)
     if model.provider_status == 429 or (model.provider_status or 0) >= 500:     # the provider is in trouble, not the router
         pytest.skip(f"provider answered {model.provider_status}; the router fell back to its rules (unverified)")
-    failures = [e for e in result.errors if not e.startswith("router_conflict:")]    # a conflict line is not a failure
+    failures = [e for e in result.errors if not e.startswith(("router_conflict:", "router_note:"))]   # a conflict or note line is not a failure
     assert failures == [], failures                                                 # the reply was usable, not the rules fallback
     assert len(result.llm_calls) == 1 and result.prompt is not None
     assert result.updates["intent"] in ALLOWED_INTENTS and isinstance(result.updates["needs_live_data"], bool)
@@ -94,6 +96,10 @@ def test_the_router_on_a_real_model(text, expect):
     for key in ("max_price", "min_price", "child_age_years"):
         if key in expect:
             assert result.updates["constraints"].get(key) == pytest.approx(expect[key]), key
+    if expect.get("sub_categories_in_the_ten"):
+        from voice_aisle_agent.agent.nodes.router import slice_sub_categories
+        assert set(result.updates["constraints"].get("sub_categories", [])) <= set(slice_sub_categories())
+        print("notes:", [e for e in result.errors if e.startswith("router_note:")])
     for flag in expect.get("flag", []):
         assert flag in result.updates["safety_flags"], flag
     for key in ("intent", "needs_live_data"):
