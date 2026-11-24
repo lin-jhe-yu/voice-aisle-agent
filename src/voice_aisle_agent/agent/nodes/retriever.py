@@ -46,6 +46,51 @@ def reconcile(private_results: list, live_results: list) -> list:
     return out
 
 
+def _is_text(value) -> bool:
+    return isinstance(value, str) and bool(value.strip())
+
+
+def _private_problem(entry) -> str | None:
+    """Why a rag.search entry cannot be used (the answerer reads doc_id, score, and the product's doc_id and title)."""
+    if not isinstance(entry, dict):
+        return "not an object"
+    if not _is_text(entry.get("doc_id")):
+        return "no doc_id"
+    if not isinstance(entry.get("score"), (int, float)) or isinstance(entry["score"], bool):
+        return "no score"
+    product = entry.get("product")
+    if not isinstance(product, dict):
+        return "no product"
+    if not _is_text(product.get("title")) or not _is_text(product.get("doc_id")):
+        return "the product has no title or doc_id"
+    return None
+
+
+def _live_problem(entry) -> str | None:
+    """Why a web.search entry cannot be used. A null price or availability is fine; a price that is not a number is not."""
+    if not isinstance(entry, dict):
+        return "not an object"
+    for key in ("title", "url", "retrieved_at"):
+        if not _is_text(entry.get(key)):
+            return f"no {key}"
+    price = entry.get("price")
+    if price is not None and (not isinstance(price, (int, float)) or isinstance(price, bool)):
+        return "price is not a number"
+    return None
+
+
+def _usable(tool: str, entries: list, problem) -> tuple[list, list]:
+    """The entries that pass `problem`, and one note per entry that was skipped (numbered from 1)."""
+    kept, notes = [], []
+    for number, entry in enumerate(entries, start=1):
+        why = problem(entry)
+        if why:
+            notes.append(f"retriever: skipped {tool} result {number}: {why}")
+        else:
+            kept.append(entry)
+    return kept, notes
+
+
 def retriever(state: dict, deps) -> StepResult:
     constraints = state.get("constraints", {})
     sources = state.get("plan", {}).get("sources", ["rag"])
@@ -58,7 +103,8 @@ def retriever(state: dict, deps) -> StepResult:
     if response is None:
         errors.append(f"rag.search failed: {record['error']}")
     else:
-        private = response["results"]
+        private, notes = _usable("rag.search", response["results"], _private_problem)
+        errors.extend(notes)
 
     if "web" in sources and private:
         top = private[0]["product"]["title"]
@@ -68,12 +114,13 @@ def retriever(state: dict, deps) -> StepResult:
         if web_response is None:
             errors.append(f"web.search failed: {web_record['error']}")
         else:
-            live = web_response["results"]
+            live, notes = _usable("web.search", web_response["results"], _live_problem)
+            errors.extend(notes)
 
     reconciled = reconcile(private, live)
     conflicts = sum(1 for r in reconciled if r["conflict"])
     summary = f"{len(private)} private matches" + (f"; {len(live)} live results" if "web" in sources else "") \
-        + (f"; {conflicts} price conflict(s)" if conflicts else "") + (" (a tool failed)" if errors else "")
+        + (f"; {conflicts} price conflict(s)" if conflicts else "") + (" (a tool failed or a result was skipped)" if errors else "")
     return StepResult(
         updates={"private_results": private, "live_results": live, "reconciled": reconciled},
         summary=summary, output={"reconciled": reconciled}, tool_calls=tool_calls, errors=errors,
