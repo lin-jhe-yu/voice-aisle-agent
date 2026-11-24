@@ -34,8 +34,6 @@ flowchart LR
 6. **TTS** speaks a summary of about 15 seconds. The UI shows the details.
 7. **ProofAgent** evaluates the end-to-end agent for task success, grounding, tool use, safety, and response quality.
 
-**Where the tool log is.** Every tool call the agent makes is also written by the MCP server as one JSON line (request, response, UTC time, latency, source, error) to `$LOG_DIR/mcp_tool_calls.jsonl`, which is `logs/mcp_tool_calls.jsonl` by default. The folder is git-ignored, so the log stays on the machine that ran the server. To read it during the demo, run `tail -n 3 logs/mcp_tool_calls.jsonl | python -m json.tool --json-lines` (or open the file in an editor). The trace shown in the UI keeps only a summary of each call (time, result count, request id, result ids), and the request id ties a trace entry to its line in this log. This is how we meet the rule to log every tool call (request, response, timestamp, source).
-
 ## Results
 
 Filled in after evaluation. No estimated numbers are shown here.
