@@ -77,9 +77,14 @@ def test_an_intent_that_skips_retrieval_gets_no_sources(intent):
 
 
 # ---- the comparison criteria and fields ---------------------------------------------------------------
-def test_the_base_criteria_are_price_rating_and_brand():
+BASE = ["price", "recommended age", "brand", "source", "citation"]      # CLAUDE.md: price, recommended age, piece count,
+#                                                                        price per piece, brand, source, citation (the two piece
+#                                                                        criteria are added only for a request about pieces)
+
+
+def test_the_base_criteria_follow_the_comparison_table_of_claude_md():
     _, plan = plan_for()
-    assert plan["comparison_criteria"][:3] == ["price", "rating", "brand"]
+    assert plan["comparison_criteria"] == BASE
     assert "minimum age" not in plan["comparison_criteria"] and "min_age_years" not in plan["retrieval_fields"]
 
 
@@ -106,9 +111,19 @@ def test_price_per_piece_only_when_the_request_is_about_pieces(text, expected):
     assert ({"piece_count", "price_per_piece"} <= set(plan["retrieval_fields"])) is expected
 
 
-def test_the_topic_can_make_it_a_pieces_request_too():
-    _, plan = plan_for("something fun", constraints={"topic": "jigsaw puzzle"})
-    assert "price per piece" in plan["comparison_criteria"]
+# ---- no rating anywhere: the catalog has none (0 of 3,765) and web.search has no rating field -----------
+RATING_SWEEP_TEXTS = ["a puzzle under $20", "is it in stock right now", "a gift for my 2 year old", "which has the best rating",
+                      "top rated toys", "a 500 piece jigsaw", "compare these two by customer reviews", "hello"]
+
+
+@pytest.mark.parametrize("text", RATING_SWEEP_TEXTS)
+@pytest.mark.parametrize("extra", [{}, {"needs_live_data": True}, {"safety_flags": ["for_child", "child_under_3"]},
+                                   {"intent": "comparison"}, {"intent": "availability_check", "needs_live_data": True},
+                                   {"constraints": {"sub_categories": ["Puzzles"]}}, {"constraints": None}, {"safety_flags": None}])
+def test_no_plan_ever_contains_a_rating(text, extra):
+    _, plan = plan_for(text, **extra)
+    assert "rating" not in plan["comparison_criteria"] and "rating" not in plan["retrieval_fields"]
+    assert "rating" not in " ".join(plan["comparison_criteria"] + plan["retrieval_fields"]).lower()
 
 
 # ---- never crash ------------------------------------------------------------------------------------
@@ -126,7 +141,7 @@ def test_a_wrong_type_gives_the_default_private_only_plan_and_says_the_input_was
     result, plan = plan_for(**{key: value}, text="is it in stock right now") if key != "user_text" else plan_for(**{"user_text": value})
     assert set(plan) == PLAN_KEYS and plan["sources"] == ["rag"]
     assert "unusable" in plan["reason"].lower() and key in plan["reason"]
-    assert result.summary == plan["reason"] and plan["comparison_criteria"][:3] == ["price", "rating", "brand"]
+    assert result.summary == plan["reason"] and plan["comparison_criteria"] == BASE
 
 
 def test_a_state_with_missing_keys_still_gets_a_plan():

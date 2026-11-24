@@ -26,7 +26,10 @@ CHILD_FLAGS = {"for_child", "child_under_3"}
 BASE_FIELDS = ["doc_id", "title", "price", "sub_category", "brand"]
 AGE_FIELDS = ["min_age_years", "features_text"]
 PIECE_FIELDS = ["piece_count", "price_per_piece"]
-BASE_CRITERIA = ["price", "rating", "brand"]
+# The comparison table of CLAUDE.md: price, recommended age, piece count, price per piece, brand, source, citation. The two piece
+# criteria are added for a request about pieces. There is no rating: the catalog has none (0 of 3,765 products) and web.search
+# has no rating field, so the answerer lists "rating" under missing_info and the plan never promises it.
+BASE_CRITERIA = ["price", "recommended age", "brand", "source", "citation"]
 
 
 def _unusable(state: dict) -> list[str]:
