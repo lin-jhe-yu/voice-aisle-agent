@@ -61,9 +61,10 @@ def timed_tool_call(tool: str, call: Callable[[dict], dict], arguments: dict, id
 
     A reply that is not an object with a `results` list counts as a failure too: status "error", no response. Entries
     inside `results` are not checked here (the node skips the ones it cannot use); `result_ids` lists the string ids
-    of the entries that have one, so an odd entry never raises.
+    of the entries that have one, so an odd entry never raises. `called_at` is the UTC time the call started, `result_count`
+    the number of entries returned (0 on an error), `request_id` the reply's own string or None (docs/contracts/trace.schema.json).
     """
-    t0 = time.perf_counter()
+    called_at, t0 = utc_now(), time.perf_counter()
     try:
         response = call(arguments)
         problem = _reply_problem(response)
@@ -81,5 +82,8 @@ def timed_tool_call(tool: str, call: Callable[[dict], dict], arguments: dict, id
         "latency_ms": int((time.perf_counter() - t0) * 1000),
         "result_ids": [e[id_key] for e in (response or {}).get("results", []) if isinstance(e, dict) and isinstance(e.get(id_key), str)],
         "error": error,
+        "called_at": called_at,
+        "result_count": len(response["results"]) if response is not None else 0,       # 0 on an error; counts entries without an id too
+        "request_id": response.get("request_id") if response is not None and isinstance(response.get("request_id"), str) else None,
     }
     return response, record

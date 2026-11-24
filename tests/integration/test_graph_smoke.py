@@ -166,7 +166,7 @@ class _Reply:
 
     def to_trace(self):
         return {"provider": "fake", "model_id": "fake-model", "input_tokens": 40, "output_tokens": 12, "thinking_tokens": 0,
-                "latency_ms": 5, "attempts": 1, "finish_reason": "stop"}
+                "latency_ms": 5, "attempts": 1, "finish_reason": "stop", "outcome": "ok"}
 
 
 class _ScriptedLLM:

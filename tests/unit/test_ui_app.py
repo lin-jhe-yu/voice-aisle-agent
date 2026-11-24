@@ -1,4 +1,5 @@
 """Tests for the A11 Streamlit skeleton: trace helpers, and one smoke run of the page per fixture."""
+import fnmatch
 import json
 from html import escape
 from pathlib import Path
@@ -280,3 +281,12 @@ def test_page_shows_the_blocked_turn(blocked):
     assert "No products: the request was blocked." in html
     assert '<div class="va-section">Comparison</div>' not in html
     assert "va-dot-refusal" in html
+
+
+def test_list_trace_files_never_returns_the_failed_model_call_fixture():
+    """fixtures/agent_turn_model_failed.json has a failed model call without token counts. The UI sums tokens with direct
+    key access until its follow-up lands, so the picker (glob *trace*.json) must never offer it. A rename that makes the
+    name match would break test_page_renders_without_errors for that file; this test fails first and says why."""
+    assert (ROOT / "fixtures" / "agent_turn_model_failed.json").exists()
+    assert "agent_turn_model_failed.json" not in {f.name for f in app.list_trace_files()}
+    assert not fnmatch.fnmatch("agent_turn_model_failed.json", "*trace*.json")

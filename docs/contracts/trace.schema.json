@@ -169,7 +169,10 @@
                 "cached",
                 "latency_ms",
                 "result_ids",
-                "error"
+                "error",
+                "called_at",
+                "result_count",
+                "request_id"
               ],
               "properties": {
                 "tool": {
@@ -206,6 +209,23 @@
                     "string",
                     "null"
                   ]
+                },
+                "called_at": {
+                  "type": "string",
+                  "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}Z$",
+                  "description": "UTC time the agent sent the call, YYYY-MM-DDTHH:MM:SSZ (the format of started_at)."
+                },
+                "result_count": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "description": "How many entries the tool returned in results, including entries a node skipped because a field was missing (result_ids lists only entries that have an id). 0 when status is error."
+                },
+                "request_id": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "description": "The request_id of the tool response. Both tools answer with one, so it is null only when status is error (or a reply had none)."
                 }
               }
             }
@@ -258,19 +278,16 @@
           },
           "llm_calls": {
             "type": "array",
-            "description": "One record per model call made by this step (empty when the step makes none). Filled from LLMResponse.to_trace() of the LLM layer (issue A9).",
+            "description": "One record per model call made by this step (empty when the step makes none). An ok call is filled from LLMResponse.to_trace() of the LLM layer (issue A9). A call that failed is recorded too, with outcome \"error\" (issue #83), so a step that has a prompt always has at least one entry.",
             "items": {
               "type": "object",
               "additionalProperties": false,
               "required": [
                 "provider",
                 "model_id",
-                "input_tokens",
-                "output_tokens",
-                "thinking_tokens",
                 "latency_ms",
                 "attempts",
-                "finish_reason"
+                "outcome"
               ],
               "properties": {
                 "provider": {
@@ -279,11 +296,12 @@
                 "model_id": {
                   "type": "string",
                   "minLength": 1,
-                  "description": "The model id the provider actually answered with."
+                  "description": "The model that answered; for a failed call, the model requested."
                 },
                 "input_tokens": {
                   "type": "integer",
-                  "minimum": 0
+                  "minimum": 0,
+                  "description": "Required on an ok call. On a failed call present only if a response came back (for example a StructuredOutputError), together with output_tokens and thinking_tokens (all three or none)."
                 },
                 "output_tokens": {
                   "type": "integer",
@@ -305,7 +323,108 @@
                   "description": "1 means no retry."
                 },
                 "finish_reason": {
-                  "type": "string"
+                  "type": "string",
+                  "description": "Required on an ok call; optional on a failed call."
+                },
+                "outcome": {
+                  "enum": [
+                    "ok",
+                    "error"
+                  ],
+                  "description": "\"ok\": the model answered. \"error\": the call failed for good (retries used up, a deadline, or an unusable reply); see error_type."
+                },
+                "error_type": {
+                  "type": "string",
+                  "minLength": 1,
+                  "description": "Failed call only: the exception class name, for example LLMCallError or StructuredOutputError."
+                },
+                "http_status": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ],
+                  "description": "Failed call only: the HTTP status of the failure. null when there was no HTTP response (a deadline expiry, an unusable reply after an answer, or an exception that is not an HTTP failure)."
+                },
+                "last_http_status": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ],
+                  "description": "Failed call only: the last provider status seen before a deadline expiry (LLMCallError.last_status), or null."
+                }
+              },
+              "if": {
+                "required": [
+                  "outcome"
+                ],
+                "properties": {
+                  "outcome": {
+                    "const": "error"
+                  }
+                }
+              },
+              "then": {
+                "required": [
+                  "error_type",
+                  "http_status",
+                  "last_http_status"
+                ],
+                "oneOf": [
+                  {
+                    "required": [
+                      "input_tokens",
+                      "output_tokens",
+                      "thinking_tokens"
+                    ]
+                  },
+                  {
+                    "not": {
+                      "anyOf": [
+                        {
+                          "required": [
+                            "input_tokens"
+                          ]
+                        },
+                        {
+                          "required": [
+                            "output_tokens"
+                          ]
+                        },
+                        {
+                          "required": [
+                            "thinking_tokens"
+                          ]
+                        }
+                      ]
+                    }
+                  }
+                ]
+              },
+              "else": {
+                "required": [
+                  "input_tokens",
+                  "output_tokens",
+                  "thinking_tokens",
+                  "finish_reason"
+                ],
+                "not": {
+                  "anyOf": [
+                    {
+                      "required": [
+                        "error_type"
+                      ]
+                    },
+                    {
+                      "required": [
+                        "http_status"
+                      ]
+                    },
+                    {
+                      "required": [
+                        "last_http_status"
+                      ]
+                    }
+                  ]
                 }
               }
             }
