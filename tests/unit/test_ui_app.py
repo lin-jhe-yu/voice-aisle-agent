@@ -1,4 +1,4 @@
-"""Tests for the A11 Streamlit skeleton: trace helpers, and one smoke run of the page per fixture."""
+"""Tests for the Streamlit page (A11, B11): trace helpers, one replay of each fixture, and the live page."""
 import json
 from html import escape
 from pathlib import Path
@@ -248,9 +248,24 @@ def test_source_chips_link_only_web_urls():
 # --- page smoke test -----------------------------------------------------------
 
 
+@pytest.fixture(autouse=True)
+def offline_live_backend(monkeypatch, tmp_path):
+    """The page starts in live mode: keep it on the fixture tools, rules only, and temp folders."""
+    from voice_aisle_agent.ui import live
+
+    monkeypatch.delenv("LLM_PROVIDER", raising=False)
+    monkeypatch.setenv("LOG_DIR", str(tmp_path / "logs"))
+    monkeypatch.setattr(live, "_start_mcp_tools", lambda: (None, None))
+    st = pytest.importorskip("streamlit")
+    st.cache_resource.clear()
+    yield
+    st.cache_resource.clear()
+
+
 def _render_page(trace_name):
     testing = pytest.importorskip("streamlit.testing.v1")
     at = testing.AppTest.from_file(str(APP_FILE), default_timeout=30).run()
+    at.radio[0].set_value(app.MODE_REPLAY).run()
     at.selectbox[0].select(ROOT / "fixtures" / trace_name).run()
     assert not at.exception, at.exception
     return at, "".join(element.proto.body for element in at.get("html"))
