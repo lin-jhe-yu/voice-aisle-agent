@@ -18,6 +18,7 @@ from __future__ import annotations
 import re
 
 from voice_aisle_agent.agent.guardrails.age_safety import CLAIM_PATTERNS, WARN, apply_age_policy, assess, effective_min_age, violations
+from voice_aisle_agent.agent.nodes.answerer_model import ModelOutcome, ask_model
 from voice_aisle_agent.agent.nodes.retriever import _age_plan    # the same flags-to-age rule the retriever used
 from voice_aisle_agent.agent.runtime import StepResult
 from voice_aisle_agent.data.extractors import price_per_piece
@@ -93,8 +94,11 @@ def _policy_ages(private_results: list | None) -> dict:
     return ages
 
 
-def _table_text(rows: list, notes: dict | None = None, private_results: list | None = None) -> str:
+def _table_text(rows: list, notes: dict | None = None, private_results: list | None = None, highlights: dict | None = None) -> str:
     """A header, one line per product (its own sentence), and the ratings sentence. `notes` maps a doc_id to the cautions for it.
+
+    `highlights` maps a doc_id to the model's one-sentence highlight (B6); it goes on the product's line after the price and
+    before the cautions, so the claim check matches it to that product.
 
     The line prints the age the policy used, not the table row's specification age. Without the retrieved products it falls back
     to the row's own value.
@@ -106,6 +110,9 @@ def _table_text(rows: list, notes: dict | None = None, private_results: list | N
         shown = policy_ages[r["doc_id"]] if r.get("doc_id") in policy_ages else r["min_age_years"]
         age = f"recommended age {_age_text(shown)} and up" if shown is not None else "recommended age not stated"
         line = f"- {r['title']}: {age}, {price}."
+        highlight = (highlights or {}).get(r.get("doc_id"))
+        if highlight:
+            line = f"{line} {highlight}"
         note = (notes or {}).get(r.get("doc_id"))
         lines.append(f"{line} {note}" if note else line)
     header = f"Here are {len(rows)} option{'s' if len(rows) != 1 else ''}:"
@@ -293,6 +300,7 @@ def answerer(state: dict, deps) -> StepResult:
         answer = _answer(text, flags + ([flag] if flag not in flags else []))
         return StepResult(updates={"draft_answer": answer}, summary="Decline: no retrieval, no recommendation", output={"draft_chars": len(text)})
 
+    llm_calls, prompt, errors = [], None, []
     rows, citations, left_out = _build_rows(state, constraints)
     safety_left_out = _left_out_for_safety(state)
     notes, row_flags = _policy_notes(state)
@@ -305,7 +313,8 @@ def answerer(state: dict, deps) -> StepResult:
             answer = _answer(NO_MATCH, flags)
             summary = "No match: say so, do not guess"
     else:
-        text = _table_text(rows, notes, state.get("private_results", []))
+        model = ask_model(state, rows, deps) if state.get("revisions", 0) < 1 else ModelOutcome()   # a revision never calls the model again
+        text = _table_text(rows, notes, state.get("private_results", []), model.highlights)
         if left_out:
             text += f"\n{left_out} option{' was' if left_out == 1 else 's were'} left out because the current price is outside your budget."
         if safety_left_out:
@@ -315,11 +324,13 @@ def answerer(state: dict, deps) -> StepResult:
             for flag in row_flags.get(row["doc_id"], []):
                 if flag not in shown:
                     shown.append(flag)
-        answer = _answer(text, shown, rows, citations, spoken=_spoken(rows, constraints.get("max_price")), missing=["rating"])
-        summary = f"Draft recommendation with a {len(rows)}-row comparison table"
+        answer = _answer(text, shown, rows, citations, spoken=model.spoken or _spoken(rows, constraints.get("max_price")), missing=["rating"])
+        summary = f"Draft recommendation with a {len(rows)}-row comparison table" + (" and a model highlight on each line" if model.highlights else "")
+        llm_calls, prompt, errors = model.llm_calls, model.prompt, model.errors
     report = state.get("critic_report")
     if state.get("revisions", 0) >= 1 and report and report.get("issues"):
         answer = repair_answer(answer, state.get("private_results", []), state.get("live_results", []), max_price=constraints.get("max_price"), notes=notes,
                                age_plan=age_plan_for(state))
         summary += " (repaired after the critic's issues)"
-    return StepResult(updates={"draft_answer": answer}, summary=summary, output={"draft_chars": len(answer["text"])})
+    return StepResult(updates={"draft_answer": answer}, summary=summary, output={"draft_chars": len(answer["text"])},
+                      llm_calls=llm_calls, prompt=prompt, errors=errors)
