@@ -104,9 +104,34 @@ def _amounts(text: str) -> list[float]:
     return found
 
 
-def spoken_ok(spoken, rows: list, constraints: dict) -> bool:
-    """A model spoken summary is used only when it is short, claim-free, and every dollar amount in it is a table price or the budget."""
+def names_unlisted_product(spoken: str, rows: list, others: list) -> bool:
+    """True when the spoken summary names a product that is not a row of the table: a retrieved product left out of it, a product of an
+    earlier turn, or a capitalized name that no row's title or brand contains. The voice may name only what the table and its citations show."""
+    for other in others:
+        if re.search(rf"\b{re.escape(str(other.get('doc_id', '')).lower())}\b", spoken.lower()) and other.get("doc_id"):
+            return True
+        if other.get("title") and names_product(spoken, other["title"], other.get("brand")):
+            return True
+    row_words = {w for r in rows for w in _words(r["title"]) + _words(r.get("brand"))}
+    for sentence in SENTENCE_BREAK.split(spoken):
+        tokens = re.findall(r"[A-Za-z0-9][\w'-]*|&", sentence)
+        run: list[str] = []
+        for token in tokens[1:] + ["."]:                 # the first word of a sentence is capitalized anyway
+            if token[0].isupper() and token != "I":
+                run.append(token)
+                continue
+            if len(run) >= 2 and not all(w.lower() in row_words for w in run):
+                return True
+            run = []
+    return False
+
+
+def spoken_ok(spoken, rows: list, constraints: dict, others: list | None = None) -> bool:
+    """A model spoken summary is used only when it is short, claim-free, names only products of the table, and every dollar amount in it
+    is a table price or the budget."""
     if not isinstance(spoken, str) or not spoken.strip():
+        return False
+    if names_unlisted_product(spoken, rows, others or []):
         return False
     if len(spoken.split()) > MAX_SPOKEN_WORDS:
         return False
@@ -197,6 +222,17 @@ def check_highlights(state: dict, rows: list, highlights: dict) -> tuple[dict, l
     return kept, notes
 
 
+def _unshown_products(state: dict, rows: list) -> list:
+    """Products the voice must not name: retrieved but not in the table, and the ones the assistant listed in earlier turns."""
+    shown = {r["doc_id"] for r in rows}
+    others = [{"doc_id": r["doc_id"], "title": r["product"].get("title"), "brand": r["product"].get("brand")}
+              for r in state.get("private_results", []) if isinstance(r, dict) and isinstance(r.get("product"), dict) and r.get("doc_id") not in shown]
+    for message in state.get("messages") or []:
+        if isinstance(message, dict) and message.get("role") == "assistant" and isinstance(message.get("content"), str):
+            others += [{"title": m.group(1)} for m in re.finditer(r"^- (.+?):", message["content"], re.MULTILINE)]
+    return [o for o in others if not any(o.get("title") == r["title"] for r in rows)]
+
+
 def _messages(state: dict, system_text: str, rows: list) -> list:
     memory = state.get("memory_constraints") or {}
     history = [{"role": m["role"], "content": m["content"]} for m in (state.get("messages") or [])[-HISTORY_MESSAGES:]]
@@ -257,5 +293,5 @@ def ask_model(state: dict, rows: list, deps) -> ModelOutcome:
     if not highlights:
         return ModelOutcome(llm_calls=[call], prompt=trace_prompt, errors=notes + ["answerer: no highlight passed the checks; used the template"])
     spoken = parsed["spoken_summary"].strip()
-    return ModelOutcome(highlights=highlights, spoken=spoken if spoken_ok(spoken, rows, state.get("constraints") or {}) else None,
+    return ModelOutcome(highlights=highlights, spoken=spoken if spoken_ok(spoken, rows, state.get("constraints") or {}, _unshown_products(state, rows)) else None,
                         llm_calls=[call], prompt=trace_prompt, errors=notes)

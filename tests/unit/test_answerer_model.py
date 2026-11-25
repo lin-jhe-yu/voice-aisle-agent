@@ -603,3 +603,41 @@ def test_a_highlight_that_mentions_its_own_brand_or_its_own_title_words_is_kept(
 def test_one_shared_word_with_another_title_does_not_drop_a_highlight():
     result = run(Model(good(("l-1", "Wooden pattern play for stacking."))), MAPLE, LONG)
     assert "Wooden pattern play for stacking." in line_of(result.updates["draft_answer"], "Maple Blocks Set")
+
+
+# b. the spoken summary may name only products that are rows of this table
+def spoken_rows(spoken, *products, **extra):
+    return spoken_of(spoken, *products, **extra)
+
+
+def test_a_spoken_summary_naming_a_product_from_an_earlier_turn_is_replaced_by_the_template_one():
+    history = [{"role": "user", "content": "blocks please"},
+               {"role": "assistant", "content": "Here are 1 option:\n- Maple Blocks Set: recommended age 4 years and up, $19.99. Sturdy blocks.\nThe data has no customer ratings."}]
+    spoken = "My top pick is the Maple Blocks Set from before, great for your toddler."
+    assert spoken_of(spoken, B, messages=history) == template(B)["spoken_summary"]
+    plain = "My top pick is the Maple Blocks Set from before."
+    assert spoken_of(plain, B, messages=history) == template(B)["spoken_summary"]
+
+
+def test_a_spoken_summary_naming_a_retrieved_product_that_is_not_in_the_table_is_replaced_by_the_template_one():
+    extra = {"constraints": {"max_price": 20}}                  # the Pine Puzzle Box (24.50) is retrieved but left out of the table
+    assert spoken_of("I found blocks. The Pine Puzzle Box is another pick.", A, B, **extra) == template(A, B, **extra)["spoken_summary"]
+    assert spoken_of("I found blocks. Also see m-2 on screen.", A, B, **extra) == template(A, B, **extra)["spoken_summary"]
+
+
+def test_a_spoken_summary_naming_a_product_nobody_retrieved_is_replaced_by_the_template_one():
+    assert spoken_of("I found blocks. The Sparkle Robot Deluxe is also nice.", A, B) == template(A, B)["spoken_summary"]
+
+
+def test_a_spoken_summary_may_name_a_table_product_by_its_short_name_or_by_its_brand():
+    long_title = toy("l-2", "Melissa & Doug Wooden Pattern Blocks and Boards Classic Toy Educational Set for Kids Ages 4 and Up (30 Pieces)")
+    for spoken in ("My top pick is the Wooden Pattern Blocks. Details are on screen.", "I found Melissa & Doug pattern blocks and a Maple Blocks Set."):
+        assert spoken_of(spoken, A, long_title).startswith(spoken[:20])
+    assert spoken_of("My top pick is the Maple Blocks Set. Details are on screen.", A, B).startswith("My top pick is the Maple Blocks Set")
+
+
+def test_a_lowercase_name_of_an_unshown_or_earlier_product_is_caught_too():
+    extra = {"constraints": {"max_price": 20}}
+    assert spoken_of("I found blocks, and the pine puzzle box is another pick.", A, B, **extra) == template(A, B, **extra)["spoken_summary"]
+    history = [{"role": "assistant", "content": "Here are 1 option:\n- Cedar Stacking Cups: recommended age 1 year and up, $9.00."}]
+    assert spoken_of("I found blocks, much like the cedar stacking cups.", A, messages=history) == template(A)["spoken_summary"]
