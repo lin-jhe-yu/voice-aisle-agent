@@ -352,3 +352,171 @@ def test_each_example_output_matches_the_schema_and_obeys_the_rules(example):
 def test_a_role_with_no_model_means_the_template_with_no_error_and_no_call():
     result = answerer(state(A, B), Dependencies(rag_search=None, web_search=None, llm=lambda role: None))
     assert result.updates["draft_answer"] == template(A, B) and result.errors == [] and result.llm_calls == [] and result.prompt is None
+
+
+# ---- checks on the model's words (B6 commit 3) -------------------------------------------------------------------------
+from voice_aisle_agent.agent.conversation import Conversation  # noqa: E402
+from voice_aisle_agent.agent.fakes import FakeWebSearch  # noqa: E402
+from voice_aisle_agent.agent.nodes import answerer_model  # noqa: E402
+from voice_aisle_agent.agent.nodes.answerer import UNVERIFIED  # noqa: E402
+import tempfile  # noqa: E402
+
+NONTOXIC = toy("t-1", "Maple Blocks Set", features="Wooden blocks. Non-toxic paint.")
+PLAIN = toy("t-2", "Pine Blocks Box", features="A box of blocks.", price=24.5)
+
+
+def drops(result):
+    return [e for e in result.errors if e.startswith("answerer: dropped a highlight")]
+
+
+def live_state(availability, live_price=19.99, resolution="prices agree", conflict=False):
+    live = {"url": "https://shop.example.com/p/maple", "title": "Maple Blocks Set", "snippet": "x", "price": live_price, "availability": availability,
+            "source_domain": "shop.example.com", "retrieved_at": "2026-11-25T18:00:00Z"}
+    match = {"doc_id": "t-1", "live_url": live["url"], "live_price": live_price, "resolution": resolution, "conflict": conflict, "private_price": 19.99}
+    return {"live_results": [live], "reconciled": [match]}
+
+
+def line(result, title):
+    return line_of(result.updates["draft_answer"], title)
+
+
+def test_a_claim_about_the_wrong_product_is_dropped_and_the_right_product_keeps_its_claim():
+    result = run(Model(good(("t-1", "Wooden blocks with non-toxic paint."), ("t-2", "A non-toxic box of blocks."))), NONTOXIC, PLAIN)
+    assert "non-toxic" in line(result, "Maple Blocks Set") and "non-toxic" not in line(result, "Pine Blocks Box").lower()
+    assert len(drops(result)) == 1 and "t-2" in drops(result)[0]
+    assert line(result, "Pine Blocks Box") == line_of(template(NONTOXIC, PLAIN), "Pine Blocks Box")      # the neutral line is the template line
+
+
+def test_a_claim_the_product_text_does_not_make_is_dropped_even_for_the_only_product():
+    result = run(Model(good(("t-2", "Safe for toddlers and BPA-free."))), PLAIN)
+    assert result.updates["draft_answer"] == template(PLAIN)                      # the only highlight failed: the template answer
+
+
+def test_a_highlight_that_names_another_product_or_its_doc_id_is_dropped():
+    result = run(Model(good(("t-1", "Better than the Pine Blocks Box."), ("t-2", "Pairs well with t-1."))), NONTOXIC, PLAIN)
+    assert result.updates["draft_answer"] == template(NONTOXIC, PLAIN) and len(drops(result)) == 2
+
+
+@pytest.mark.parametrize("highlight", ["See https://evil.example/buy for more.", "Visit www.shop.example.com today.", "Order via shop.example.com/p/1."])
+def test_a_highlight_with_a_link_is_dropped(highlight):
+    assert run(Model(good(("t-1", highlight))), NONTOXIC, PLAIN).updates["draft_answer"] == template(NONTOXIC, PLAIN)
+
+
+def test_an_invented_citation_in_the_reply_changes_nothing():
+    reply = good(("t-1", "Wooden blocks."))
+    reply["citations"] = [{"type": "live", "url": "https://evil.example/x"}]
+    reply["items"][0]["citation"] = "https://evil.example/y"
+    answer = run(Model(reply), NONTOXIC, PLAIN).updates["draft_answer"]
+    assert answer["citations"] == template(NONTOXIC, PLAIN)["citations"] and "evil" not in json.dumps(answer)
+
+
+@pytest.mark.parametrize("highlight", ["Only $5 today.", "A bargain at 12 dollars.", "Costs ten dollars.", "Now $19.98 here.", "Two for $40.00.", "Just 7 bucks."])
+def test_an_invented_price_is_dropped(highlight):
+    assert run(Model(good(("t-1", highlight))), NONTOXIC, PLAIN).updates["draft_answer"] == template(NONTOXIC, PLAIN)
+
+
+def test_a_price_that_equals_the_row_price_is_kept():
+    result = run(Model(good(("t-1", "Wooden blocks at $19.99."))), NONTOXIC, PLAIN)
+    assert "Wooden blocks at $19.99." in line(result, "Maple Blocks Set") and drops(result) == []
+
+
+def test_a_dollar_amount_for_a_product_with_no_listed_price_is_dropped():
+    nameless = toy("t-3", "Plain Rattle", price=None, features="A rattle.")
+    result = run(Model(good(("t-3", "A rattle for $10."))), nameless, PLAIN)
+    assert "no listed price" in line(result, "Plain Rattle") and "$10" not in result.updates["draft_answer"]["text"] and len(drops(result)) == 1
+
+
+def test_a_null_live_price_stays_unknown_and_the_model_cannot_fill_it_in():
+    extra = live_state("unknown", live_price=None, resolution="live price unknown")
+    result = run(Model(good(("t-1", "Now $15 at the shop."))), NONTOXIC, PLAIN, **extra)
+    answer = result.updates["draft_answer"]
+    assert "$15" not in answer["text"] and answer["comparison_table"][0]["price"] == 19.99 and len(drops(result)) == 1
+
+
+def test_the_live_price_in_a_highlight_is_kept_only_when_it_is_the_price_the_table_shows():
+    extra = live_state("in_stock", live_price=18.0, resolution="report the live price, cite both", conflict=True)
+    kept = run(Model(good(("t-1", "Listed at $18.00 right now."))), NONTOXIC, PLAIN, **extra)
+    assert kept.updates["draft_answer"]["comparison_table"][0]["price"] == 18.0 and "Listed at $18.00 right now." in line(kept, "Maple Blocks Set")
+    old = run(Model(good(("t-1", "Listed at $19.99 in the catalog."))), NONTOXIC, PLAIN, **extra)    # the old private price is not shown any more
+    assert "$19.99" not in old.updates["draft_answer"]["text"] and len(drops(old)) == 1
+
+
+@pytest.mark.parametrize("highlight", ["In stock now.", "Available today.", "Ships tomorrow.", "Sold out, sadly.", "Out of stock.", "Fast delivery."])
+def test_a_stock_word_without_an_explicit_live_result_is_dropped(highlight):
+    assert run(Model(good(("t-1", highlight))), NONTOXIC, PLAIN).updates["draft_answer"] == template(NONTOXIC, PLAIN)
+
+
+@pytest.mark.parametrize("availability", ["unknown", None, "maybe"])
+def test_a_stock_word_with_an_unknown_live_availability_is_dropped(availability):
+    result = run(Model(good(("t-1", "In stock now."))), NONTOXIC, PLAIN, **live_state(availability))
+    assert result.updates["draft_answer"] == template(NONTOXIC, PLAIN, **live_state(availability))
+
+
+def test_a_stock_word_that_matches_an_explicit_live_result_is_kept_and_a_contradiction_is_dropped():
+    kept = run(Model(good(("t-1", "In stock at the shop."))), NONTOXIC, PLAIN, **live_state("in_stock"))
+    assert "In stock at the shop." in line(kept, "Maple Blocks Set")
+    out = run(Model(good(("t-1", "Sold out at the shop."))), NONTOXIC, PLAIN, **live_state("out_of_stock"))
+    assert "Sold out at the shop." in line(out, "Maple Blocks Set")
+    wrong = run(Model(good(("t-1", "In stock at the shop."))), NONTOXIC, PLAIN, **live_state("out_of_stock"))
+    assert "In stock" not in wrong.updates["draft_answer"]["text"]
+    wrong2 = run(Model(good(("t-1", "Out of stock."))), NONTOXIC, PLAIN, **live_state("in_stock"))
+    assert "Out of stock" not in wrong2.updates["draft_answer"]["text"]
+
+
+def test_a_live_result_that_was_not_cited_for_the_row_does_not_allow_a_stock_word():
+    extra = live_state("in_stock")
+    extra["reconciled"] = []
+    assert run(Model(good(("t-1", "In stock at the shop."))), NONTOXIC, PLAIN, **extra).updates["draft_answer"] == template(NONTOXIC, PLAIN, **extra)
+
+
+def test_a_spoken_summary_with_a_stock_word_is_replaced_by_the_template_one():
+    spoken = "The Maple Blocks Set is in stock right now."
+    assert spoken_for(spoken, A, B) == template(A, B)["spoken_summary"]
+
+
+def test_a_dropped_highlight_is_reported_in_the_errors_and_the_good_ones_stay():
+    result = run(Model(good(("t-1", "Wooden blocks."), ("t-2", "Only $5."))), NONTOXIC, PLAIN)
+    assert "Wooden blocks." in line(result, "Maple Blocks Set") and len(drops(result)) == 1 and "t-2" in drops(result)[0]
+    assert len(result.llm_calls) == 1
+
+
+# ---- the whole graph: the critic is still the last wall ------------------------------------------------------------------
+def graph_conversation(model, products):
+    path = tempfile.mkdtemp() + "/p.json"
+    json.dump(products, open(path, "w"))
+    deps = Dependencies(rag_search=FakeRagSearch(path), web_search=FakeWebSearch(), llm=lambda role: model if role == "answerer" else None)
+    return Conversation(deps)
+
+
+def test_through_the_graph_a_dropped_wrong_product_claim_never_reaches_the_user():
+    products = [{**toy("g-1", "Maple Blocks Toy", features="Wooden blocks toy. Non-toxic paint."), "sub_category": "Building Toys"},
+                {**toy("g-2", "Pine Toy Box", features="A toy box for blocks."), "sub_category": "Building Toys"}]
+    model = Model(good(("g-1", "Wooden blocks with non-toxic paint."), ("g-2", "A non-toxic toy box.")))
+    trace = graph_conversation(model, products).ask("a blocks toy for my 5 year old")
+    text = trace["answer"]["text"]
+    assert text.lower().count("non-toxic") == 1 and trace["answer"]["safety"]["flags"].count("ungrounded_after_revision") == 0
+    answerer_step = next(s for s in trace["steps"] if s["node"] == "answerer")
+    assert len(answerer_step["llm_calls"]) == 1 and answerer_step["prompt"]["file"] == "prompts/answerer_critic.md"
+    assert any("dropped a highlight" in e for e in trace["errors"])
+    assert next(s for s in trace["steps"] if s["node"] == "critic")["output"] == {"grounded": True, "issues": []}
+
+
+def test_through_the_graph_the_critic_still_catches_a_bad_highlight_that_gets_past_the_code_check_and_the_revision_is_code_only(monkeypatch):
+    monkeypatch.setattr(answerer_model, "check_highlights", lambda state, rows, highlights: (highlights, []))      # the code check is gone
+    products = [{**toy("g-1", "Maple Blocks Toy", features="Wooden blocks toy. Non-toxic paint."), "sub_category": "Building Toys"},
+                {**toy("g-2", "Pine Toy Box", features="A toy box for blocks."), "sub_category": "Building Toys"}]
+    model = Model(good(("g-1", "Wooden blocks with non-toxic paint."), ("g-2", "A non-toxic toy box.")))
+    trace = graph_conversation(model, products).ask("a blocks toy for my 5 year old")
+    critics = [s for s in trace["steps"] if s["node"] == "critic"]
+    assert critics[0]["output"]["grounded"] is False and any("non-toxic" in i for i in critics[0]["output"]["issues"])   # the critic rejected it
+    answerers = [s for s in trace["steps"] if s["node"] == "answerer"]
+    assert len(answerers) == 2 and len(answerers[0]["llm_calls"]) == 1 and answerers[1]["llm_calls"] == [] and len(model.calls) == 1   # no second model call
+    assert "non-toxic" not in trace["answer"]["text"].lower() and critics[-1]["output"]["grounded"] is True
+
+
+def test_through_the_graph_an_ungrounded_product_in_the_reply_never_reaches_the_answer():
+    products = [{**toy("g-1", "Maple Blocks Toy"), "sub_category": "Building Toys"}]
+    model = Model(good(("g-1", "Wooden blocks."), ("ghost-1", "A product nobody retrieved.")))
+    trace = graph_conversation(model, products).ask("a blocks toy for my 5 year old")
+    assert "ghost" not in json.dumps(trace["answer"]) and [r["doc_id"] for r in trace["answer"]["comparison_table"]] == ["g-1"]
+    assert next(s for s in trace["steps"] if s["node"] == "critic")["output"]["grounded"] is True

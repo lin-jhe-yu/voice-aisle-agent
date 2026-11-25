@@ -12,7 +12,7 @@ import json
 import re
 from dataclasses import dataclass, field
 
-from voice_aisle_agent.agent.guardrails.age_safety import CLAIM_PATTERNS, effective_min_age
+from voice_aisle_agent.agent.guardrails.age_safety import CLAIM_PATTERNS, claim_problems, effective_min_age
 from voice_aisle_agent.agent.llm import LLMCallError
 from voice_aisle_agent.agent.prompts import load_prompt
 
@@ -36,6 +36,13 @@ SCHEMA = {
 
 SAFETY_WORDS = re.compile(r"\b(?:safe|safety|choking|hazards?|small\s+parts?|toxic|bpa|phthalates?|hypoallergenic|flame)\b", re.IGNORECASE)
 DOLLARS = re.compile(r"\$\s?(\d[\d,]*(?:\.\d+)?)|(\d[\d,]*(?:\.\d+)?)\s*(?:dollars?|bucks?|usd)\b", re.IGNORECASE)
+NUMBER_WORDS = ("zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|"
+                "twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundred|thousand")
+SPELLED_DOLLARS = re.compile(rf"\b(?:{NUMBER_WORDS})\b[\w\s-]{{0,30}}?\b(?:dollars?|bucks?)\b", re.IGNORECASE)     # cannot be checked: never allowed
+LINK = re.compile(r"https?://|\bwww\.|\b[\w-]+\.(?:com|org|net|io|co|shop|store)\b", re.IGNORECASE)
+NEGATIVE_STOCK = re.compile(r"\b(?:out of stock|sold out|unavailable|not available|not in stock|back ?ordered)\b", re.IGNORECASE)
+POSITIVE_STOCK = re.compile(r"\b(?:in[- ]stock|available|ships?|shipped|delivers?|delivered)\b", re.IGNORECASE)
+STOCK_WORDS = re.compile(rf"{NEGATIVE_STOCK.pattern}|{POSITIVE_STOCK.pattern}|\b(?:availability|shipping|delivery|pre-?order)\b", re.IGNORECASE)
 SENTENCE_BREAK = re.compile(r"(?<=[.!?])\s+(?=[A-Z0-9\"'])")
 
 
@@ -95,9 +102,59 @@ def spoken_ok(spoken, rows: list, constraints: dict) -> bool:
         return False
     if any(pattern.search(spoken) for pattern in CLAIM_PATTERNS) or SAFETY_WORDS.search(spoken):
         return False
+    if STOCK_WORDS.search(spoken) or SPELLED_DOLLARS.search(spoken) or LINK.search(spoken):      # no live evidence sits next to the speech
+        return False
     allowed = [r["price"] for r in rows if _is_number(r.get("price"))]
     allowed += [constraints[k] for k in ("max_price", "min_price") if _is_number(constraints.get(k))]
     return all(any(round(found, 2) == round(price, 2) for price in allowed) for found in _amounts(spoken))
+
+
+def _live_availability(state: dict, row: dict) -> str | None:
+    """"in_stock" or "out_of_stock" when the live result cited for this row says so explicitly, else None."""
+    if row.get("source") not in ("both", "live"):
+        return None
+    match = next((m for m in state.get("reconciled", []) if isinstance(m, dict) and m.get("doc_id") == row["doc_id"]), None)
+    live = next((r for r in state.get("live_results", []) if isinstance(r, dict) and match and r.get("url") == match.get("live_url")), None)
+    availability = live.get("availability") if live else None
+    return availability if availability in ("in_stock", "out_of_stock") else None
+
+
+def highlight_problem(state: dict, row: dict, highlight: str, rows: list, product: dict) -> str | None:
+    """Why a highlight may not be shown, or None. Checked in code, whatever the model was told."""
+    lowered = highlight.lower()
+    for other in rows:
+        if other["doc_id"] != row["doc_id"] and (other["title"].lower() in lowered or re.search(rf"\b{re.escape(other['doc_id'].lower())}\b", lowered)):
+            return "it names another product"
+    if LINK.search(highlight):
+        return "it has a link"
+    allowed = [v for v in (row.get("price"), row.get("price_per_piece")) if _is_number(v)]
+    if SPELLED_DOLLARS.search(highlight) or any(not any(round(found, 2) == round(price, 2) for price in allowed) for found in _amounts(highlight)):
+        return "it has a price the table does not show"
+    if STOCK_WORDS.search(highlight):
+        availability = _live_availability(state, row)
+        negative, positive = bool(NEGATIVE_STOCK.search(highlight)), bool(POSITIVE_STOCK.search(highlight))
+        if availability is None:
+            return "it has a stock word and no live result says so"
+        if (negative and availability != "out_of_stock") or (positive and not negative and availability == "out_of_stock") or (positive and negative):
+            return "its stock word contradicts the live result"
+    claims = claim_problems(f"- {row['title']}: {highlight}", [row], [product])
+    if claims:
+        return "a claim this product's text does not make: " + ", ".join(sorted(claims))
+    return None
+
+
+def check_highlights(state: dict, rows: list, highlights: dict) -> tuple[dict, list]:
+    """(the highlights that pass, an errors line for each one that was dropped). A dropped highlight leaves the template line."""
+    by_id = {r["doc_id"]: r["product"] for r in state.get("private_results", []) if isinstance(r, dict) and isinstance(r.get("product"), dict)}
+    by_row = {r["doc_id"]: r for r in rows}
+    kept, notes = {}, []
+    for doc_id, highlight in highlights.items():
+        problem = highlight_problem(state, by_row[doc_id], highlight, rows, by_id.get(doc_id, {}))
+        if problem:
+            notes.append(f"answerer: dropped a highlight for {doc_id} ({problem}); the template line is used")
+        else:
+            kept[doc_id] = highlight
+    return kept, notes
 
 
 def _messages(state: dict, system_text: str, rows: list) -> list:
@@ -156,6 +213,9 @@ def ask_model(state: dict, rows: list, deps) -> ModelOutcome:
             highlights[item["doc_id"]] = highlight
     if not highlights:
         return _unusable("no usable item", call, trace_prompt)
+    highlights, notes = check_highlights(state, rows, highlights)
+    if not highlights:
+        return ModelOutcome(llm_calls=[call], prompt=trace_prompt, errors=notes + ["answerer: no highlight passed the checks; used the template"])
     spoken = parsed["spoken_summary"].strip()
     return ModelOutcome(highlights=highlights, spoken=spoken if spoken_ok(spoken, rows, state.get("constraints") or {}) else None,
-                        llm_calls=[call], prompt=trace_prompt)
+                        llm_calls=[call], prompt=trace_prompt, errors=notes)
