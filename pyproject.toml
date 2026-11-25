@@ -40,6 +40,8 @@ dependencies = [
     "onnxruntime==1.31.1",
     "av==18.1.0",
     "filelock==4.2.9",
+    # MCP server and client (A7). 2.3.0 released 2026-10-02; no OSV advisories on 2026-11-20.
+    "mcp==2.3.0",
 ]
 
 [project.optional-dependencies]

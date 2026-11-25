@@ -7,10 +7,17 @@ Issue B3 turns this into the real model router.
 """
 from __future__ import annotations
 
+import copy
 import json
 import math
 import re
+from dataclasses import replace
+from functools import lru_cache
+from pathlib import Path
 
+import yaml
+
+from voice_aisle_agent.agent.llm import LLMCallError
 from voice_aisle_agent.agent.prompts import load_prompt
 from voice_aisle_agent.agent.runtime import StepResult
 
@@ -20,7 +27,12 @@ SCHEMA = {
     "properties": {
         "intent": {"enum": ["product_search", "comparison", "availability_check", "clarification_needed", "unsafe", "out_of_scope"]},
         "needs_live_data": {"type": "boolean"},
-        "constraints": {"type": "object"},
+        # Declared key by key: with a bare {"type": "object"} Gemini's structured output returns an empty object.
+        "constraints": {"type": "object", "properties": {
+            "max_price": {"type": "number"}, "min_price": {"type": "number"}, "child_age_years": {"type": "number"},
+            "topic": {"type": "string"}, "brand": {"type": "string"},
+            "sub_categories": {"type": "array", "items": {"type": "string"}},
+            "preferences": {"type": "array", "items": {"type": "string"}}}},
         "safety_flags": {"type": "array", "items": {"type": "string"}},
     },
 }
@@ -59,16 +71,50 @@ WORD_RANGE = re.compile(
 MAX_PRICE = re.compile(rf"\b{_MAX_WORDS}\s+(?P<amt>{PRICE}){END}", re.I)
 MIN_PRICE = re.compile(rf"\b{_MIN_WORDS}\s+(?P<amt>{PRICE}){END}", re.I)
 BARE_DOLLARS = re.compile(rf"\$\s*(?P<amt>{DIGITS})")
+# "budget 20 dollars", "budget of $20", "my budget is 20" (the word budget makes a bare number a price) and
+# "a $20 budget", "a 20 dollar budget"; they set max_price when no under/below price did.
+BUDGET_AFTER = re.compile(rf"\bbudget\s+(?:of\s+|is\s+|around\s+|about\s+|at\s+)?(?P<amt>\$?\s*{NUMBER})(?:\s*{MONEY_UNIT})?{END}", re.I)
+BUDGET_BEFORE = re.compile(rf"(?P<amt>\$\s*{NUMBER}|{NUMBER}[ -]?{MONEY_UNIT})[ -]*budget\b", re.I)
 AGE_IN_MONTHS = re.compile(rf"\b(?P<n>\d+|{NUMWORDS})[ -]months?[ -]olds?\b", re.I)
-AGE_IN_YEARS = re.compile(rf"\b(?P<n>\d+|{NUMWORDS})[ -]years?[ -]olds?\b", re.I)
+# "10 year old", "10-yr-old", "10yo", "10 y/o": a child's age in years.
+AGE_IN_YEARS = re.compile(rf"\b(?P<n>\d+|{NUMWORDS})(?:[ -]?(?:years?|yrs?)[ -]?olds?\b|[ -]?y/?o\b|\s?y\.o\.)", re.I)
 # "kids under 3", "toddlers under 36 months", "a toy for under 3": the child is younger than N. The number is atomic
-# (a group that cannot give characters back), so "twenty five" never backs off to "twenty" and "3.50" never to "3",
-# and a decimal is never an age. A number followed by a money word is a price ("for under 3 dollars"), never an age.
+# (a group that cannot give characters back), so "twenty five" never backs off to "twenty" and "3.50" never to "3".
+# A decimal is an age only after a word that is clearly about a child ("kids under 2.5"), never after a bare "for".
+# A number followed by a money word is a price ("for under 3 dollars"), never an age.
 AGE_MONEY_WORD = r"(?:dollars?|bucks?|usd|cents?)\b"
+_UNDER = r"(?:under|below|younger\s+than|less\s+than)"
 AGE_UNDER = re.compile(
-    rf"\b(?:kids?|children|child|toddlers?|babies|infants?|ages?|aged|for)\s+(?:under|below|younger\s+than|less\s+than)\s+"
-    rf"(?>(?P<n>\d+(?![\d]|[.,]\d)|{NUMWORDS}))(?:\s*(?P<unit>years?|yrs?|months?))?{END}(?!\s*{AGE_MONEY_WORD})", re.I)
+    rf"\b(?P<lead>kids?|children|child|toddlers?|babies|baby|infants?|ages?|aged|for)\s+{_UNDER}\s+"
+    rf"(?>(?P<n>\d+\.\d+|\d+(?![\d]|[.,]\d)|{NUMWORDS}))(?:\s*(?P<unit>years?|yrs?|months?))?{END}(?!\s*{AGE_MONEY_WORD})", re.I)
+# An age range ("6 to 8 year old", "ages 2-4", "between 3 and 5 years", "6 to 12 months", "6 months to 2 years"): the
+# YOUNGEST age wins, because that keeps the under-3 rule firing for "2 to 4". A unit on one side applies to both numbers;
+# when each side has its own unit, each keeps it. A range with no unit is an age only after an age word or a child word
+# ("ages 2-4", "toddlers between 2 and 4", "for a 3 to 5"). A number followed by a money word is a price, never an age.
+# Written like the other age patterns so the numbers are atomic; a dash joins digits only ("twenty-five" is one number).
+_RANGE_NUM = rf"(?>\d+(?:\.\d+)?(?![\d.,]\d)|{NUMWORDS})"
+_RANGE_UNIT = r"(?:years?|yrs?|months?|mos?)\b"
+AGE_RANGE = re.compile(
+    rf"(?:\b(?P<lead>kids?|children|child|toddlers?|babies|baby|infants?|ages?|aged|for\s+an?)\s+(?:(?:between|from|of)\s+)?)?"
+    rf"(?:between\s+)?(?<![$\d.])(?P<lo>{_RANGE_NUM})(?:\s*(?P<lu>{_RANGE_UNIT}))?"
+    rf"(?:\s*(?P<dash>-|\u2013)\s*|\s+(?P<word>to|and)\s+)(?P<hi>{_RANGE_NUM})(?:[ -]?(?P<hu>{_RANGE_UNIT}))?"
+    rf"(?:[ -]olds?)?(?!\d)(?!\s*{AGE_MONEY_WORD})", re.I)
+AGE_WORDS = {"kid", "kids", "child", "children", "toddler", "toddlers", "baby", "babies", "infant", "infants", "age", "ages", "aged"}
+# "twins aged 4", "a child aged 4 months", "age 7": a number right after an age word. A range after it is handled by
+# AGE_RANGE first, and a number followed by a money word is a price.
+AGE_AFTER_WORD = re.compile(
+    rf"\b(?:aged?|ages)\s+(?>(?P<n>\d+(?:\.\d+)?(?![\d.,]\d)|{NUMWORDS}))(?:\s*(?P<unit>years?|yrs?|months?))?\b"
+    rf"(?!\s*(?:-|\u2013|to\s)\s*\d)(?!\s*{AGE_MONEY_WORD})", re.I)
+CHILD_LEADS = {"kid", "kids", "child", "children", "toddler", "toddlers", "baby", "babies", "infant", "infants"}
+# "under 36 months" with no lead word is an age too, unless it is about a warranty, a contract, and so on.
+AGE_UNDER_MONTHS = re.compile(rf"\b{_UNDER}\s+(?>(?P<n>\d+(?![\d]|[.,]\d)|{NUMWORDS}))\s*months?\b", re.I)
+NOT_AN_AGE = re.compile(r"\b(?:warranty|warranties|guarantee|guaranteed|contract|subscription|plan|lease|membership|insurance|trial|financing|"
+                        r"installments?|payments?|term|loan|return)\b", re.I)
 NEWBORN = re.compile(r"\bnewborns?\b", re.I)
+# A gift for a child ("for my son", "my toddler's birthday", "for our kids"). A stated child age also counts.
+CHILD_WORDS = re.compile(
+    r"\b(?:my|our)\s+(?:son|daughter|kid|kids|child|children|toddler|baby|grandson|granddaughter|grandchild|grandchildren|niece|nephew|boy|girl)s?\b"
+    r"|\bfor\s+(?:a|an|the)\s+(?:kid|child|toddler|baby|boy|girl|newborn)\b|\bnewborns?\b|\btoddlers?\b", re.I)
 
 
 def _number(token: str) -> float | None:
@@ -111,11 +157,51 @@ def _parse_budget(text: str) -> dict:
             if amount is not None and key not in found and _free(match, taken):
                 found[key] = amount
                 taken.append(match.span())
+    if "max_price" not in found and "min_price" not in found:
+        for pattern in (BUDGET_AFTER, BUDGET_BEFORE):
+            budget = pattern.search(text)
+            amount = _number(budget["amt"]) if budget else None
+            if amount is not None:
+                found["max_price"] = amount
+                break
     if not found:
         bare = BARE_DOLLARS.search(text)
         if bare:
             found["max_price"] = _number(bare["amt"])
     return found
+
+
+def _oldest_age_under(n: float) -> float:
+    """The oldest age that is still under n: 3 gives 2, and 2.5 gives 2 (a 2-year-old is under 2.5)."""
+    return float(max(math.ceil(n) - 1, 0))
+
+
+def _about_a_contract(text: str, match: re.Match) -> bool:
+    """"under 12 months warranty" and "a subscription under 6 months" are not about a child."""
+    return bool(NOT_AN_AGE.search(text[max(0, match.start() - 40): match.end() + 30]))
+
+
+def _age_range(text: str) -> float | None:
+    """The youngest age of a range in the text, in years, or None when there is no age range."""
+    for match in AGE_RANGE.finditer(text):
+        lo, hi = _number(match["lo"]), _number(match["hi"])
+        if lo is None or hi is None:
+            continue
+        if match["dash"] and not (match["lo"].isdigit() and match["hi"].isdigit()):
+            continue                                    # a dash joins digits only
+        if match["word"] and match["word"].lower() == "and" and not re.search(r"\bbetween\b", match.group(0), re.I):
+            continue                                    # "3 and 5" is a range only after "between"
+        lead = (match["lead"] or "").lower()
+        has_unit = bool(match["lu"] or match["hu"])
+        if not (has_unit or lead in AGE_WORDS or lead.startswith("for")):
+            continue                                    # no unit, no age word, no child word: not an age
+        lo_unit = (match["lu"] or match["hu"] or "years").lower()
+        hi_unit = (match["hu"] or match["lu"] or "years").lower()
+        if _about_a_contract(text, match):
+            continue
+        ages = [lo / (12 if lo_unit.startswith("m") else 1), hi / (12 if hi_unit.startswith("m") else 1)]
+        return min(ages)
+    return None
 
 
 def _parse_age(text: str) -> float | None:
@@ -125,18 +211,30 @@ def _parse_age(text: str) -> float | None:
     "under 36 months" is 35/12. That is below the guardrail's under-3 threshold exactly when the child can be under 3,
     so the under-3 rule fires for "under 3" and not for "under 4".
     """
+    in_a_range = _age_range(text)
+    if in_a_range is not None:
+        return in_a_range
     for pattern, divisor in ((AGE_IN_MONTHS, 12), (AGE_IN_YEARS, 1)):
         match = pattern.search(text)
         if match:
             value = _number(match["n"])
             if value is not None:
                 return value / divisor
-    under = AGE_UNDER.search(text)
-    if under:
-        value = _number(under["n"])
-        if value is not None:
-            in_months = (under["unit"] or "").lower().startswith("month")
-            return max(value - 1, 0.0) / (12 if in_months else 1)
+    for match in AGE_AFTER_WORD.finditer(text):
+        value = _number(match["n"])
+        if value is not None and not _about_a_contract(text, match):
+            return value / (12 if (match["unit"] or "").lower().startswith("month") else 1)
+    for match in AGE_UNDER.finditer(text):
+        value = _number(match["n"])
+        decimal = "." in match["n"]
+        in_months = (match["unit"] or "").lower().startswith("month")
+        if value is None or (decimal and match["lead"].lower() not in CHILD_LEADS) or (in_months and _about_a_contract(text, match)):
+            continue
+        return _oldest_age_under(value) / (12 if in_months else 1)
+    for match in AGE_UNDER_MONTHS.finditer(text):
+        value = _number(match["n"])
+        if value is not None and not _about_a_contract(text, match):
+            return _oldest_age_under(value) / 12
     return 0.0 if NEWBORN.search(text) else None
 
 
@@ -154,7 +252,11 @@ def parse_constraints(text: str) -> dict:
 
 # ---- the model path ------------------------------------------------------------------------------
 def _short(exc: Exception) -> str:
-    return " ".join(f"{type(exc).__name__}: {exc}".split())[:120]
+    """One line for the trace errors. A failed provider call keeps its status and, for a deadline, the last provider status."""
+    line = " ".join(f"{type(exc).__name__}: {exc}".split())[:120]
+    if isinstance(exc, LLMCallError):
+        line += f" (status={exc.status}, last_status={exc.last_status})"
+    return line
 
 
 def _messages(state: dict, system_text: str) -> list:
@@ -174,12 +276,55 @@ def _is_number(value, *, minimum: float = 0.0) -> bool:
 
 
 # What each constraint must be. child_age_years is in YEARS: 18 months is 1.5, never the string "18 months".
+def _is_text(value) -> bool:
+    return isinstance(value, str)
+
+
+def _is_text_list(value) -> bool:
+    return isinstance(value, list) and all(isinstance(item, str) for item in value)
+
+
+# These are the constraint keys of docs/contracts/agent_state.md; any other key from the model is dropped.
+# brand is a soft hint (it can be misheard by the ASR): it is never turned into a filter here; B4 and B5 may rank by it.
 CONSTRAINT_CHECKS = {
     "max_price": (_is_number, "a number of dollars, zero or more"),
     "min_price": (_is_number, "a number of dollars, zero or more"),
     "child_age_years": (_is_number, "a number of years, zero or more"),
-    "topic": (lambda v: isinstance(v, str), "a string"),
+    "topic": (_is_text, "a string"),
+    "brand": (_is_text, "a string"),
+    "sub_categories": (_is_text_list, "a list of strings"),
+    "preferences": (_is_text_list, "a list of strings (material, color, theme)"),
 }
+
+
+@lru_cache(maxsize=1)
+def slice_sub_categories() -> tuple:
+    """The ten sub-category names, read from config/slice.yaml (the one place the list lives)."""
+    path = Path(__file__).resolve().parents[4] / "config" / "slice.yaml"
+    with open(path, encoding="utf-8") as handle:
+        return tuple(yaml.safe_load(handle)["slice"]["sub_categories"])
+
+
+def _map_sub_categories(values: list) -> tuple[list, list]:
+    """Each model value mapped to one of the ten names: trimmed, case-insensitive exact match, no fuzzy matching.
+
+    Order is kept, duplicates are dropped, unknown names are dropped and named in a note (the retrieval filter and
+    the rag.search contract accept only the ten names, so one unknown name would fail the whole call).
+    """
+    by_lower = {name.lower(): name for name in slice_sub_categories()}
+    kept, notes = [], []
+    for value in values:
+        name = by_lower.get(value.strip().lower())
+        if name is None:
+            notes.append(f"router_note: dropped unknown sub_category {value}")
+        elif name not in kept:
+            kept.append(name)
+    return kept, notes
+
+
+# A model that has no value for these writes null. That counts as "omitted" (the rules may fill it), not as a wrong
+# type. For every other field None stays invalid and goes to the repair call.
+OMITTABLE = ("max_price", "min_price", "child_age_years")
 
 
 def _problem(parsed) -> str | None:
@@ -199,7 +344,7 @@ def _problem(parsed) -> str | None:
         if not isinstance(constraints, dict):
             return "constraints is not an object"
         for key, (is_valid, expected) in CONSTRAINT_CHECKS.items():
-            if key in constraints and not is_valid(constraints[key]):
+            if key in constraints and not (key in OMITTABLE and constraints[key] is None) and not is_valid(constraints[key]):
                 return f"constraint {key} is not {expected}"
     if "safety_flags" in parsed:
         flags = parsed["safety_flags"]
@@ -208,23 +353,74 @@ def _problem(parsed) -> str | None:
     return None
 
 
-def _ask_model(state: dict, deps):
-    """(parsed reply or None, llm_calls, prompt for the trace, errors). A model failure never raises."""
-    prompt = load_prompt("router")           # a missing prompt file is a repository error and is raised
+REPAIR_REQUEST = ("Your last reply cannot be used: {problem}. Reply again with only the JSON object that has the fields "
+                  "intent, needs_live_data, constraints, and safety_flags.")
+
+
+def _repair_model(model, first_reply):
+    """The model to use for the one repair call, or None when no time is left.
+
+    The repair shares the deadline of the first call: its budget is what the first call left, and it is not retried.
+    The shared model is copied, never changed. A model without settings is used as it is.
+    """
+    settings = getattr(model, "settings", None)
+    deadline = getattr(settings, "deadline_s", 0) or 0
+    if deadline <= 0:
+        return model
+    remaining = deadline - (getattr(first_reply, "latency_ms", 0) or 0) / 1000
+    if remaining <= 0:
+        return None
+    clone = copy.copy(model)
+    clone.settings = replace(settings, deadline_s=remaining, max_retries=0)
+    return clone
+
+
+def _parse(reply):
+    """(parsed reply, None) or (None, why it is not JSON). A usable reply still has to pass _problem()."""
     try:
-        reply = deps.llm("router").generate(_messages(state, prompt.system), response_schema=SCHEMA)
+        return (reply.parsed if isinstance(reply.parsed, dict) else json.loads(reply.text)), None
+    except (TypeError, ValueError):
+        return None, "reply is not valid JSON"
+
+
+def _ask_model(state: dict, deps):
+    """(parsed reply or None, llm_calls, prompt for the trace, errors). A model failure never raises.
+
+    A reply that is JSON but has a missing field or a wrong type gets ONE repair call: the same messages plus the
+    reply and the specific problem, so the input really changes. A reply that is not JSON at all was already
+    repaired by the LLM layer, so it is not repaired again here. After the repair the rules decide.
+    """
+    prompt = load_prompt("router")           # a missing prompt file is a repository error and is raised
+    messages = _messages(state, prompt.system)
+    try:
+        model = deps.llm("router")
+        reply = model.generate(messages, response_schema=SCHEMA)
         call = reply.to_trace()
     except Exception as exc:                  # timeout, rate limit, provider error: no call is recorded
         return None, [], None, [f"router: model failed: {_short(exc)}; used rules"]
     trace_prompt = {"file": prompt.file, "version": prompt.version}
-    try:
-        parsed = reply.parsed if isinstance(reply.parsed, dict) else json.loads(reply.text)
-    except (TypeError, ValueError):
-        return None, [call], trace_prompt, ["router: model failed: reply is not valid JSON; used rules"]
+    parsed, not_json = _parse(reply)
+    if not_json:
+        return None, [call], trace_prompt, [f"router: model failed: {not_json}; used rules"]
     problem = _problem(parsed)
-    if problem:
-        return None, [call], trace_prompt, [f"router: model failed: {problem}; used rules"]
-    return parsed, [call], trace_prompt, []
+    if problem is None:
+        return parsed, [call], trace_prompt, []
+    repair_model = _repair_model(model, reply)
+    if repair_model is None:
+        return None, [call], trace_prompt, [f"router: model failed: {problem}; the deadline was used up, no repair; used rules"]
+    repair_messages = [*messages, {"role": "assistant", "content": (reply.text or "")[:2000]},
+                       {"role": "user", "content": REPAIR_REQUEST.format(problem=problem)}]
+    try:
+        second = repair_model.generate(repair_messages, response_schema=SCHEMA)
+        second_call = second.to_trace()
+    except Exception as exc:
+        return None, [call], trace_prompt, [f"router: model failed: {problem}; repair failed: {_short(exc)}; used rules"]
+    calls = [call, second_call]
+    parsed, not_json = _parse(second)
+    second_problem = not_json or _problem(parsed)
+    if second_problem:
+        return None, calls, trace_prompt, [f"router: model failed: {second_problem} after one repair (first: {problem}); used rules"]
+    return parsed, calls, trace_prompt, [f"router: reply repaired after one retry ({problem})"]
 
 
 def router(state: dict, deps) -> StepResult:
@@ -233,18 +429,32 @@ def router(state: dict, deps) -> StepResult:
     if deps.llm is not None:
         parsed, llm_calls, prompt, errors = _ask_model(state, deps)
     memory = state.get("memory_constraints") or {}
+    rules = parse_constraints(text)            # what the words of this turn say; always computed, used to fill and to check
+    conflicts: list[str] = []                   # router_conflict and router_note lines: shown in the trace, never a repair
+    filled: list[str] = []
     if parsed is not None:
         intent = parsed["intent"]
-        constraints = dict(parsed.get("constraints", {}))     # _problem() checked every type
+        constraints = {k: v for k, v in parsed.get("constraints", {}).items()
+                       if k in CONSTRAINT_CHECKS and not (k in OMITTABLE and v is None)}      # _problem() checked the types
+        if "sub_categories" in constraints:     # the model's value only; memory was mapped on the turn it came in
+            constraints["sub_categories"], notes = _map_sub_categories(constraints["sub_categories"])
+            conflicts.extend(notes)
         needs_live = parsed["needs_live_data"]
         flags = list(parsed.get("safety_flags", []))
+        for key in OMITTABLE:                   # a price bound or an age the model left out: the rules' value, never the reverse
+            if key not in constraints and key in rules:
+                constraints[key] = rules[key]
+                filled.append(key)
+        for key in ("max_price", "min_price"):
+            if key in rules and key not in filled and constraints.get(key) is not None and constraints[key] != rules[key]:
+                conflicts.append(f"router_conflict: {key} model={constraints[key]} rules={rules[key]}")
     else:
-        constraints = parse_constraints(text)
+        constraints = dict(rules)
         needs_live = bool(LIVE_WORDS.search(text))
         intent = "comparison" if COMPARE_WORDS.search(text) and memory else "product_search"
         flags = []
     inherited = None
-    for key in ("max_price", "min_price", "child_age_years", "topic"):
+    for key in CONSTRAINT_CHECKS:
         if key not in constraints and key in memory and CONSTRAINT_CHECKS[key][0](memory[key]):   # a bad value is dropped
             constraints[key] = memory[key]
             memory_turn = state.get("memory_turn")
@@ -252,21 +462,33 @@ def router(state: dict, deps) -> StepResult:
     nothing_to_go_on = not memory and not any(k in constraints for k in ("topic", "max_price", "min_price", "child_age_years"))
     if parsed is None and nothing_to_go_on:    # the rules ask a question; an intent from the model is never overwritten
         intent = "clarification_needed"
+    # The child safety flags follow the rules: they are set whenever the words say so, even if the model left them out
+    # or gave an older age. The model's own age value stays.
+    rules_age = rules.get("child_age_years")
+    if (constraints.get("child_age_years") is not None or rules_age is not None or CHILD_WORDS.search(text)) and "for_child" not in flags:
+        flags.append("for_child")          # a gift for a child; the guardrail reads this and child_age_years (age may be unknown)
     if constraints.get("child_age_years") is not None and constraints["child_age_years"] < 3 and "child_under_3" not in flags:
         flags.append("child_under_3")
+    if rules_age is not None and rules_age < 3 and "child_under_3" not in flags:
+        flags.append("child_under_3")
+        conflicts.append("router_conflict: child_under_3 model=no rules=yes")
     output = {"intent": intent, "needs_live_data": needs_live, "constraints": constraints, "safety_flags": flags}
     if inherited is not None:
         output["inherited_from_turn"] = inherited
+    if filled:
+        output["filled_from_rules"] = filled
     summary = {
         "clarification_needed": "No product, budget, or age in the request: ask one question",
         "comparison": "Follow-up comparison; constraints inherited from the earlier turn",
         "unsafe": "Unsafe request: no retrieval, the answerer declines",
         "out_of_scope": "Request outside toy shopping: no retrieval, the answerer declines",
     }.get(intent, "Product search" + (" that asks for current data" if needs_live else ""))
-    if errors:
+    if errors and parsed is None:
         summary += " (model reply not used; rules decided)"
+    elif errors:
+        summary += " (model reply repaired after one retry)"
     return StepResult(
         updates={"intent": intent, "needs_live_data": needs_live, "constraints": constraints,
                  "inherited_from_turn": inherited, "safety_flags": flags},
-        summary=summary, output=output, llm_calls=llm_calls, prompt=prompt, errors=errors,
+        summary=summary, output=output, llm_calls=llm_calls, prompt=prompt, errors=errors + conflicts,
     )
