@@ -227,6 +227,23 @@
                   ],
                   "description": "The request_id of the tool response. Both tools answer with one, so it is null only when status is error (or a reply had none)."
                 }
+              },
+              "if": {
+                "required": [
+                  "status"
+                ],
+                "properties": {
+                  "status": {
+                    "const": "error"
+                  }
+                }
+              },
+              "then": {
+                "properties": {
+                  "result_count": {
+                    "const": 0
+                  }
+                }
               }
             }
           },
@@ -324,7 +341,7 @@
                 },
                 "finish_reason": {
                   "type": "string",
-                  "description": "Required on an ok call; optional on a failed call."
+                  "description": "Required on an ok call; forbidden on a failed call (a failed call has no finish reason, even when a response came back)."
                 },
                 "outcome": {
                   "enum": [
@@ -369,6 +386,11 @@
                   "http_status",
                   "last_http_status"
                 ],
+                "not": {
+                  "required": [
+                    "finish_reason"
+                  ]
+                },
                 "oneOf": [
                   {
                     "required": [

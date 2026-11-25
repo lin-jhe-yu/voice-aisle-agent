@@ -297,7 +297,20 @@ def test_error_fields_are_rejected_on_an_ok_call(field, value):
 def test_a_failed_call_validates_with_the_error_fields_and_no_tokens_and_no_finish_reason():
     assert accepts(LLM_CALL_ITEM, ERROR_CALL)
     assert accepts(LLM_CALL_ITEM, {**ERROR_CALL, "http_status": None, "last_http_status": 503})       # a deadline expiry
-    assert accepts(LLM_CALL_ITEM, {**ERROR_CALL, "error_type": "StructuredOutputError", "http_status": None, **TOKENS, "finish_reason": "STOP"})
+    assert accepts(LLM_CALL_ITEM, {**ERROR_CALL, "error_type": "StructuredOutputError", "http_status": None, **TOKENS})   # tokens, still no finish_reason
+
+
+@pytest.mark.parametrize("extra", [{}, TOKENS], ids=["without tokens", "with tokens"])
+def test_a_failed_call_never_has_a_finish_reason(extra):
+    failed = {**ERROR_CALL, "error_type": "StructuredOutputError", "http_status": None, **extra}
+    assert accepts(LLM_CALL_ITEM, failed)
+    for reason in ("STOP", "length", "", None):
+        assert not accepts(LLM_CALL_ITEM, {**failed, "finish_reason": reason}), reason
+
+
+def test_no_failed_call_in_the_failed_turn_fixture_has_a_finish_reason():
+    calls = [c for step in FAILED_TURN["steps"] for c in step["llm_calls"] if c["outcome"] == "error"]
+    assert calls and not any("finish_reason" in c for c in calls)
 
 
 @pytest.mark.parametrize("key", ["error_type", "http_status", "last_http_status", "outcome"])
@@ -330,6 +343,13 @@ def test_a_tool_call_needs_called_at_result_count_and_request_id():
         assert not accepts(TOOL_CALL_ITEM, {k: v for k, v in TOOL_CALL.items() if k != key}), f"{key} must be required"
     old_style = {k: v for k, v in TOOL_CALL.items() if k not in ("called_at", "result_count", "request_id")}
     assert not accepts(TOOL_CALL_ITEM, old_style)
+
+
+@pytest.mark.parametrize("count", [1, 2, 10])
+def test_a_failed_tool_call_has_a_result_count_of_zero(count):
+    failed = {**TOOL_CALL, "status": "error", "error": "timeout", "result_ids": [], "request_id": None}
+    assert accepts(TOOL_CALL_ITEM, {**failed, "result_count": 0})
+    assert not accepts(TOOL_CALL_ITEM, {**failed, "result_count": count})
 
 
 def test_request_id_is_required_but_can_be_null():

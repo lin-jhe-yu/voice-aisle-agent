@@ -260,7 +260,6 @@
           "thinking_tokens": 0,
           "latency_ms": 810,
           "attempts": 1,
-          "finish_reason": "STOP",
           "outcome": "error",
           "error_type": "StructuredOutputError",
           "http_status": null,
