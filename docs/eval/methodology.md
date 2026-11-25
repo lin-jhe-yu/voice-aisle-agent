@@ -28,6 +28,7 @@ For a configured evaluation environment, the runner also accepts `PROOFAGENT_JUD
 | `judge_http_requests` | Gemini HTTP request attempts observed by the evaluator, including retries. |
 | `judge_http_429s` | Observed Gemini rate-limit responses, including those followed by a successful retry. |
 | `agent_invocations` | Calls to the shopping graph, including calibration probes. The fixture agent makes zero provider requests. |
+| `evidence_gap_count` | Number of reported missing document observations across tool calls during the run, including calibration. A positive count makes the run incomplete. |
 | `observed_turns` | Scored conversation turns. `--turns 3` sets a three-turn budget for one Harness evaluation. |
 | `status` | Use only a completed run as a finished live measurement. Failed or incomplete runs can still provide partial quota evidence. |
 
@@ -41,4 +42,22 @@ The independent jury uses one blind round. Calibration and scoring can consume a
 
 The [fixture scorecard](../../eval/results/b13-offline-scorecard.md) gives the exact fixture observations and three shopping answers. The [offline run receipt](../../eval/results/b13-offline-smoke.json) records the real Harness and shopping worker completing three turns with a deterministic judge. It verifies report exports and records actual calls to the fixture tools. No Gemini measurement or quality grade is assigned to that run.
 
-The adapter resets conversation ID, history, turn and inherited constraints between independent conversations, and keeps them within a scored conversation. Each calibration probe runs in isolation. The public trace defines membership and order for `tools_called` and private document IDs. The fixture worker pairs those IDs with the actual RAG response from the same call to produce judge records; missing evidence fails the turn. Team confirmation for the production evidence mapping is tracked in [#69](https://github.com/lin-jhe-yu/voice-aisle-agent/issues/69). The worker leaves the public trace format intact.
+The adapter resets conversation ID, history, turn and inherited constraints between independent conversations, and keeps them within a scored conversation. Each calibration probe runs in isolation.
+
+## Retrieval evidence
+
+The [adapter mapping](../contracts/agent_state.md#mapping-for-the-proofagent-adapter-issue-b13) specifies how a private product and its retrieval score reach the judge. For example, if two calls return the same product at scores of 0.82 and 0.74, the judge receives the product snapshot and score 0.82 from the first call. A traced ID whose row is missing appears in that call's `result.evidence_gaps`. The judge still receives the other verified products, and the runner marks the run incomplete. When the worker cannot align the call sequence, it fails the turn to avoid assigning a product to the wrong call.
+
+The smoke command uses fixture tools. For the production integration proposed in [#69](https://github.com/lin-jhe-yu/voice-aisle-agent/issues/69), use the shopping environment and the [MCP client](https://github.com/lin-jhe-yu/voice-aisle-agent/pull/63) with its real catalog backend and index configured. Pass the open client's methods to the same worker:
+
+```python
+from eval.agent_worker import EvidenceAgent
+from voice_aisle_agent.agent.deps import Dependencies
+from voice_aisle_agent.mcp_server.client import McpToolClient
+
+with McpToolClient() as tools:
+    shopper = EvidenceAgent(Dependencies(rag_search=tools.rag_search, web_search=tools.web_search))
+    response = shopper.turn("Find a science kit for a nine-year-old under $30.")
+```
+
+Keep this client open across turns. Call `shopper.reset()` before each independent conversation. When grading a production conversation, supply reference knowledge from the catalog being evaluated.
