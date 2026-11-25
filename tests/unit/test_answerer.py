@@ -11,7 +11,7 @@ import pytest
 from voice_aisle_agent.agent.deps import Dependencies
 from voice_aisle_agent.agent.fakes import FakeRagSearch, FakeWebSearch
 from voice_aisle_agent.agent.guardrails.age_safety import CLAIM_PATTERNS, apply_age_policy
-from voice_aisle_agent.agent.nodes.answerer import NO_MATCH, answerer
+from voice_aisle_agent.agent.nodes.answerer import NO_MATCH, answerer, repair_answer
 from voice_aisle_agent.agent.nodes.retriever import retriever
 
 BASE = FakeRagSearch()({"query": "volcano science kit", "top_k": 1})["results"][0]["product"]
@@ -203,3 +203,47 @@ def test_no_claim_pattern_matches_any_spoken_summary_of_a_whole_table():
     products = [toy(f"sp-c{i}", t, 3, features=t) for i, t in enumerate(CLAIM_TITLES[:3])]
     spoken = answer_for(*products)["spoken_summary"]
     assert not any(p.search(spoken) for p in CLAIM_PATTERNS)
+
+
+# ---- the line prints the age the policy used (B5 PR-3 review, point 2) --------------------------------------
+def line_for(product, **kwargs):
+    return lines(answer_for(product, **kwargs))[0]
+
+
+def test_the_line_shows_the_higher_age_the_policy_used_and_keeps_the_conflict_note():
+    conflict = PRODUCTS["conflict"]                                        # spec age 3, "Ages 6 and up" in the text
+    answer = answer_for(conflict, flags=["for_child"], age=8)
+    line = lines(answer)[0]
+    assert "recommended age 6 and up" in line and "recommended age 3" not in line
+    assert "disagree" in line
+    assert answer["comparison_table"][0]["min_age_years"] == 3             # the table row keeps the specification value
+
+
+def test_the_line_age_matches_the_age_the_exclusion_used():
+    conflict = PRODUCTS["conflict"]
+    result = apply_age_policy([conflict], 4, True)                         # a 4 year old: 6 is the age that excludes it
+    assert result.kept == [] and "6" in result.excluded[0].assessment.reasons[0]
+    assert "recommended age 6 and up" in line_for(conflict)                # and the same value is on the line
+
+
+def test_a_missing_spec_age_with_an_age_in_the_text_prints_the_text_age_and_no_not_stated_caution():
+    product = toy("sp-textage", "Garden Plush toy", None, features="Ages 5 and up. A toy for play.")
+    answer = answer_for(product, flags=["for_child"])
+    line = lines(answer)[0]
+    assert "recommended age 5 and up" in line
+    assert "not stated" not in answer["text"] and "not listed" not in line.lower()
+
+
+def test_when_both_ages_are_missing_the_line_says_not_stated():
+    assert "recommended age not stated" in line_for(PRODUCTS["unknown"])
+
+
+def test_a_repaired_answer_keeps_the_same_line_age():
+    conflict, two = PRODUCTS["conflict"], PRODUCTS["two"]
+    st = state(conflict, two, flags=["for_child"], age=8)
+    answer = answerer(st, Dependencies(rag_search=None, web_search=None)).updates["draft_answer"]
+    answer["comparison_table"][1]["doc_id"] = "not-retrieved"              # one row is not from this turn: the repair drops it and rebuilds the text
+    answer["comparison_table"][1]["citation_ids"] = ["not-retrieved"]
+    repaired = repair_answer(answer, st["private_results"], [], age_plan={"applied": True, "child_age_years": 8, "for_child": True})
+    assert len(repaired["comparison_table"]) == 1
+    assert "recommended age 6 and up" in repaired["text"] and "recommended age 3" not in repaired["text"]

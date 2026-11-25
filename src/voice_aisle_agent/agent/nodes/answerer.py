@@ -17,7 +17,7 @@ from __future__ import annotations
 
 import re
 
-from voice_aisle_agent.agent.guardrails.age_safety import CLAIM_PATTERNS, WARN, apply_age_policy, assess, violations
+from voice_aisle_agent.agent.guardrails.age_safety import CLAIM_PATTERNS, WARN, apply_age_policy, assess, effective_min_age, violations
 from voice_aisle_agent.agent.nodes.retriever import _age_plan    # the same flags-to-age rule the retriever used
 from voice_aisle_agent.agent.runtime import StepResult
 from voice_aisle_agent.data.extractors import price_per_piece
@@ -67,12 +67,28 @@ def _spoken(rows: list, budget) -> str:
     return _strip_claims(text)
 
 
-def _table_text(rows: list, notes: dict | None = None) -> str:
-    """A header, one line per product (its own sentence), and the ratings sentence. `notes` maps a doc_id to the cautions for it."""
+def _policy_ages(private_results: list | None) -> dict:
+    """{doc_id: the age the policy used} (the higher of the specification age and the age in the text) for the retrieved products."""
+    ages = {}
+    for r in private_results or []:
+        product = r.get("product") if isinstance(r, dict) else None
+        if isinstance(product, dict) and product.get("doc_id"):
+            ages[product["doc_id"]] = effective_min_age(product)
+    return ages
+
+
+def _table_text(rows: list, notes: dict | None = None, private_results: list | None = None) -> str:
+    """A header, one line per product (its own sentence), and the ratings sentence. `notes` maps a doc_id to the cautions for it.
+
+    The line prints the age the policy used, not the table row's specification age. Without the retrieved products it falls back
+    to the row's own value.
+    """
     lines = []
+    policy_ages = _policy_ages(private_results)
     for r in rows:
         price = f"${r['price']:.2f}" if r["price"] is not None else "no listed price"
-        age = f"recommended age {r['min_age_years']:g} and up" if r["min_age_years"] is not None else "recommended age not stated"
+        shown = policy_ages[r["doc_id"]] if r.get("doc_id") in policy_ages else r["min_age_years"]
+        age = f"recommended age {shown:g} and up" if shown is not None else "recommended age not stated"
         line = f"- {r['title']}: {age}, {price}."
         note = (notes or {}).get(r.get("doc_id"))
         lines.append(f"{line} {note}" if note else line)
@@ -196,7 +212,7 @@ def _drop_unverified(answer: dict, private_results: list, live_results: list, *,
         return {**answer, **_answer(UNVERIFIED, flags, missing=[]), "safety": {**answer["safety"], "flags": flags}}
     fixed = {**answer, "comparison_table": kept, "citations": citations, "spoken_summary": _spoken(kept, max_price)}
     if len(kept) != len(rows):
-        fixed["text"] = _table_text(kept, notes)
+        fixed["text"] = _table_text(kept, notes, private_results)
     return fixed
 
 
@@ -273,7 +289,7 @@ def answerer(state: dict, deps) -> StepResult:
             answer = _answer(NO_MATCH, flags)
             summary = "No match: say so, do not guess"
     else:
-        text = _table_text(rows, notes)
+        text = _table_text(rows, notes, state.get("private_results", []))
         if left_out:
             text += f"\n{left_out} option{' was' if left_out == 1 else 's were'} left out because the current price is outside your budget."
         if safety_left_out:
