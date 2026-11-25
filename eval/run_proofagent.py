@@ -117,13 +117,18 @@ async def evaluate(config, receipt, output, key):
                 if calibrating or begin_scored_conversation:
                     reset()
                     begin_scored_conversation = False
-                return agent(message)
+                response = agent(message)
+                for call in response.tools_called:
+                    result = call.get("result")
+                    if call.get("name") == "rag.search" and isinstance(result, dict):
+                        receipt["evidence_gap_count"] += len(result.get("evidence_gaps", []))
+                return response
             except Exception:
                 receipt["agent_errors"] += 1
                 raise
 
     shopper.reset = reset
-    receipt.update(agent_invocations=0, agent_errors=0)
+    receipt.update(agent_invocations=0, agent_errors=0, evidence_gap_count=0)
     client = judge_http_client(receipt)
     judge = None
     try:
@@ -143,7 +148,7 @@ async def evaluate(config, receipt, output, key):
         (output / "scorecard.md").write_text(report_md, encoding="utf-8")
         operational_errors = {"harness_llm_reliability", "agent_reliability"}
         incomplete = (
-            receipt["agent_errors"] or receipt["judge_http_requests"] == 0
+            receipt["agent_errors"] or receipt["evidence_gap_count"] or receipt["judge_http_requests"] == 0
             or receipt["observed_turns"] != receipt["turns"]
             or not receipt.get("calibration_available")
             or any(finding.metric in operational_errors for finding in report.technical_issues)
@@ -193,6 +198,7 @@ def main(argv=None):
         "agent_backend": "A8 rule-based graph with offline fixture tools", "agent_provider_requests": 0,
         "fresh": True, "status": "failed", "judge_http_requests": None, "judge_http_429s": None,
         "harness_completed_calls": None, "agent_invocations": None, "agent_errors": None, "observed_turns": None,
+        "evidence_gap_count": None,
     }
     start = time.monotonic()
     try:
