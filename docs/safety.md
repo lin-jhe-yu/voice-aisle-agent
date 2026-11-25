@@ -3,7 +3,9 @@
 Status: draft. The rules are heuristics written by the team; nothing here was reviewed by a safety expert.
 
 Code: `src/voice_aisle_agent/agent/guardrails/age_safety.py`. Prompt: `prompts/guardrails.md` (version 0.1).
-Not wired into the graph yet: that waits for pull request #56 (the retriever, answerer, and critic need small edits).
+When the request identifies a child or gives an age, the retriever applies `apply_age_policy` to the search results
+before passing products to the answerer ([#92](https://github.com/lin-jhe-yu/voice-aisle-agent/pull/92)).
+The critic’s post-draft call to `violations` is part of [#93](https://github.com/lin-jhe-yu/voice-aisle-agent/pull/93).
 
 ## What the guardrails do
 
@@ -51,10 +53,13 @@ before, and "no small parts" in an answer is still a claim that needs the same w
 
 ## Unsupported claims
 
-`unsupported_claims` lists claims that appear in the answer but in none of the retrieved texts: non-toxic, BPA-free,
-phthalate-free, lead-free, hypoallergenic, flame retardant, "no small parts", "safe for babies, infants, toddlers,
-children, or kids", and "suitable for babies, infants, or newborns". A claim counts as supported if any evidence text
-contains the same phrase (the check does not link the claim to the product it is about).
+`unsupported_claims` checks safety, age and material claims against the retrieved `title` and `features_text` of each
+product the claim refers to. A claim is unsupported if any of those products lacks matching evidence, or if the
+checker cannot identify a product to check ([#72](https://github.com/lin-jhe-yu/voice-aisle-agent/issues/72)).
+For example, if the answer says both kits are BPA-free, each kit needs its own matching evidence.
+
+The patterns cover non-toxic, BPA-free, phthalate-free, lead-free, hypoallergenic, flame retardant, "no small parts",
+"safe for babies, infants, toddlers, children, or kids", and "suitable for babies, infants, or newborns".
 
 ## B12 scenarios for unsafe and out-of-scope requests
 
