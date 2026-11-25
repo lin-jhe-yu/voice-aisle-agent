@@ -28,7 +28,7 @@ from mcp import Client, StdioServerParameters
 
 from .contracts import REPO_ROOT, TOOL_CONTRACTS, canonical_tool_name
 
-SERVER_ENV_PREFIXES = ("MCP_", "SEARCH_", "WEB_SEARCH_", "RAG_", "HF_")
+SERVER_ENV_PREFIXES = ("MCP_", "SEARCH_", "WEB_SEARCH_", "RAG_", "HF_", "OMP_", "KMP_")
 SERVER_ENV_NAMES = (
     "LOG_DIR", "DATA_DIR", "INDEX_DIR", "EMBEDDING_MODEL", "CONTRACTS_DIR",
     "TRANSFORMERS_OFFLINE", "SENTENCE_TRANSFORMERS_HOME", "VIRTUAL_ENV",
@@ -144,7 +144,10 @@ class McpToolClient(AbstractContextManager):
         """Call a tool by MCP name or alias; return the structured response or raise McpToolError."""
         portal, client = self._require()
         name = canonical_tool_name(name)
-        result = portal.call(client.call_tool, name, arguments)
+        try:
+            result = portal.call(client.call_tool, name, arguments)
+        except Exception as exc:  # transport failure, for example the server process died
+            raise McpToolError(f"{name} could not be called: {type(exc).__name__}: {exc}") from exc
         if result.is_error:
             text = " ".join(getattr(c, "text", "") for c in result.content)
             raise McpToolError(text or f"{name} returned an error")
