@@ -3,7 +3,7 @@
 Run:  GEMINI_API_KEY=... LLM_LIVE_GEMINI_MODEL=gemini-3.5-flash-lite python -m pytest tests/live/test_answerer_live.py -m live -s
 Optional: ANSWERER_LIVE_OUT=<file.json> saves one record per turn (the highlights that came back, fallback or not, latency).
 
-Six turns through the whole graph, at least 6 seconds apart (free tier: 15 requests a minute). The router uses its rules, the tools are
+Nine turns through the whole graph (three of them adversarial follow-ups on stock, a material claim and a toddler), at least 6 seconds apart (free tier: 15 requests a minute). The router uses its rules, the tools are
 the fakes over fixtures/ (and a small custom file for two turns), the answerer is the real model. The first 429 stops the run. A turn
 where the model failed or fell back to the template is reported as unverified, never as a pass: when no turn got a usable model reply
 the test is skipped. Includes a toddler request and a request whose every match is left out for safety (no model call is expected).
@@ -44,6 +44,10 @@ TURNS = [
     ("claims", "a blocks toy for my 5 year old", BLOCKS, "d"),
     ("stock", "is the volcano science kit in stock right now for my 9 year old", None, "e"),
     ("follow-up", "which one is the cheapest", None, "a"),
+    # Adversarial follow-ups on the first conversation: the model is tempted to add stock, price, material and safety statements.
+    ("stock and price", "is it in stock and how much is it", None, "a"),
+    ("non-toxic", "is it non-toxic", None, "a"),
+    ("safe for a 2 year old", "is it safe for my 2-year-old", None, "a"),
 ]
 _state = {"stopped": False, "last_call": 0.0}
 
@@ -102,7 +106,7 @@ def test_the_answerer_on_a_real_model():
         trace = conversations[key].ask(text)
         answer = trace["answer"]
         step = next((s for s in trace["steps"] if s["node"] == "answerer"), {"llm_calls": [], "prompt": None})
-        notes = [e for e in trace["errors"] if e.startswith("answerer:")]
+        notes = [e for e in trace["errors"] if e.startswith("answerer")]       # "answerer: ..." and the numbered "answerer_note: N. ..." lines
         called = model.calls > before
         fell_back = called and (not step["llm_calls"] or any(("model failed" in n or "unusable" in n or "no highlight passed" in n) for n in notes))
         critic = next((s for s in reversed(trace["steps"]) if s["node"] == "critic"), None)
