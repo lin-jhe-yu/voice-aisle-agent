@@ -5,7 +5,7 @@ Issue: [B1]   Owner: Teammate2   Date: 2026-11-20   Status: final
 Does `rag.search`, called through the MCP server over stdio, return schema-valid results with `doc_id`s on the real slice, and do the price, age, and sub-category filters hold?
 
 ## Method
-`make data` (3,765 products, the A4 build on branch #38), then `OMP_NUM_THREADS=1 make index` (A6, `BAAI/bge-small-en-v1.5`), then `McpToolClient(env={"MCP_BACKEND": "real"})` and six `rag.search` calls. The server validates every response against `rag_search.schema.json` before returning it, so each returned response is schema-valid. Machine: MacBook Air M4, 16 GB, CPU only.
+`make data` (3,765 products; built on 2026-11-20 from the A4 branch of #38, which is now merged into main with the same output), then `OMP_NUM_THREADS=1 make index` (A6, `BAAI/bge-small-en-v1.5`), then `McpToolClient(env={"MCP_BACKEND": "real"})` and six `rag.search` calls. The server validates every response against `rag_search.schema.json` before returning it, so each returned response is schema-valid. Machine: MacBook Air M4, 16 GB, CPU only.
 
 ## Result
 Server start-up (model load) 4.7 s; first query 161 ms; later queries 8 to 10 ms.

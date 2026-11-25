@@ -124,3 +124,13 @@ def test_through_the_server_the_response_passes_contract_validation(rag, tmp_pat
     assert result.structured_content["results"]
     log = json.loads((tmp_path / "mcp_tool_calls.jsonl").read_text().splitlines()[-1])
     assert log["source"] == "faiss-index" and log["status"] == "ok"
+
+
+def test_applied_filters_report_the_defaults(rag):
+    """The response echoes the filters actually applied, defaults included, not the raw request."""
+    plain = rag({"query": "puzzle"})
+    assert plain["applied_filters"] == {"exclude_unknown_age": False, "include_flagged": False}
+    some = rag({"query": "puzzle", "filters": {"max_price": 20}})
+    assert some["applied_filters"] == {"max_price": 20, "exclude_unknown_age": False, "include_flagged": False}
+    explicit = rag({"query": "puzzle", "filters": {"include_flagged": True}})
+    assert explicit["applied_filters"]["include_flagged"] is True
