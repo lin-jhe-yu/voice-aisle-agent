@@ -210,7 +210,9 @@ BAD_REPLIES = [
 def test_fallback_an_unusable_reply_gives_the_template_and_records_the_call_that_came_back(reply):
     result = run(Model(reply), A, B)
     assert result.updates["draft_answer"] == template(A, B)
-    assert len(result.errors) == 1 and result.errors[0].startswith("answerer: model reply unusable") and result.errors[0].endswith("used the template")
+    summary = [e for e in result.errors if not e.startswith("answerer_note:")]          # the notes about single items come after it
+    assert len(summary) == 1 and summary[0].startswith("answerer: model reply unusable") and summary[0].endswith("used the template")
+    assert result.errors[0] == summary[0]
     assert len(result.llm_calls) == 1 and result.prompt == {"file": "prompts/answerer_critic.md", "version": "0.1"}   # a reply came back
 
 
@@ -366,7 +368,7 @@ PLAIN = toy("t-2", "Pine Blocks Box", features="A box of blocks.", price=24.5)
 
 
 def drops(result):
-    return [e for e in result.errors if e.startswith("answerer: dropped a highlight")]
+    return [e for e in result.errors if e.startswith("answerer_note: ") and "dropped a highlight" in e]
 
 
 def live_state(availability, live_price=19.99, resolution="prices agree", conflict=False):
@@ -665,3 +667,42 @@ def test_only_an_explicit_stock_statement_that_matches_the_live_availability_sti
 @pytest.mark.parametrize("spoken", ["Free shipping on the Maple Blocks Set.", "Now on sale, the Maple Blocks Set is a fit.", "It ships fast."])
 def test_a_spoken_summary_with_shipping_or_promotion_wording_is_replaced_by_the_template_one(spoken):
     assert spoken_of(spoken, A, B) == template(A, B)["spoken_summary"]
+
+
+# e. every dropped or replaced doc_id and every dropped highlight is a numbered answerer_note line in the errors
+def notes_of(result):
+    return [e for e in result.errors if e.startswith("answerer_note:")]
+
+
+def test_an_unknown_a_repeated_and_a_not_shown_doc_id_each_add_a_numbered_note():
+    extra = {"constraints": {"max_price": 20}}                     # m-2 is retrieved but left out of the table
+    result = run(Model(good(("m-1", "Sturdy blocks."), ("zzz-9", "Made up."), ("m-1", "Again."), ("m-2", "Left out."))), A, B, **extra)
+    notes = notes_of(result)
+    assert [n.split(".")[0] for n in notes] == ["answerer_note: 1", "answerer_note: 2", "answerer_note: 3"]
+    assert "zzz-9" in notes[0] and "not a product of this answer" in notes[0]
+    assert "m-1" in notes[1] and "more than once" in notes[1]
+    assert "m-2" in notes[2] and "not shown" in notes[2]
+    assert "Sturdy blocks." in line(result, "Maple Blocks Set") and "Again." not in result.updates["draft_answer"]["text"]
+
+
+def test_a_dropped_highlight_and_an_empty_highlight_add_numbered_notes_after_the_doc_id_notes():
+    result = run(Model(good(("zzz-9", "x."), ("t-1", "Only $5."), ("t-2", "   "))), NONTOXIC, PLAIN)
+    notes = notes_of(result)
+    assert len(notes) == 3 and [n.split(".")[0] for n in notes] == [f"answerer_note: {i}" for i in (1, 2, 3)]
+    assert any("t-2" in n and "empty" in n for n in notes) and any("t-1" in n and "dropped a highlight" in n for n in notes)
+
+
+def test_a_clean_reply_adds_no_note():
+    assert notes_of(run(Model(good(("m-1", "Sturdy blocks."), ("m-2", "A wooden box."))), A, B)) == []
+
+
+def test_the_notes_do_not_make_the_step_say_it_was_repaired():
+    result = run(Model(good(("zzz-9", "x."), ("m-1", "Only $5."))), A, B)
+    assert len(notes_of(result)) == 2 and "repaired" not in result.summary
+
+
+def test_through_the_graph_the_notes_reach_the_trace_errors_without_a_repair_label():
+    products = [{**toy("g-1", "Maple Blocks Toy"), "sub_category": "Building Toys"}, {**toy("g-2", "Pine Toy Box"), "sub_category": "Building Toys"}]
+    trace = graph_conversation(Model(good(("g-1", "Wooden blocks."), ("g-9", "Made up."))), products).ask("a blocks toy for my 5 year old")
+    assert any(e.startswith("answerer_note: 1.") and "g-9" in e for e in trace["errors"])
+    assert "repaired" not in next(s for s in trace["steps"] if s["node"] == "answerer")["summary"]

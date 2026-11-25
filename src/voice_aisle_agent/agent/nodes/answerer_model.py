@@ -212,15 +212,20 @@ def highlight_problem(state: dict, row: dict, highlight: str, rows: list, produc
     return None
 
 
+def numbered(notes: list) -> list:
+    """The notes as errors lines: "answerer_note: 1. ...". They are shown in the trace and never count as a repair."""
+    return [f"answerer_note: {i}. {note}" for i, note in enumerate(notes, start=1)]
+
+
 def check_highlights(state: dict, rows: list, highlights: dict) -> tuple[dict, list]:
-    """(the highlights that pass, an errors line for each one that was dropped). A dropped highlight leaves the template line."""
+    """(the highlights that pass, a note for each one that was dropped). A dropped highlight leaves the template line."""
     by_id = {r["doc_id"]: r["product"] for r in state.get("private_results", []) if isinstance(r, dict) and isinstance(r.get("product"), dict)}
     by_row = {r["doc_id"]: r for r in rows}
     kept, notes = {}, []
     for doc_id, highlight in highlights.items():
         problem = highlight_problem(state, by_row[doc_id], highlight, rows, by_id.get(doc_id, {}))
         if problem:
-            notes.append(f"answerer: dropped a highlight for {doc_id} ({problem}); the template line is used")
+            notes.append(f"dropped a highlight for {doc_id} ({problem}); the template line is used")
         else:
             kept[doc_id] = highlight
     return kept, notes
@@ -284,18 +289,30 @@ def ask_model(state: dict, rows: list, deps) -> ModelOutcome:
     if not isinstance(items, list) or not items:
         return _unusable("no items", call, trace_prompt)
     shown = {r["doc_id"] for r in rows}
-    highlights = {}
+    retrieved = {r.get("doc_id") for r in state.get("private_results", []) if isinstance(r, dict)}
+    highlights, notes = {}, []
     for item in items:
-        if not isinstance(item, dict) or not isinstance(item.get("doc_id"), str) or item["doc_id"] not in shown or item["doc_id"] in highlights:
-            continue
-        highlight = clean_highlight(item.get("highlight"))
-        if highlight:
-            highlights[item["doc_id"]] = highlight
+        doc_id = item.get("doc_id") if isinstance(item, dict) else None
+        if not isinstance(doc_id, str):
+            notes.append("an item without a usable doc_id was dropped")
+        elif doc_id in highlights:
+            notes.append(f"the highlight for {doc_id} came more than once; the first one is used and this one was dropped")
+        elif doc_id not in shown:
+            notes.append(f"doc_id {doc_id} is not shown in the table; its highlight was dropped" if doc_id in retrieved
+                         else f"doc_id {doc_id} is not a product of this answer; its highlight was dropped")
+        else:
+            highlight = clean_highlight(item.get("highlight"))
+            if highlight:
+                highlights[doc_id] = highlight
+            else:
+                notes.append(f"the highlight for {doc_id} was empty or not text; the template line is used")
     if not highlights:
-        return _unusable("no usable item", call, trace_prompt)
-    highlights, notes = check_highlights(state, rows, highlights)
+        return ModelOutcome(llm_calls=[call], prompt=trace_prompt,
+                            errors=["answerer: model reply unusable (no usable item); used the template"] + numbered(notes))
+    highlights, dropped = check_highlights(state, rows, highlights)
+    notes += dropped
     if not highlights:
-        return ModelOutcome(llm_calls=[call], prompt=trace_prompt, errors=notes + ["answerer: no highlight passed the checks; used the template"])
+        return ModelOutcome(llm_calls=[call], prompt=trace_prompt, errors=["answerer: no highlight passed the checks; used the template"] + numbered(notes))
     spoken = parsed["spoken_summary"].strip()
     return ModelOutcome(highlights=highlights, spoken=spoken if spoken_ok(spoken, rows, state.get("constraints") or {}, _unshown_products(state, rows)) else None,
-                        llm_calls=[call], prompt=trace_prompt, errors=notes)
+                        llm_calls=[call], prompt=trace_prompt, errors=numbered(notes))
