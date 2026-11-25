@@ -8,6 +8,7 @@ HIGHER of the specification age and the age that the title or features text stat
 """
 from __future__ import annotations
 
+import math
 import re
 from dataclasses import dataclass, field
 from typing import Any, Mapping, Sequence
@@ -17,6 +18,11 @@ from voice_aisle_agent.data.extractors import min_age_years_from_text
 UNDER_3 = 3          # children younger than this get the strictest rules (years)
 COLLECTOR_AGE = 13   # a product with a minimum age at or above this is a collector or adult product (years)
 CONFLICT_GAP = 2     # the text age this many years above the specification age is a conflict (years)
+# The piece-count rule (issue #95). Our conservative choice from the distribution of the catalog, not a safety standard.
+# It needs a known child age and a parsed piece count; with either missing it does nothing.
+PIECE_EXCLUDE_AT = 300   # a child under UNDER_3: a product with this many pieces or more is excluded
+PIECE_CAUTION_AT = 100   # a child under PIECE_CAUTION_AGE: a kept product with this many pieces or more gets a caution
+PIECE_CAUTION_AGE = 4
 
 HIGH_PIECE_SENTENCE = "has a high piece count, so it may contain small pieces"   # never says "small parts": that is a claim
 
@@ -104,6 +110,15 @@ def effective_min_age(product: Mapping[str, Any]) -> float | None:
     return max(ages) if ages else None
 
 
+def piece_count(product: Mapping[str, Any]) -> float | None:
+    """The product's piece count as a finite number, or None. A bool, a string, NaN or infinity is unknown, never a count."""
+    value = product.get("piece_count")
+    if isinstance(value, (bool, str)):
+        return None
+    number = _number(value)
+    return number if number is not None and math.isfinite(number) else None
+
+
 def has_small_parts_warning(product: Mapping[str, Any]) -> bool:
     text = f"{product.get('title') or ''} {product.get('features_text') or ''}"
     return bool(SMALL_PARTS_PATTERN.search(NEGATED_SMALL_PARTS_PATTERN.sub(" ", text)))
@@ -157,6 +172,15 @@ def assess(product: Mapping[str, Any], child_age_years: float | None, for_child:
             raise_to(EXCLUDE)
             flag("small_parts_warning")
             reasons.append("small-parts warning and the child is under 3")
+        pieces = piece_count(product)
+        if pieces is not None:
+            if child_age_years < UNDER_3 and pieces >= PIECE_EXCLUDE_AT:
+                raise_to(EXCLUDE)
+                reasons.append("high piece count")
+            elif child_age_years < PIECE_CAUTION_AGE and pieces >= PIECE_CAUTION_AT and status != EXCLUDE:
+                raise_to(WARN)
+                flag("high_piece_count")
+                reasons.append("high piece count")
     elif for_child:
         if effective is not None and effective >= COLLECTOR_AGE:
             raise_to(EXCLUDE)
