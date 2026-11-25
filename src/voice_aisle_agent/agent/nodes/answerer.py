@@ -17,7 +17,7 @@ from __future__ import annotations
 
 import re
 
-from voice_aisle_agent.agent.guardrails.age_safety import CLAIM_PATTERNS, WARN, apply_age_policy
+from voice_aisle_agent.agent.guardrails.age_safety import CLAIM_PATTERNS, WARN, apply_age_policy, assess, violations
 from voice_aisle_agent.agent.nodes.retriever import _age_plan    # the same flags-to-age rule the retriever used
 from voice_aisle_agent.agent.runtime import StepResult
 from voice_aisle_agent.data.extractors import price_per_piece
@@ -133,10 +133,44 @@ def _citation_id(citation: dict) -> str:
     return citation.get("doc_id") or citation.get("url")
 
 
+def age_plan_for(state: dict) -> dict:
+    """The age policy settings of this turn (child flags, stated age), the same ones the retriever used."""
+    constraints = state.get("constraints") if isinstance(state.get("constraints"), dict) else {}
+    return _age_plan(state, constraints)
+
+
+def safety_problems(answer: dict, private_results: list, age_plan: dict | None = None) -> list[str]:
+    """What age_safety.violations finds in the draft: a claim a named product does not make, a row the age policy excludes, a
+    warned row without its safety flags. `age_plan` (from age_plan_for) turns the age assessment on; without it only the claims
+    are checked. Evidence rows are the retrieved products, so a claim is judged against the product it is about."""
+    products = [r["product"] for r in private_results if isinstance(r, dict) and isinstance(r.get("product"), dict)]
+    assessments = {}
+    if age_plan and age_plan.get("applied"):
+        assessments = {p["doc_id"]: assess(p, age_plan["child_age_years"], age_plan["for_child"]) for p in products if p.get("doc_id")}
+    return violations(answer, assessments, products)
+
+
 # ---------------------------------------------------------------------------------------------
 # Repair: keep only what can be verified
 # ---------------------------------------------------------------------------------------------
-def repair_answer(answer: dict, private_results: list, live_results: list, *, max_price=None, notes: dict | None = None) -> dict:
+def repair_answer(answer: dict, private_results: list, live_results: list, *, max_price=None, notes: dict | None = None,
+                  age_plan: dict | None = None) -> dict:
+    """The answer without what cannot be verified, and never a draft that still has a safety problem.
+
+    First `_drop_unverified` removes rows and citations that were not retrieved. If the result still has a violation (an
+    unsupported claim, an excluded row, missing safety flags) the answer is replaced by the safe text UNVERIFIED with the flag
+    ungrounded_after_revision, so nothing the guard could not match to a product reaches the user.
+    """
+    fixed = _drop_unverified(answer, private_results, live_results, max_price=max_price, notes=notes)
+    if not safety_problems(fixed, private_results, age_plan):
+        return fixed
+    flags = list(fixed["safety"]["flags"])
+    if "ungrounded_after_revision" not in flags:
+        flags.append("ungrounded_after_revision")
+    return {**fixed, **_answer(UNVERIFIED, flags, missing=[]), "safety": {**fixed["safety"], "flags": flags}}
+
+
+def _drop_unverified(answer: dict, private_results: list, live_results: list, *, max_price=None, notes: dict | None = None) -> dict:
     """A copy of the answer without the rows and citations that were not retrieved this turn.
 
     Drops table rows whose doc_id was not retrieved or that cite something not in the (retrieved) citation list,
@@ -253,6 +287,7 @@ def answerer(state: dict, deps) -> StepResult:
         summary = f"Draft recommendation with a {len(rows)}-row comparison table"
     report = state.get("critic_report")
     if state.get("revisions", 0) >= 1 and report and report.get("issues"):
-        answer = repair_answer(answer, state.get("private_results", []), state.get("live_results", []), max_price=constraints.get("max_price"), notes=notes)
+        answer = repair_answer(answer, state.get("private_results", []), state.get("live_results", []), max_price=constraints.get("max_price"), notes=notes,
+                               age_plan=age_plan_for(state))
         summary += " (repaired after the critic's issues)"
     return StepResult(updates={"draft_answer": answer}, summary=summary, output={"draft_chars": len(answer["text"])})
