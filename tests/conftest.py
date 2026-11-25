@@ -25,6 +25,20 @@ def pytest_configure(config):
             returncode=2,
         )
 
+    missing = [
+        module for module in ("rfc3986_validator", "rfc3339_validator")
+        if importlib.util.find_spec(module) is None
+    ]
+    if missing:
+        pytest.exit(
+            f"Missing JSON Schema format validators: {', '.join(missing)}.\n"
+            "From the repo folder, reinstall the development dependencies and rerun pytest:\n"
+            "    source .venv/bin/activate\n"
+            '    python -m pip install -e ".[dev]"\n'
+            "    python -m pytest",
+            returncode=2,
+        )
+
 
 @pytest.fixture(scope="session")
 def contract_validator():
