@@ -104,6 +104,19 @@ def test_rag_replay_uses_each_calls_filters_and_limit(
         assert [row["doc_id"] for row in response["results"]] == expected
 
 
+@pytest.mark.parametrize("budget_filter,expected", [
+    ({"max_price": 10}, [VOLCANO]),
+    ({"max_price": 25}, [MAZE, VOLCANO]),
+    ({}, [MAZE, VOLCANO]),
+], ids=["revised-budget", "previous-budget", "no-budget"])
+def test_case_06_followup_budget(budget_filter, expected, cases_by_id, catalog):
+    turn = cases_by_id["b12-06"]["turns"][1]
+    candidates = turn["replay"]["rag.search"]["doc_ids"]
+    request = {"query": turn["user"], "filters": {"child_age_years": 9, **budget_filter}}
+    response = rag_response(candidates, catalog, request, "b12-06-followup")
+    assert [row["doc_id"] for row in response["results"]] == expected
+
+
 # These rows are the evidence behind the written grading checks. A syntactically valid ID
 # for a different product would hydrate successfully but would make the case ungradeable.
 @pytest.mark.parametrize("case_id,doc_id,title_fragment,price,min_age,outlier", [
