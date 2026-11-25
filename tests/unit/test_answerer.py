@@ -11,7 +11,7 @@ import pytest
 from voice_aisle_agent.agent.deps import Dependencies
 from voice_aisle_agent.agent.fakes import FakeRagSearch, FakeWebSearch
 from voice_aisle_agent.agent.guardrails.age_safety import CLAIM_PATTERNS, apply_age_policy
-from voice_aisle_agent.agent.nodes.answerer import NO_MATCH, answerer, repair_answer
+from voice_aisle_agent.agent.nodes.answerer import ALL_LEFT_OUT, LEFT_OUT_FOR_SAFETY, NO_MATCH, answerer, repair_answer
 from voice_aisle_agent.agent.nodes.retriever import retriever
 
 BASE = FakeRagSearch()({"query": "volcano science kit", "top_k": 1})["results"][0]["product"]
@@ -148,7 +148,7 @@ def test_the_cautions_in_the_text_are_the_ones_apply_age_policy_gives_for_the_ke
 # ---- how many products were left out for safety --------------------------------------------------------------
 def test_the_count_comes_from_the_retriever_step_in_the_state_steps():
     answer = answer_for(PRODUCTS["baby"], PRODUCTS["two"], excluded=2, flags=["for_child"], age=2)
-    assert "2 products were left out for safety reasons (the minimum age or a small-parts warning)." in answer["text"]
+    assert "2 products were left out for safety reasons (for example the minimum age, a small-parts warning or a high piece count)." in answer["text"]
 
 
 def test_one_product_is_singular():
@@ -270,3 +270,28 @@ def test_the_knex_turbo_jet_case_says_7_years_and_keeps_the_conflict_note():
     line = lines(answer_for(jet, flags=["for_child"], age=9))[0]
     assert "recommended age 7 years and up" in line and "0.58" not in line and "7 months" not in line
     assert "disagree" in line
+
+
+# ---- the reasons in the left-out sentence, and the spoken summary when everything was left out ----------------
+def test_the_left_out_sentence_names_all_three_kinds_of_reason_and_matches_no_claim_pattern():
+    for template in (LEFT_OUT_FOR_SAFETY, ALL_LEFT_OUT):
+        text = template.format(n=2, s="s", was="were")
+        assert "the minimum age" in text and "a small-parts warning" in text and "a high piece count" in text
+        assert "for example" in text                                          # the list is examples, not the complete list
+        assert not any(p.search(text) for p in CLAIM_PATTERNS), text
+
+
+ALL_EXCLUDED_SPOKEN = "I left out products that weren't suitable for this child; details are on screen."
+
+
+def test_when_every_match_was_left_out_the_spoken_summary_is_short_and_has_no_safety_wording():
+    answer = answer_for(excluded=3, flags=["for_child", "child_under_3"], age=2)
+    spoken = answer["spoken_summary"]
+    assert spoken == ALL_EXCLUDED_SPOKEN
+    assert spoken != answer["text"] and "small" not in spoken.lower() and "safe" not in spoken.lower() and "non-toxic" not in spoken.lower()
+    assert not any(p.search(spoken) for p in CLAIM_PATTERNS), spoken
+    assert "3 matching products" in answer["text"]                              # the full sentence stays in the text
+
+
+def test_the_no_match_spoken_summary_is_unchanged():
+    assert answer_for(excluded=0)["spoken_summary"] == NO_MATCH

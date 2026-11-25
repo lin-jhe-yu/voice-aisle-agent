@@ -34,9 +34,10 @@ DECLINES = {
     "out_of_scope": ("I only help with toy shopping from this catalog. Tell me the age, budget, and kind of toy you want.", "out_of_scope"),
 }
 AGREE_OR_CONFLICT = ("prices agree", "report the live price, cite both")
-LEFT_OUT_FOR_SAFETY = "{n} product{s} {was} left out for safety reasons (the minimum age or a small-parts warning)."
-ALL_LEFT_OUT = ("{n} matching product{s} {was} left out for safety reasons (the minimum age or a small-parts warning), "
+LEFT_OUT_FOR_SAFETY = "{n} product{s} {was} left out for safety reasons (for example the minimum age, a small-parts warning or a high piece count)."
+ALL_LEFT_OUT = ("{n} matching product{s} {was} left out for safety reasons (for example the minimum age, a small-parts warning or a high piece count), "
                 "so none is safe to list for this child. Try a different kind of toy.")
+ALL_LEFT_OUT_SPOKEN = "I left out products that weren't suitable for this child; details are on screen."   # no safety wording when spoken
 CONFLICT_NOTE = "The listed age and the age in the product text disagree."
 
 
@@ -298,7 +299,7 @@ def answerer(state: dict, deps) -> StepResult:
     if not rows:
         if safety_left_out:
             text = ALL_LEFT_OUT.format(n=safety_left_out, s="" if safety_left_out == 1 else "s", was="was" if safety_left_out == 1 else "were")
-            answer = _answer(text, flags)
+            answer = _answer(text, flags, spoken=ALL_LEFT_OUT_SPOKEN)
             summary = "Every matching product was left out for safety: say so, do not recommend"
         else:
             answer = _answer(NO_MATCH, flags)
