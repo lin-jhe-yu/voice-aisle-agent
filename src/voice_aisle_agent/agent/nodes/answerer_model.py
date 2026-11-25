@@ -45,10 +45,14 @@ SUITABILITY = re.compile(
     r"|\b(?:babies|infants|newborns|toddlers?)\b"
     r"|\b\d+(?:\.\d+)?\s*-?\s*(?:year|yr|month|mo)s?\s*-?\s*(?:olds?)?\b|\bages?\s+\d|\b(?:under|over|above|from)\s+\d+\s*(?:years?|months?)\b",
     re.IGNORECASE)
-DOLLARS = re.compile(r"\$\s?(\d[\d,]*(?:\.\d+)?)|(\d[\d,]*(?:\.\d+)?)\s*(?:dollars?|bucks?|usd)\b", re.IGNORECASE)
+_NUM = r"\d[\d,]*(?:\.\d+)?"
+_UNITS = r"inch(?:es)?|in\b|cm|mm|m\b|ft\b|feet|foot|yards?|oz\b|ounces?|lbs?\b|pounds?|kg\b|g\b|grams?|ml\b|l\b|liters?|litres?|%|pieces?|pcs\b|years?|months?|x\b|-"
+# A price is a number after "$", "US$" or "USD", before "dollars", "bucks" or "USD", or a bare number with two decimals ("just 4.99") that
+# is not followed by a unit ("2.5 inches", "ages 3 to 5" and "30 pieces" are not prices).
+DOLLARS = re.compile(rf"(?:us\s?\$|usd|\$)\s?({_NUM})|({_NUM})\s*(?:dollars?|bucks?|usd)\b|(?<![\w.,$])(\d+\.\d{{2}})(?!\d)(?!\s*(?:{_UNITS}))", re.IGNORECASE)
 NUMBER_WORDS = ("zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|"
                 "twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundred|thousand")
-SPELLED_DOLLARS = re.compile(rf"\b(?:{NUMBER_WORDS})\b[\w\s-]{{0,30}}?\b(?:dollars?|bucks?)\b", re.IGNORECASE)     # cannot be checked: never allowed
+SPELLED_DOLLARS = re.compile(rf"\b(?:{NUMBER_WORDS})\b[\w\s-]{{0,30}}?\b(?:dollars?|bucks?|usd)\b", re.IGNORECASE)     # cannot be checked: never allowed
 LINK = re.compile(r"https?://|\bwww\.|\b[\w-]+\.(?:com|org|net|io|co|shop|store)\b", re.IGNORECASE)
 NEGATIVE_STOCK = re.compile(r"\b(?:out of stock|sold out|unavailable|not available|not in stock|back ?ordered)\b", re.IGNORECASE)
 POSITIVE_STOCK = re.compile(r"\b(?:in[- ]stock|available)\b", re.IGNORECASE)
@@ -100,7 +104,7 @@ def _amounts(text: str) -> list[float]:
     found = []
     for match in DOLLARS.finditer(text):
         try:
-            found.append(float((match.group(1) or match.group(2)).replace(",", "")))
+            found.append(float(next(g for g in match.groups() if g).replace(",", "")))
         except ValueError:
             found.append(float("nan"))
     return found

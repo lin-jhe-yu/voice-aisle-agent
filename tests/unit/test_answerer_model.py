@@ -706,3 +706,40 @@ def test_through_the_graph_the_notes_reach_the_trace_errors_without_a_repair_lab
     trace = graph_conversation(Model(good(("g-1", "Wooden blocks."), ("g-9", "Made up."))), products).ask("a blocks toy for my 5 year old")
     assert any(e.startswith("answerer_note: 1.") and "g-9" in e for e in trace["errors"])
     assert "repaired" not in next(s for s in trace["steps"] if s["node"] == "answerer")["summary"]
+
+
+# f. price detection: currency words, "$", "dollars" and a bare two-decimal number; a number that is not a price is not an amount
+from voice_aisle_agent.agent.nodes.answerer_model import _amounts  # noqa: E402
+
+AMOUNTS = [
+    ("USD 15", [15.0]), ("15 USD", [15.0]), ("usd 15.00", [15.0]), ("US$ 15", [15.0]), ("$15", [15.0]), ("$ 15.50", [15.5]), ("15 dollars", [15.0]),
+    ("just 7 bucks", [7.0]), ("The cheapest is just 4.99.", [4.99]), ("only 4.99", [4.99]), ("Priced at 18.00 today", [18.0]),
+    ("The cheapest is just 4.99 and the other is 12.50.", [4.99, 12.5]), ("Now 12.50 each.", [12.5]), ("Costs $1,299.00.", [1299.0]),
+    ("2.5 inches", []), ("ages 3 to 5", []), ("Measures 10.25 cm across.", []), ("Weighs 1.50 pounds.", []), ("A set of 30 pieces.", []),
+    ("Sizes 4 and 6", []), ("A 12.50 inch ruler.", []), ("Version 2.0 of the kit.", []),
+]
+
+
+@pytest.mark.parametrize("text,expected", AMOUNTS)
+def test_amounts_finds_prices_and_nothing_else(text, expected):
+    assert _amounts(text) == expected
+
+
+@pytest.mark.parametrize("highlight", ["USD 15.", "Only 15 USD.", "Just 4.99 for the set.", "The cheapest is just 4.99 and the other is 12.50.", "$15.", "Costs 15 dollars."])
+def test_an_invented_price_in_a_new_form_is_dropped_from_a_highlight(highlight):
+    assert run(Model(good(("t-1", highlight))), NONTOXIC, PLAIN).updates["draft_answer"] == template(NONTOXIC, PLAIN)
+
+
+@pytest.mark.parametrize("spoken", ["The cheapest is just 4.99.", "It costs USD 15.", "Only 12.50 for the Maple Blocks Set.", "Two options, 15 USD each."])
+def test_an_invented_price_in_a_new_form_is_replaced_in_the_spoken_summary(spoken):
+    assert spoken_of(spoken, A, B) == template(A, B)["spoken_summary"]
+
+
+@pytest.mark.parametrize("highlight", ["Only 19.99 for the set.", "USD 19.99.", "A set at $19.99.", "Wooden blocks, 2.5 inches wide.", "Made of 30 pieces."])
+def test_a_price_that_equals_the_row_price_or_a_number_that_is_not_a_price_is_kept(highlight):
+    assert highlight in line(run(Model(good(("t-1", highlight))), NONTOXIC, PLAIN), "Maple Blocks Set")
+
+
+def test_a_spoken_amount_that_equals_a_table_price_or_the_budget_is_kept_in_the_new_forms():
+    assert spoken_of("The cheapest is only 19.99.", A, B).startswith("The cheapest is only 19.99")
+    assert spoken_of("Both are under USD 30.", A, B, constraints={"max_price": 30}).startswith("Both are under USD 30")
