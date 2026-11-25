@@ -132,6 +132,8 @@ def ask_model(state: dict, rows: list, deps) -> ModelOutcome:
     trace_prompt = {"file": prompt.file, "version": prompt.version}
     try:
         model = deps.llm("answerer")
+        if model is None:                             # no model configured for this role: the template runs, nothing to report
+            return ModelOutcome()
         reply = model.generate(_messages(state, prompt.system, rows), response_schema=SCHEMA)
         call = reply.to_trace()
     except Exception as exc:                          # timeout, rate limit, deadline, provider error, bad JSON: no call is recorded

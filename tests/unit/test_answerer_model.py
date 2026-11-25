@@ -293,3 +293,62 @@ def test_a_spoken_dollar_amount_that_equals_a_table_price_or_the_budget_is_kept(
 
 def test_an_empty_or_blank_spoken_summary_is_replaced_by_the_template_one():
     assert spoken_for("   ", A, B) == template(A, B)["spoken_summary"]
+
+
+# ---- the prompt (prompts/answerer_critic.md) -------------------------------------------------------------------------
+import re  # noqa: E402
+from pathlib import Path  # noqa: E402
+
+import jsonschema  # noqa: E402
+
+from voice_aisle_agent.agent.nodes.answerer_model import SAFETY_WORDS, clean_highlight, spoken_ok  # noqa: E402
+from voice_aisle_agent.agent.prompts import load_prompt  # noqa: E402
+
+PROMPTS_README = Path(__file__).resolve().parents[2] / "prompts" / "README.md"
+STOCK_WORDS = re.compile(r"\b(?:in stock|out of stock|sold out|available|availability|unavailable|ships?|shipping|delivery|delivered)\b", re.IGNORECASE)
+
+
+def prompt_examples():
+    text = load_prompt("answerer_critic").system
+    examples = re.findall(r"Input: (.*?)\nProducts: (.*?)\nOutput: (.*?)(?:\n\n|\Z)", text, re.DOTALL)
+    return [(request, json.loads(products), json.loads(output)) for request, products, output in examples]
+
+
+def test_the_prompt_loads_with_its_version_and_has_the_key_rules():
+    prompt = load_prompt("answerer_critic")
+    assert prompt.file == "prompts/answerer_critic.md" and prompt.version == "0.1"
+    system = prompt.system
+    for rule in ("ONE JSON object", "spoken_summary", "items", "doc_id", "highlight", "at most 40 words", "Use only the products you are given",
+                 "Never add a product", "Never write a price", "stock, delivery, or availability", "Never write a safety claim", "Never name another product"):
+        assert rule in system, rule
+
+
+def test_the_readme_has_one_row_for_the_prompt_mapped_to_the_answerer_node():
+    rows = [l for l in PROMPTS_README.read_text(encoding="utf-8").splitlines() if l.startswith("| `answerer_critic.md`")]
+    assert len(rows) == 1 and "0.1" in rows[0] and "answerer node" in rows[0] and "B6" in rows[0]
+
+
+def test_the_prompt_has_two_or_three_examples():
+    assert 2 <= len(prompt_examples()) <= 3
+
+
+@pytest.mark.parametrize("example", prompt_examples(), ids=lambda e: e[0][:30])
+def test_each_example_output_matches_the_schema_and_obeys_the_rules(example):
+    request, products, output = example
+    jsonschema.validate(output, SCHEMA)
+    assert set(output) == {"spoken_summary", "items"}
+    ids = {p["doc_id"] for p in products}
+    assert [i["doc_id"] for i in output["items"]] == [p["doc_id"] for p in products] and {i["doc_id"] for i in output["items"]} <= ids
+    rows = [{"doc_id": p["doc_id"], "title": p["title"], "price": p["price"]} for p in products]
+    assert spoken_ok(output["spoken_summary"], rows, {}) and "$" not in output["spoken_summary"]
+    titles = {p["title"] for p in products}
+    for item in output["items"]:
+        highlight = item["highlight"]
+        assert clean_highlight(highlight) == highlight and len(highlight.split()) < 20
+        assert not SAFETY_WORDS.search(highlight) and not STOCK_WORDS.search(highlight) and "$" not in highlight
+        assert not any(title in highlight for title in titles)
+
+
+def test_a_role_with_no_model_means_the_template_with_no_error_and_no_call():
+    result = answerer(state(A, B), Dependencies(rag_search=None, web_search=None, llm=lambda role: None))
+    assert result.updates["draft_answer"] == template(A, B) and result.errors == [] and result.llm_calls == [] and result.prompt is None

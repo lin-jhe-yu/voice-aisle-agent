@@ -15,6 +15,7 @@ from voice_aisle_agent.agent.conversation import Conversation
 from voice_aisle_agent.agent.deps import Dependencies
 from voice_aisle_agent.agent.fakes import FakeRagSearch, FakeWebSearch
 from voice_aisle_agent.agent.nodes import answerer as real_answerer_module
+from model_roles import router_only
 
 ROOT = Path(__file__).resolve().parents[2]
 SCHEMAS = {p.name: json.loads(p.read_text(encoding="utf-8")) for p in (ROOT / "docs" / "contracts").glob("*.schema.json")}
@@ -187,7 +188,7 @@ class _ScriptedLLM:
 
 def test_a_model_call_is_recorded_with_its_prompt_and_usage():
     llm = _ScriptedLLM()
-    trace = Conversation(make_deps(llm=llm)).ask("a puzzle under $20")
+    trace = Conversation(make_deps(llm=router_only(llm))).ask("a puzzle under $20")
     check_contract(trace)
     router_step = trace["steps"][1]
     assert router_step["prompt"] == {"file": "prompts/router.md", "version": "0.5"}

@@ -15,6 +15,7 @@ from voice_aisle_agent.agent.deps import Dependencies
 from voice_aisle_agent.agent.fakes import FakeRagSearch, FakeWebSearch
 from voice_aisle_agent.agent.nodes import answerer as answerer_module
 from voice_aisle_agent.agent.runtime import StepResult
+from model_roles import router_only
 
 ROOT = Path(__file__).resolve().parents[2]
 SCHEMAS = {p.name: json.loads(p.read_text(encoding="utf-8")) for p in (ROOT / "docs" / "contracts").glob("*.schema.json")}
@@ -174,7 +175,7 @@ def test_item_j_a_follow_up_sends_the_history_and_the_constraints_to_the_model()
     first = {"intent": "product_search", "needs_live_data": False, "constraints": {"topic": "science kit", "max_price": 30.0, "child_age_years": 9.0}}
     second = {"intent": "comparison", "needs_live_data": False, "constraints": {}}
     model = ScriptedModel(Reply(parsed=first), Reply(parsed=second))
-    conversation = Conversation(deps(llm=model))
+    conversation = Conversation(deps(llm=router_only(model)))
     conversation.ask(KIT)
     trace = conversation.ask("Which of those is the cheapest?")
     check(trace)
