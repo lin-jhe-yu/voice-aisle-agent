@@ -73,13 +73,28 @@ def test_request_id_is_the_responses_own_string():
     assert record_for(returning(FakeWebSearch()({"query": "x"})), "url")["request_id"] == "req-web-0001"
 
 
-@pytest.mark.parametrize("value", [None, 5, 1.5, True, ["req"], {"id": "x"}], ids=repr)
-def test_request_id_is_null_when_the_reply_has_none_or_a_non_string(value):
-    assert record_for(returning({**GOOD, "request_id": value}))["request_id"] is None
+@pytest.mark.parametrize("value", [None, 5, 1.5, True, ["req"], {"id": "x"}, ""], ids=repr)
+def test_a_reply_whose_request_id_is_not_a_non_empty_string_is_malformed(value):
+    response, record = timed_tool_call("rag.search", returning({**GOOD, "request_id": value}), {"query": "x"}, "doc_id")
+    assert response is None
+    assert record["status"] == "error" and record["result_count"] == 0 and record["result_ids"] == []
+    assert record["request_id"] is None and "request_id" in record["error"]
 
 
-def test_request_id_is_null_when_the_reply_has_no_request_id_key():
-    assert record_for(returning({k: v for k, v in GOOD.items() if k != "request_id"}))["request_id"] is None
+def test_a_reply_with_no_request_id_key_is_malformed():
+    response, record = timed_tool_call("rag.search", returning({k: v for k, v in GOOD.items() if k != "request_id"}), {"query": "x"}, "doc_id")
+    assert response is None and record["status"] == "error" and "request_id" in record["error"]
+    assert record["result_count"] == 0 and record["request_id"] is None
+
+
+def test_the_case_from_the_review_a_result_without_a_request_id_is_not_a_successful_call():
+    response, record = timed_tool_call("rag.search", returning({"results": [{"doc_id": "x"}]}), {"query": "x"}, "doc_id")
+    assert response is None and record["status"] == "error" and record["result_count"] == 0 and record["request_id"] is None
+
+
+def test_an_empty_result_list_with_a_valid_request_id_is_still_a_successful_call():
+    record = record_for(returning({**GOOD, "results": [], "count": 0}))
+    assert record["status"] == "ok" and record["result_count"] == 0 and record["request_id"] == GOOD["request_id"] and record["error"] is None
 
 
 def test_request_id_is_null_on_an_error_even_when_the_bad_reply_carried_one():

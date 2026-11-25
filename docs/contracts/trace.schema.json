@@ -225,7 +225,7 @@
                     "string",
                     "null"
                   ],
-                  "description": "The request_id of the tool response. Both tools answer with one, so it is null only when status is error (or a reply had none)."
+                  "description": "The request_id of the tool response. Both tools answer with a string one, so it is required (a non-empty string) when status is ok, and null when status is error."
                 }
               },
               "if": {
@@ -242,6 +242,14 @@
                 "properties": {
                   "result_count": {
                     "const": 0
+                  }
+                }
+              },
+              "else": {
+                "properties": {
+                  "request_id": {
+                    "type": "string",
+                    "minLength": 1
                   }
                 }
               }

@@ -358,6 +358,17 @@ def test_request_id_is_required_but_can_be_null():
         assert not accepts(TOOL_CALL_ITEM, {**TOOL_CALL, "request_id": bad})
 
 
+@pytest.mark.parametrize("bad", [None, "", 5, ["req"]], ids=repr)
+def test_a_successful_tool_call_needs_a_non_empty_string_request_id(bad):
+    assert accepts(TOOL_CALL_ITEM, TOOL_CALL)
+    assert not accepts(TOOL_CALL_ITEM, {**TOOL_CALL, "request_id": bad})
+    assert not accepts(TOOL_CALL_ITEM, {k: v for k, v in TOOL_CALL.items() if k != "request_id"})
+
+
+def test_an_empty_result_list_with_a_valid_request_id_is_a_valid_successful_record():
+    assert accepts(TOOL_CALL_ITEM, {**TOOL_CALL, "result_ids": [], "result_count": 0})
+
+
 @pytest.mark.parametrize("called_at", ["2026-11-17 18:05:12", "2026-11-17T18:05:12", "2026-11-17T18:05:12+01:00", "yesterday", "", None, 1763402712])
 def test_called_at_must_be_a_utc_timestamp(called_at):
     assert not accepts(TOOL_CALL_ITEM, {**TOOL_CALL, "called_at": called_at})
