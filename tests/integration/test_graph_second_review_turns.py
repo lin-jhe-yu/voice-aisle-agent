@@ -16,6 +16,7 @@ from voice_aisle_agent.agent.conversation import Conversation
 from voice_aisle_agent.agent.deps import Dependencies
 from voice_aisle_agent.agent.fakes import FakeRagSearch, FakeWebSearch
 from voice_aisle_agent.agent.nodes import answerer as answerer_module
+from trace_checks import check_token_relation
 
 ROOT = Path(__file__).resolve().parents[2]
 SCHEMAS = {p.name: json.loads(p.read_text(encoding="utf-8")) for p in (ROOT / "docs" / "contracts").glob("*.schema.json")}
@@ -54,6 +55,7 @@ def guard_with(rule):
 def ask(guard):
     trace = Conversation(deps(guard), overrides={"answerer": always_ungrounded}).ask(KIT)
     VALIDATOR.validate(trace)
+    check_token_relation(trace)
     return trace
 
 
@@ -96,4 +98,5 @@ def test_second_d_a_draft_the_guard_already_blocked_is_not_repaired_or_flagged_a
 def test_second_d_an_answer_the_critic_accepted_gets_only_one_guard_scan():
     trace = Conversation(deps(guard_with(lambda text: None))).ask(KIT)
     VALIDATOR.validate(trace)
+    check_token_relation(trace)
     assert nodes(trace).count("guard_out") == 1 and nodes(trace)[-1] == "guard_out"

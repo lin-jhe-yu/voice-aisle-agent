@@ -278,7 +278,7 @@ def test_the_failed_turn_fixture_has_failed_calls_with_and_without_tokens():
 
 
 def test_the_failed_turn_fixture_loads_only_explicitly_and_is_not_picked_up_by_the_trace_glob():
-    assert not list(FIXTURES.glob("*trace*.json")) or "agent_turn_model_failed.json" not in {p.name for p in FIXTURES.glob("*trace*.json")}
+    assert "agent_turn_model_failed.json" not in {p.name for p in FIXTURES.glob("*trace*.json")}
     assert (FIXTURES / "agent_turn_model_failed.json").exists()
 
 

@@ -9,6 +9,7 @@ import pytest
 from voice_aisle_agent.agent import prompts as prompts_module
 from voice_aisle_agent.agent.deps import Dependencies
 from voice_aisle_agent.agent.fakes import FakeRagSearch
+from voice_aisle_agent.agent.llm import LLMResponse, Usage
 from voice_aisle_agent.agent.nodes.answerer import answerer, repair_answer
 from voice_aisle_agent.agent.nodes.retriever import reconcile
 from voice_aisle_agent.agent.nodes.router import parse_constraints, router
@@ -22,8 +23,8 @@ class Reply:
         self.text = text if text is not None else json.dumps(parsed)
 
     def to_trace(self):
-        return {"provider": "fake", "model_id": "fake-model", "input_tokens": 40, "output_tokens": 12, "thinking_tokens": 0,
-                "latency_ms": 5, "attempts": 1, "finish_reason": "stop", "outcome": "ok"}
+        return LLMResponse(text="", provider="fake", model_id="fake-model", usage=Usage(40, 12, 0), latency_ms=5,
+                           finish_reason="stop").to_trace()
 
 
 class ScriptedModel:

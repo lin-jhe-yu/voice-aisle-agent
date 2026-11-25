@@ -59,6 +59,7 @@ def test_second_b_a_thousands_separator_is_part_of_the_number(text, expected):
 import json  # noqa: E402
 
 from voice_aisle_agent.agent.deps import Dependencies  # noqa: E402
+from voice_aisle_agent.agent.llm import LLMResponse, Usage  # noqa: E402
 from voice_aisle_agent.agent.nodes.router import router  # noqa: E402
 
 
@@ -67,8 +68,8 @@ class _Reply:
         self.parsed, self.text = parsed, json.dumps(parsed)
 
     def to_trace(self):
-        return {"provider": "fake", "model_id": "fake-model", "input_tokens": 1, "output_tokens": 1, "thinking_tokens": 0,
-                "latency_ms": 1, "attempts": 1, "finish_reason": "stop", "outcome": "ok"}
+        return LLMResponse(text="", provider="fake", model_id="fake-model", usage=Usage(1, 1, 0), latency_ms=1,
+                           finish_reason="stop").to_trace()
 
 
 class _Model:

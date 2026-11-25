@@ -77,16 +77,17 @@ def timed_tool_call(tool: str, call: Callable[[dict], dict], arguments: dict, id
             status, error = "ok", None
     except Exception as exc:  # a failed tool must not break the turn; the node reports it
         response, status, error = None, "error", f"{type(exc).__name__}: {exc}"
+    results = response["results"] if response is not None else []     # one place for the error-path rule: no ids, count 0
     record = {
         "tool": tool,
         "arguments": arguments,
         "status": status,
         "cached": bool((response or {}).get("cached", False)),
         "latency_ms": int((time.perf_counter() - t0) * 1000),
-        "result_ids": [e[id_key] for e in (response or {}).get("results", []) if isinstance(e, dict) and isinstance(e.get(id_key), str)],
+        "result_ids": [e[id_key] for e in results if isinstance(e, dict) and isinstance(e.get(id_key), str)],
         "error": error,
         "called_at": called_at,
-        "result_count": len(response["results"]) if response is not None else 0,       # 0 on an error; counts entries without an id too
+        "result_count": len(results),                    # 0 on an error; counts entries without an id too
         "request_id": response["request_id"] if response is not None else None,           # a string when the call is ok (checked above)
     }
     return response, record

@@ -13,8 +13,10 @@ from referencing import Registry, Resource
 from voice_aisle_agent.agent.conversation import Conversation
 from voice_aisle_agent.agent.deps import Dependencies
 from voice_aisle_agent.agent.fakes import FakeRagSearch, FakeWebSearch
+from voice_aisle_agent.agent.llm import LLMResponse, Usage
 from voice_aisle_agent.agent.nodes import answerer as answerer_module
 from voice_aisle_agent.agent.runtime import StepResult
+from trace_checks import check_token_relation
 
 ROOT = Path(__file__).resolve().parents[2]
 SCHEMAS = {p.name: json.loads(p.read_text(encoding="utf-8")) for p in (ROOT / "docs" / "contracts").glob("*.schema.json")}
@@ -33,8 +35,8 @@ class Reply:
         self.text = text if text is not None else json.dumps(parsed)
 
     def to_trace(self):
-        return {"provider": "fake", "model_id": "fake-model", "input_tokens": 40, "output_tokens": 12, "thinking_tokens": 0,
-                "latency_ms": 5, "attempts": 1, "finish_reason": "stop", "outcome": "ok"}
+        return LLMResponse(text="", provider="fake", model_id="fake-model", usage=Usage(40, 12, 0), latency_ms=5,
+                           finish_reason="stop").to_trace()
 
 
 class ScriptedModel:
@@ -64,6 +66,7 @@ def nodes(trace):
 
 def check(trace):
     VALIDATOR.validate(trace)
+    check_token_relation(trace)
     assert nodes(trace)[0] == "guard_in" and nodes(trace)[-1] == "guard_out"
     for step in trace["steps"]:
         assert (step["prompt"] is not None) == bool(step["llm_calls"]), step["node"]

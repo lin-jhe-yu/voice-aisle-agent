@@ -14,7 +14,9 @@ from referencing import Registry, Resource
 from voice_aisle_agent.agent.conversation import Conversation
 from voice_aisle_agent.agent.deps import Dependencies
 from voice_aisle_agent.agent.fakes import FakeRagSearch, FakeWebSearch
+from voice_aisle_agent.agent.llm import LLMResponse, Usage
 from voice_aisle_agent.agent.nodes import answerer as real_answerer_module
+from trace_checks import check_token_relation
 
 ROOT = Path(__file__).resolve().parents[2]
 SCHEMAS = {p.name: json.loads(p.read_text(encoding="utf-8")) for p in (ROOT / "docs" / "contracts").glob("*.schema.json")}
@@ -40,6 +42,7 @@ def tool_calls(trace, tool=None):
 
 def check_contract(trace):
     TRACE_VALIDATOR.validate(trace)
+    check_token_relation(trace)
     assert nodes(trace)[0] == "guard_in" and nodes(trace)[-1] == "guard_out"
     assert [s["index"] for s in trace["steps"]] == list(range(len(trace["steps"])))
     for step in trace["steps"]:
@@ -155,6 +158,7 @@ def test_a_draft_that_stays_ungrounded_is_passed_on_with_a_flag_not_hidden():
 
     trace = Conversation(make_deps(), overrides={"answerer": always_bad}).ask(SCIENCE_KIT)
     TRACE_VALIDATOR.validate(trace)
+    check_token_relation(trace)
     assert nodes(trace).count("answerer") == 2 and nodes(trace)[-1] == "guard_out"
     assert "ungrounded_after_revision" in trace["answer"]["safety"]["flags"]
     assert any(e.startswith("critic:") for e in trace["errors"])
@@ -165,8 +169,8 @@ class _Reply:
         self.parsed, self.text = parsed, json.dumps(parsed)
 
     def to_trace(self):
-        return {"provider": "fake", "model_id": "fake-model", "input_tokens": 40, "output_tokens": 12, "thinking_tokens": 0,
-                "latency_ms": 5, "attempts": 1, "finish_reason": "stop", "outcome": "ok"}
+        return LLMResponse(text="", provider="fake", model_id="fake-model", usage=Usage(40, 12, 0), latency_ms=5,
+                           finish_reason="stop").to_trace()
 
 
 class _ScriptedLLM:
@@ -208,5 +212,6 @@ def test_an_output_guard_block_replaces_the_answer_with_a_refusal():
 
     trace = Conversation(make_deps(guard=block_output)).ask(SCIENCE_KIT)
     TRACE_VALIDATOR.validate(trace)
+    check_token_relation(trace)
     assert trace["answer"]["safety"]["blocked"] is True and "blocked_by_guard_out" in trace["answer"]["safety"]["flags"]
     assert trace["answer"]["comparison_table"] == [] and trace["answer"]["citations"] == []

@@ -109,8 +109,6 @@ def test_the_record_keeps_every_key_it_had_and_adds_exactly_three():
 
 
 # ---- outcome of a model call -------------------------------------------------------------------------------------
-def test_a_successful_model_call_says_outcome_ok_and_keeps_every_other_field():
-    record = FakeChatModel(role="router").generate([{"role": "user", "content": "hi"}]).to_trace()
-    assert record["outcome"] == "ok"
-    assert set(record) == {"provider", "model_id", "input_tokens", "output_tokens", "thinking_tokens", "latency_ms", "attempts",
-                           "finish_reason", "outcome"}
+def test_a_successful_model_call_says_outcome_ok():
+    """The full key set of the record is pinned once, in test_llm_fake.py::test_trace_record_has_the_fields_the_trace_needs."""
+    assert FakeChatModel(role="router").generate([{"role": "user", "content": "hi"}]).to_trace()["outcome"] == "ok"
