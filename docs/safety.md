@@ -53,13 +53,32 @@ before, and "no small parts" in an answer is still a claim that needs the same w
 
 ## Unsupported claims
 
-`unsupported_claims` checks safety, age and material claims against the retrieved `title` and `features_text` of each
-product the claim refers to. A claim is unsupported if any of those products lacks matching evidence, or if the
-checker cannot identify a product to check ([#72](https://github.com/lin-jhe-yu/voice-aisle-agent/issues/72)).
-For example, if the answer says both kits are BPA-free, each kit needs its own matching evidence.
+`unsupported_claims(answer_text, table, evidence)` lists claims in the answer that a product they are about does not
+make: non-toxic, BPA-free, phthalate-free, lead-free, hypoallergenic, flame retardant, "no small parts", "safe for
+babies, infants, toddlers, children, or kids", and "suitable for babies, infants, or newborns". `table` is the answer's
+`comparison_table` (rows with `doc_id` and `title`); `evidence` is the retrieved products (rows with `doc_id`, `title`,
+`features_text`, as `rag.search` returns them). The text of a product is its title plus its features text.
 
-The patterns cover non-toxic, BPA-free, phthalate-free, lead-free, hypoallergenic, flame retardant, "no small parts",
-"safe for babies, infants, toddlers, children, or kids", and "suitable for babies, infants, or newborns".
+As implemented in [#72](https://github.com/lin-jhe-yu/voice-aisle-agent/issues/72), the checker attributes each claim
+to products using these rules. For example, if the answer says both kits are BPA-free, each kit needs its own evidence.
+
+1. A claim belongs to the products named in its own sentence (by title, in any case, or by `doc_id`). Every one of
+   them must have the claim in its own text.
+2. A sentence that names no product follows the nearest earlier sentence that names any ("Bead Kit is popular. It has
+   no small parts." is about Bead Kit).
+3. A claim in a sentence with a plural word (both, all, each, these, every), or with no product named before it, is
+   about every product in the table; every one of them must have it.
+4. A product that has no evidence row, or has no text, never supports a claim. A claim with no product to check it
+   against (an empty table) is unsupported.
+
+Sentences end at `.`, `!`, `?` followed by a space, or at a new line; a period inside a product title ("Mr. Potato
+Head") does not end one.
+
+Known cost: the rule is conservative and matches on text. It can flag a true claim written in a shared sentence ("Paint
+Set and Marker Pack are great, and the paint is non-toxic" needs the claim in both texts), a claim after a shortened
+or reworded title (the product is not named, so the claim is about every product in the table), and a sentence with a
+plural word that is not about the table ("all in one box"). It never accepts a claim that no product text has. Once the
+answerer (B5/B6) emits its claims per table row, matching will no longer depend on the wording of the text.
 
 ## B12 scenarios for unsafe and out-of-scope requests
 
@@ -110,7 +129,7 @@ should check that the retriever asks for enough candidates before the policy is 
 - Specification ages are unreliable; the text age is a second opinion that is also only a pattern match
   (it can read an age from a sentence about something else, and it misses ages written in other ways).
 - A product with no age is excluded for children under 3 and kept with a warning for older children.
-- The claim check is a keyword match; it does not understand negation ("not BPA-free" counts as the claim).
+- The claim check is a keyword match on the product text; it does not understand negation ("not BPA-free" counts as the claim).
 
 ## How it is tested
 
