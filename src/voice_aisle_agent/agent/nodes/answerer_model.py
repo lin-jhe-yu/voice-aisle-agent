@@ -3,18 +3,21 @@
 The model never writes a product, a price, an age, a caution or a citation. It gets the retrieved products and returns
 {spoken_summary, items: [{doc_id, highlight}]}. Code puts each highlight on the line of its product (the line, the rows and the
 citations are built from the retrieved data as before), drops an item whose doc_id is not one of the shown rows, and falls back to
-the template answer when the model fails or returns something unusable. Nothing here raises: a failed or odd reply becomes an
-errors line, never a crashed turn. The model is called once per turn; a revision after the critic never calls it again.
+the template answer when the model fails or returns something unusable. Nothing here raises: a failed or odd reply, or a prompt
+file that cannot be read, becomes an errors line, never a crashed turn. The prompt file is read only when a model is going to be called. The model is called once per turn; a revision after the critic never calls it again.
 """
 from __future__ import annotations
 
 import json
+import logging
 import re
 from dataclasses import dataclass, field
 
 from voice_aisle_agent.agent.guardrails.age_safety import CLAIM_PATTERNS, claim_problems, effective_min_age
 from voice_aisle_agent.agent.llm import LLMCallError
 from voice_aisle_agent.agent.prompts import load_prompt
+
+logger = logging.getLogger(__name__)
 
 PROMPT = "answerer_critic"
 HISTORY_MESSAGES = 6          # how many earlier messages the model sees (the same as the router)
@@ -274,12 +277,20 @@ def ask_model(state: dict, rows: list, deps) -> ModelOutcome:
     """The highlights and the spoken summary from the model, or an empty outcome that makes the answerer use the template."""
     if getattr(deps, "llm", None) is None or not rows:
         return ModelOutcome()
-    prompt = load_prompt(PROMPT)                     # a missing prompt file is a repository error and is raised
-    trace_prompt = {"file": prompt.file, "version": prompt.version}
     try:
         model = deps.llm("answerer")
-        if model is None:                             # no model configured for this role: the template runs, nothing to report
-            return ModelOutcome()
+    except Exception as exc:                          # a factory that fails (missing key, bad settings): no call is recorded
+        return ModelOutcome(errors=[f"answerer: model failed: {_short(exc)}; used the template"])
+    if model is None:                                 # no model configured for this role: the template runs, nothing to report, no prompt is read
+        return ModelOutcome()
+    try:
+        prompt = load_prompt(PROMPT)
+    except Exception as exc:                          # missing, unreadable or incomplete prompt file: the template answer, never a crashed turn
+        note = f"the prompt file prompts/{PROMPT}.md could not be read ({type(exc).__name__}); the template answer is used"
+        logger.warning("answerer prompt could not be loaded: %s", exc)
+        return ModelOutcome(errors=numbered([note]))
+    trace_prompt = {"file": prompt.file, "version": prompt.version}
+    try:
         reply = model.generate(_messages(state, prompt.system, rows), response_schema=SCHEMA)
         call = reply.to_trace()
     except Exception as exc:                          # timeout, rate limit, deadline, provider error, bad JSON: no call is recorded

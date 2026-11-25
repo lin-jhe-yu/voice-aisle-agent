@@ -743,3 +743,42 @@ def test_a_price_that_equals_the_row_price_or_a_number_that_is_not_a_price_is_ke
 def test_a_spoken_amount_that_equals_a_table_price_or_the_budget_is_kept_in_the_new_forms():
     assert spoken_of("The cheapest is only 19.99.", A, B).startswith("The cheapest is only 19.99")
     assert spoken_of("Both are under USD 30.", A, B, constraints={"max_price": 30}).startswith("Both are under USD 30")
+
+
+# g. the prompt file is read only when the model is going to be called, and a bad prompt file never crashes the turn
+from voice_aisle_agent.agent import prompts as prompts_module  # noqa: E402
+
+
+def point_prompts_at(monkeypatch, folder):
+    monkeypatch.setattr(prompts_module, "PROMPTS_DIR", folder)
+
+
+def test_a_role_with_no_model_never_reads_the_prompt_file(monkeypatch, tmp_path):
+    point_prompts_at(monkeypatch, tmp_path)                                  # an empty folder: no answerer_critic.md
+    result = answerer(state(A, B), Dependencies(rag_search=None, web_search=None, llm=lambda role: None))
+    assert result.updates["draft_answer"] == template(A, B) and result.errors == [] and result.llm_calls == [] and result.prompt is None
+
+
+def test_no_llm_at_all_never_reads_the_prompt_file(monkeypatch, tmp_path):
+    point_prompts_at(monkeypatch, tmp_path)
+    assert answerer(state(A, B), Dependencies(rag_search=None, web_search=None)).errors == []
+
+
+@pytest.mark.parametrize("content", [None, "no version here\n## System prompt\ntext", "Version: 0.1\n", "Version: 0.1\n## System prompt\n   \n"],
+                         ids=["missing", "no version", "no system section", "empty system section"])
+def test_a_missing_or_unreadable_prompt_file_gives_the_template_with_a_note_and_never_raises(monkeypatch, tmp_path, content):
+    if content is not None:
+        (tmp_path / "answerer_critic.md").write_text(content, encoding="utf-8")
+    point_prompts_at(monkeypatch, tmp_path)
+    model = Model(good(("m-1", "Sturdy blocks.")))
+    result = run(model, A, B)
+    assert result.updates["draft_answer"] == template(A, B) and model.calls == [] and result.llm_calls == [] and result.prompt is None
+    assert len(result.errors) == 1 and result.errors[0].startswith("answerer_note: 1. ") and "prompts/answerer_critic.md" in result.errors[0]
+    assert "PromptError" in result.errors[0] and str(tmp_path) not in result.errors[0]               # the type, never a local path
+
+
+def test_an_undecodable_prompt_file_is_a_note_too(monkeypatch, tmp_path):
+    (tmp_path / "answerer_critic.md").write_bytes(b"Version: 0.1\n## System prompt\n\xff\xfe\x00bad")
+    point_prompts_at(monkeypatch, tmp_path)
+    result = run(Model(good(("m-1", "Sturdy blocks."))), A, B)
+    assert result.updates["draft_answer"] == template(A, B) and result.errors[0].startswith("answerer_note: 1. ")
