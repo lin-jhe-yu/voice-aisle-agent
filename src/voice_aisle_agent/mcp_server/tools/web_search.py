@@ -16,6 +16,7 @@ The key is read from SEARCH_API_KEY and is never logged or returned.
 """
 from __future__ import annotations
 
+import copy
 import json
 import logging
 import os
@@ -49,8 +50,21 @@ DEFAULT_ALLOWED_DOMAINS = (
 
 _PRICE = re.compile(r"(?<![\w$])\$\s?(\d{1,4}(?:,\d{3})*(?:\.\d{2})?)(?!\d)")
 _BARE_PRICE = re.compile(r"^\s*\$?\s?(\d{1,4}(?:,\d{3})*(?:\.\d{1,2})?)\s*$")
-_OUT_OF_STOCK = re.compile(r"\b(out of stock|sold out|currently unavailable|not available|unavailable)\b", re.I)
-_IN_STOCK = re.compile(r"\b(in stock|available now|ships today|add to cart)\b", re.I)
+# Negations are checked first, so "not in stock" or "currently not in stock at this store" never reads as
+# in stock. "Add to cart" is not evidence of stock (many sites show it for back-ordered items).
+_OUT_OF_STOCK = re.compile(
+    r"\b(out of stock|sold out|unavailable|no longer (?:available|sold|in stock)"
+    r"|not (?:\w+ ){0,2}(?:in stock|available))\b",
+    re.I,
+)
+_IN_STOCK = re.compile(r"\b(in stock|available now|ships today)\b", re.I)
+# Words that make a dollar amount something other than the item's current price: an old price ("was"),
+# a threshold ("over", "under", "free shipping"), a range start ("from", "starting at"), or a saving.
+_NOT_A_PRICE_BEFORE = re.compile(
+    r"\b(was|were|over|under|from|save|saving|free shipping|starting at|as low as|up to|reg\.?|regular|list|msrp)\W*$",
+    re.I,
+)
+_NOT_A_PRICE_AFTER = re.compile(r"^\W*(off|or more|and up|\+)", re.I)
 
 
 class WebSearchConfigError(RuntimeError):
@@ -78,8 +92,24 @@ def domain_allowed(domain: str, allowed: tuple[str, ...] | list[str]) -> bool:
     return any(domain == a or domain.endswith("." + a) for a in allowed)
 
 
+def _single_price(text: str) -> float | None:
+    """The price in free text, only when it is unambiguous: exactly one dollar amount, and the words
+    around it do not make it an old price, a threshold, a range start, or a saving. Otherwise None:
+    a missing price is safer than a wrong one, because the answer cites it to the user."""
+    matches = list(_PRICE.finditer(text))
+    if len(matches) != 1:
+        return None
+    match = matches[0]
+    before = text[max(0, match.start() - 25):match.start()]
+    after = text[match.end():match.end() + 12]
+    if _NOT_A_PRICE_BEFORE.search(before) or _NOT_A_PRICE_AFTER.search(after):
+        return None
+    return float(match.group(1).replace(",", ""))
+
+
 def parse_price(*texts: Any) -> float | None:
-    """First USD amount in the given values: a number, "$12.99", or "12.99" in a price field."""
+    """USD price from the given values in order: the price field first (a number, "$12.99", or a bare
+    "12.99"), then free text such as the snippet, which counts only when unambiguous (_single_price)."""
     for index, text in enumerate(texts):
         if text is None or isinstance(text, bool):
             continue
@@ -89,9 +119,9 @@ def parse_price(*texts: Any) -> float | None:
         bare = _BARE_PRICE.match(text) if index == 0 else None  # a bare number only in the price field
         if bare:
             return float(bare.group(1).replace(",", ""))
-        match = _PRICE.search(text)
-        if match:
-            return float(match.group(1).replace(",", ""))
+        price = _single_price(text)
+        if price is not None:
+            return price
     return None
 
 
@@ -223,7 +253,7 @@ class WebSearch:
         key = (self.endpoint, query.lower(), tuple(domains))
         hit = self.cache.get(key)
         if hit is not None:
-            return response(hit, cached=True)
+            return response(copy.deepcopy(hit), cached=True)  # a copy: callers never share cached dicts
 
         if not self._api_key:
             raise WebSearchConfigError("SEARCH_API_KEY is not set; live search is unavailable")
@@ -231,13 +261,15 @@ class WebSearch:
         self.bucket.acquire()
 
         body = {"q": self._query_text(query, requested, domains), "num": UPSTREAM_RESULTS, "gl": "us", "hl": "en"}
-        payload = self._transport(self.endpoint, body, self._api_key, self._timeout_s)
-        used = self.budget.record()
+        try:
+            payload = self._transport(self.endpoint, body, self._api_key, self._timeout_s)
+        finally:
+            used = self.budget.record()  # a failed upstream call counts too: the budget errs on the safe side
         retrieved_at = self._now()
         normalized = normalize_serper(payload, retrieved_at)
         kept = [r for r in normalized if domain_allowed(r["source_domain"], domains)]
         logger.info(
             "web.search upstream: %d hits, %d allow-listed, queries used %d", len(normalized), len(kept), used
         )
-        self.cache.set(key, kept)
+        self.cache.set(key, copy.deepcopy(kept))
         return response(kept, cached=False)

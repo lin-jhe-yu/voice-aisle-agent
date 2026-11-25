@@ -1,8 +1,10 @@
 """In-memory TTL cache for web.search (issue B2).
 
 Decision 001 sets the time to live at 180 seconds (the assignment asks for 60 to 300). Entries live in
-the server process only; nothing is written to disk, so no search result outlives the server. The
-clock is injectable so tests do not sleep.
+the server process only and the cache writes nothing to disk. Search results do outlive the server in
+one place: the MCP call log ($LOG_DIR/mcp_tool_calls.jsonl, local and git-ignored) records each full
+response (titles, snippets, prices, URLs), as decision 001 states. The clock is injectable so tests do
+not sleep.
 """
 from __future__ import annotations
 

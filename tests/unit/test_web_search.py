@@ -219,3 +219,57 @@ def test_domain_matching():
     assert ws.domain_allowed("shop.lego.com", ("lego.com",))
     assert not ws.domain_allowed("notlego.com", ("lego.com",))
     assert ws.domain_of("https://WWW.Walmart.com/ip/1") == "walmart.com"
+
+
+@pytest.mark.parametrize("snippet, expected", [
+    ("Free shipping on orders over $35. LEGO Classic $29.99", None),  # two amounts: ambiguous
+    ("Was $49.99, now $29.99", None),
+    ("Free shipping over $35", None),
+    ("Prices from $19.99", None),
+    ("Save $5 today", None),
+    ("Get $5 off this kit", None),
+    ("Starting at $12.00", None),
+    ("LEGO Classic Creative Box. $29.99 at Walmart.", 29.99),
+    ("Only $1,299.00 today", 1299.0),
+])
+def test_snippet_price_only_when_unambiguous(snippet, expected):
+    assert ws.parse_price(None, snippet) == expected
+
+
+def test_price_field_still_wins_over_an_ambiguous_snippet():
+    assert ws.parse_price("$24.99", "Was $49.99, now $29.99") == 24.99
+
+
+@pytest.mark.parametrize("text, expected", [
+    ("Not in stock", "out_of_stock"),
+    ("Currently not in stock at this store", "out_of_stock"),
+    ("No longer available", "out_of_stock"),
+    ("Out of stock online", "out_of_stock"),
+    ("Not available for delivery", "out_of_stock"),
+    ("Add to cart", "unknown"),
+    ("In stock and ready to ship", "in_stock"),
+    ("Ships today", "in_stock"),
+    ("Great kit for ages 8+", "unknown"),
+])
+def test_availability_checks_negations_first(text, expected):
+    assert ws.parse_availability(text) == expected
+
+
+def test_cached_results_are_copies_not_shared(make_ws):
+    search, _ = make_ws()
+    first = search({"query": "volcano kit"})
+    first["results"][0]["price"] = 0.01  # a caller mutating its response
+    second = search({"query": "volcano kit"})
+    assert second["cached"] is True and second["results"][0]["price"] != 0.01
+    second["results"][0]["title"] = "changed"
+    assert search({"query": "volcano kit"})["results"][0]["title"] != "changed"
+
+
+def test_failed_upstream_call_counts_in_the_budget(make_ws, tmp_path):
+    def failing(endpoint, body, api_key, timeout_s):
+        raise RuntimeError("Serper returned HTTP 500")
+
+    search, _ = make_ws(transport=failing, max_queries=5)
+    with pytest.raises(RuntimeError, match="HTTP 500"):
+        search({"query": "volcano kit"})
+    assert json.loads((tmp_path / "usage.json").read_text())["total"] == 1
