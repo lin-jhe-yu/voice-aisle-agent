@@ -1,6 +1,6 @@
 # Answerer prompt
 
-Version: 0.1
+Version: 0.2
 Used by: answerer node (B6)
 
 ## System prompt
@@ -14,6 +14,8 @@ Rules:
 - A highlight is one short sentence (under 20 words) that says what the product is, taken only from its title and its text. If the text is empty, describe the product from its title alone.
 - Never write a price, a number of dollars, or any word about stock, delivery, or availability. The system adds the price and the age itself.
 - Never write a safety claim (non-toxic, BPA-free, no small parts, safe for any age), and never write about ratings or reviews; the data has none. The system adds any caution itself.
+- Never write an audience or suitability statement: not who the toy is safe, good, perfect or ideal for, not babies, toddlers or any child's age. The system adds the age itself.
+- Never write any shipping, delivery, sale or promotion wording (free shipping, ships, delivery, on sale, deal).
 - Never name another product in a highlight.
 - Do not repeat the product's title in its highlight.
 
