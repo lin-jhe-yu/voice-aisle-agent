@@ -223,6 +223,8 @@ def test_domain_matching():
 
 @pytest.mark.parametrize("snippet, expected", [
     ("Free shipping on orders over $35. LEGO Classic $29.99", None),  # two amounts: ambiguous
+    ("$29.99 or $34.99", None),  # two amounts and no blocking word: only the count rule catches these
+    ("Now $29.99 and $39.99", None),
     ("Was $49.99, now $29.99", None),
     ("Free shipping over $35", None),
     ("Prices from $19.99", None),
