@@ -52,6 +52,8 @@ _NUM = r"\d[\d,]*(?:\.\d+)?"
 _UNITS = r"inch(?:es)?|in\b|cm|mm|m\b|ft\b|feet|foot|yards?|oz\b|ounces?|lbs?\b|pounds?|kg\b|g\b|grams?|ml\b|l\b|liters?|litres?|%|pieces?|pcs\b|years?|months?|x\b|-"
 # A price is a number after "$", "US$" or "USD", before "dollars", "bucks" or "USD", or a bare number with two decimals ("just 4.99") that
 # is not followed by a unit ("2.5 inches", "ages 3 to 5" and "30 pieces" are not prices).
+# The critic gives a sentence with one of these words to every row of the table; a highlight is about one product, so it may not use them.
+PLURAL_QUANTIFIERS = re.compile(r"\b(?:each|every|all|both|these|those)\b", re.IGNORECASE)
 DOLLARS = re.compile(rf"(?:us\s?\$|usd|\$)\s?({_NUM})|({_NUM})\s*(?:dollars?|bucks?|usd)\b|(?<![\w.,$])(\d+\.\d{{2}})(?!\d)(?!\s*(?:{_UNITS}))", re.IGNORECASE)
 NUMBER_WORDS = ("zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|"
                 "twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundred|thousand")
@@ -211,6 +213,8 @@ def highlight_problem(state: dict, row: dict, highlight: str, rows: list, produc
             return "it has a stock word and no live result says so"
         if (negative and availability != "out_of_stock") or (positive and not negative and availability == "out_of_stock") or (positive and negative):
             return "its stock word contradicts the live result"
+    if PLURAL_QUANTIFIERS.search(highlight):
+        return "it has a plural word (each, every, all, both, these, those) in a line about one product"
     if SUITABILITY.search(highlight):
         return "it says who the toy is safe or good for"
     claims = claim_problems(f"- {row['title']}: {highlight}", [row], [product])

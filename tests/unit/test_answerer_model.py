@@ -782,3 +782,32 @@ def test_an_undecodable_prompt_file_is_a_note_too(monkeypatch, tmp_path):
     point_prompts_at(monkeypatch, tmp_path)
     result = run(Model(good(("m-1", "Sturdy blocks."))), A, B)
     assert result.updates["draft_answer"] == template(A, B) and result.errors[0].startswith("answerer_note: 1. ")
+
+
+# h. a plural quantifier in a one-product highlight is dropped, so the answerer and the critic agree
+from voice_aisle_agent.agent.nodes.critic import critic  # noqa: E402
+
+PLURALS = ["Each block is non-toxic.", "Every piece stacks.", "All pieces are wooden.", "Both blocks fit together.", "These blocks are sturdy.",
+           "Those cups nest inside one another."]
+SUPPORTED = toy("p-1", "Maple Blocks Set", features="Non-toxic wooden blocks.")
+P2 = toy("p-2", "Pine Puzzle Box", features="A wooden puzzle box.", price=24.5)
+P3 = toy("p-3", "Cedar Stacking Cups", age=1, price=9.0)
+
+
+@pytest.mark.parametrize("highlight", PLURALS)
+def test_a_highlight_with_a_plural_quantifier_is_dropped_for_its_one_product(highlight):
+    result = run(Model(good(("p-1", highlight), ("p-2", "A wooden puzzle box."), ("p-3", "Cups that stack."))), SUPPORTED, P2, P3)
+    assert highlight not in result.updates["draft_answer"]["text"] and "A wooden puzzle box." in result.updates["draft_answer"]["text"]
+    assert any("p-1" in n and "dropped a highlight" in n for n in notes_of(result))
+
+
+def test_a_plural_free_claim_the_text_supports_is_kept():
+    assert "Wooden blocks with non-toxic paint." in line(run(Model(good(("p-1", "Wooden blocks with non-toxic paint."))), SUPPORTED, P2, P3), "Maple Blocks Set")
+
+
+def test_the_critic_has_no_issue_with_the_answer_after_the_plural_highlight_was_dropped():
+    st = state(SUPPORTED, P2, P3)
+    result = answerer(st, Dependencies(rag_search=None, web_search=None, llm=Model(good(("p-1", "Each block is non-toxic."), ("p-2", "A box."), ("p-3", "Cups.")))))
+    st.update(result.updates)
+    verdict = critic(st, Dependencies(rag_search=None, web_search=None))
+    assert verdict.updates.get("revisions", 0) == 0 and "problem" not in verdict.summary
