@@ -18,6 +18,8 @@ UNDER_3 = 3          # children younger than this get the strictest rules (years
 COLLECTOR_AGE = 13   # a product with a minimum age at or above this is a collector or adult product (years)
 CONFLICT_GAP = 2     # the text age this many years above the specification age is a conflict (years)
 
+HIGH_PIECE_SENTENCE = "has a high piece count, so it may contain small pieces"   # never says "small parts": that is a claim
+
 OK, WARN, EXCLUDE = "ok", "warn", "exclude"
 _SEVERITY = {OK: 0, WARN: 1, EXCLUDE: 2}
 
@@ -180,14 +182,31 @@ def assess(product: Mapping[str, Any], child_age_years: float | None, for_child:
 # ---------------------------------------------------------------------------------------------
 # A list of products
 # ---------------------------------------------------------------------------------------------
+def _join(parts: list[str]) -> str:
+    return parts[0] if len(parts) == 1 else ", ".join(parts[:-1]) + " and " + parts[-1]
+
+
 def _caution(item: PolicyItem) -> str:
+    """One sentence per product: the title once, and every reason the product has.
+
+    A flag that has no sentence is ignored when a known reason is present; with none, the sentence is neutral and never
+    claims small parts.
+    """
     title, flags = _title(item.product), item.assessment.flags
-    not_stated, small_parts = "age_not_stated" in flags, "small_parts_warning" in flags
-    if not_stated and small_parts:
+    not_stated, small_parts, many_pieces = "age_not_stated" in flags, "small_parts_warning" in flags, "high_piece_count" in flags
+    if not_stated and small_parts and not many_pieces:
         return f"Age not stated for {title}: check the box before buying; it also carries a small-parts warning."
-    if not_stated:
+    if not_stated and not small_parts and not many_pieces:
         return f"Age not stated for {title}: check the box before buying."
-    return f"{title} carries a small-parts warning."
+    if small_parts and not not_stated and not many_pieces:
+        return f"{title} carries a small-parts warning."
+    if many_pieces and not not_stated and not small_parts:
+        return f"{title} {HIGH_PIECE_SENTENCE}; check the box before buying."
+    if not (not_stated or small_parts or many_pieces):
+        return f"{title} has a safety note."
+    reasons = ([] if not not_stated else ["no stated age"]) + ([] if not small_parts else ["a small-parts warning"]) \
+        + ([] if not many_pieces else ["a high piece count (it may contain small pieces)"])
+    return f"{title} has {_join(reasons)}; check the box before buying."
 
 
 def apply_age_policy(products: Sequence[Mapping[str, Any]], child_age_years: float | None,
