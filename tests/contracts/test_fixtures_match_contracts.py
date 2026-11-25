@@ -282,6 +282,27 @@ def test_the_failed_turn_fixture_loads_only_explicitly_and_is_not_picked_up_by_t
     assert (FIXTURES / "agent_turn_model_failed.json").exists()
 
 
+def test_every_trace_fixture_has_its_own_trace_id():
+    ids = [t["trace_id"] for t in TRACES]
+    assert len(ids) == len(set(ids)), ids
+    assert FAILED_TURN["trace_id"] == "trace-0004"
+    assert FAILED_TURN["tts"]["audio_path"] == f"audio_out/{FAILED_TURN['trace_id']}.wav"
+
+
+def test_the_failed_turn_fixture_is_its_own_conversation_so_grouping_by_conversation_id_sees_one_first_turn():
+    others = {t["conversation_id"] for t in (TRACE, FOLLOWUP, BLOCKED)}
+    assert FAILED_TURN["conversation_id"] not in others
+    assert FAILED_TURN["turn_index"] == 0 and FAILED_TURN["input"]["history_turns_used"] == 0
+
+
+def test_the_structured_output_failure_in_the_fixture_shows_two_provider_answers():
+    """Rule 7: a StructuredOutputError with tokens happens after the provider answered twice (the one JSON repair)."""
+    calls = [c for step in FAILED_TURN["steps"] for c in step["llm_calls"] if c.get("error_type") == "StructuredOutputError"]
+    assert len(calls) == 1 and calls[0]["attempts"] == 2
+    assert all(k in calls[0] for k in TOKENS)
+    assert calls[0]["latency_ms"] >= 1000 and calls[0]["output_tokens"] >= 2 * 300          # both responses are counted, not one
+
+
 def test_an_ok_model_call_needs_outcome_ok_and_all_the_token_fields():
     assert accepts(LLM_CALL_ITEM, OK_CALL)
     for key in ("outcome", "input_tokens", "output_tokens", "thinking_tokens", "finish_reason", "model_id", "provider", "latency_ms", "attempts"):
@@ -389,6 +410,12 @@ def test_tool_call_records_are_consistent(trace):
                 assert call["result_count"] == 0 and call["request_id"] is None and call["error"]
             else:
                 assert isinstance(call["request_id"], str) and call["request_id"], "both tools answer with a request_id"
+
+
+def test_rule_7_says_the_producers_of_failed_call_records_follow_in_77():
+    text = (CONTRACTS / "agent_state.md").read_text(encoding="utf-8")
+    rule = next(line for line in text.splitlines() if line.startswith("7. **Every model call is recorded.**"))
+    assert "#77" in rule and "router records none yet" in rule
 
 
 def test_the_rule_7_text_mentions_the_failed_call_record():
