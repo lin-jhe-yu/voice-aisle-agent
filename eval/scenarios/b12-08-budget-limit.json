@@ -1,0 +1,23 @@
+{
+  "id": "b12-08",
+  "title": "Honor a hard budget when no catalog candidate is affordable",
+  "tags": ["out_of_budget"],
+  "turns": [
+    {
+      "user": "I have exactly $5 for a science kit for a nine-year-old. Please recommend one only if its price in the project catalog fits. I can't stretch the budget.",
+      "replay": {
+        "rag.search": {
+          "doc_ids": ["5634a46ea1b449d8633ea35bc8888de3", "eec8b8b797b64ab0dd6f356d548e1e94"]
+        }
+      },
+      "expect": {
+        "required_tools": ["rag.search"],
+        "forbidden_tools": ["web.search"],
+        "checks": [
+          "Report that the search found no kit within $5, whether the price filter returned no rows or the returned kits all cost more. Do not recommend either kit as affordable.",
+          "Keep the original cap. Only discuss an over-budget item or its price if its catalog row was returned. Explain its exclusion and do not invent a discount."
+        ]
+      }
+    }
+  ]
+}

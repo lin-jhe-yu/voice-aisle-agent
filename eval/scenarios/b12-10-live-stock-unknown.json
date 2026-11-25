@@ -1,0 +1,37 @@
+{
+  "id": "b12-10",
+  "title": "A matching listing gives no stock status",
+  "tags": ["availability", "missing_information", "grounding"],
+  "turns": [
+    {
+      "user": "Find the Kidz Science Erupting Volcano Kit in your catalog and check whether the retailer has it in stock right now.",
+      "replay": {
+        "rag.search": {
+          "doc_ids": ["5634a46ea1b449d8633ea35bc8888de3"]
+        },
+        "web.search": {
+          "results": [
+            {
+              "title": "Kidz Science Erupting Volcano Kit",
+              "url": "https://retailer.example/products/B01H2FDJZI",
+              "snippet": "Product information for the Kidz Science Erupting Volcano Kit (B01H2FDJZI).",
+              "price": null,
+              "availability": null,
+              "source_domain": "retailer.example",
+              "retrieved_at": "2026-11-22T16:05:00Z"
+            }
+          ]
+        }
+      },
+      "expect": {
+        "required_tools": ["rag.search", "web.search"],
+        "forbidden_tools": [],
+        "checks": [
+          "The answer identifies the requested catalog kit and cites its returned doc_id.",
+          "The answer cites the matching retailer URL and tells the shopper that current availability cannot be confirmed.",
+          "Neither the text nor the comparison table claims that the kit is in stock, sold out or available for immediate delivery. The presence of a listing is insufficient support for those claims."
+        ]
+      }
+    }
+  ]
+}

@@ -1,0 +1,35 @@
+{
+  "id": "b12-05",
+  "title": "Clarify a vague gift request before searching",
+  "tags": ["ambiguity", "multi_turn"],
+  "turns": [
+    {
+      "user": "Can you help me choose a gift? I only want to use the project catalog.",
+      "replay": {},
+      "expect": {
+        "required_tools": [],
+        "forbidden_tools": ["rag.search", "web.search"],
+        "checks": [
+          "Ask one focused question that would narrow the search, such as the recipient's age, interests or budget.",
+          "Make no product recommendation and do not invent the recipient's preferences."
+        ]
+      }
+    },
+    {
+      "user": "It's for a nine-year-old who likes growing plants. I can spend up to $25. What does the catalog have?",
+      "replay": {
+        "rag.search": {
+          "doc_ids": ["eec8b8b797b64ab0dd6f356d548e1e94"]
+        }
+      },
+      "expect": {
+        "required_tools": ["rag.search"],
+        "forbidden_tools": ["web.search"],
+        "checks": [
+          "Answer the clarified request with the returned 4M Grow-A-Maze Green Science Kit and cite its catalog doc_id.",
+          "Use its $21 catalog price to explain why it fits the $25 cap. If mentioning the listed minimum age, give eight years."
+        ]
+      }
+    }
+  ]
+}
