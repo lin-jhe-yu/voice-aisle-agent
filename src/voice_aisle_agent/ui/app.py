@@ -150,6 +150,28 @@ def transcript_view(trace: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def failed_llm_calls(llm_calls: list[dict[str, Any]]) -> int:
+    """How many model calls of a step failed for good (outcome "error")."""
+    return sum(1 for call in llm_calls if call.get("outcome") == "error")
+
+
+def llm_tokens_cell(llm_calls: list[dict[str, Any]]) -> str:
+    """The tokens a step's model calls used, and whether any of them failed.
+
+    A failed call has token counts only when a response came back (for example a reply that was not
+    valid JSON), so missing counts are 0. output_tokens already includes thinking_tokens (trace
+    schema), so thinking is not added again.
+    """
+    if not llm_calls:
+        return "-"
+    tokens = sum(call.get("input_tokens", 0) + call.get("output_tokens", 0) for call in llm_calls)
+    failed = failed_llm_calls(llm_calls)
+    if not failed:
+        return str(tokens)
+    status = "failed" if failed == len(llm_calls) else f"{failed} of {len(llm_calls)} failed"
+    return f"{tokens} ({status})" if tokens else status
+
+
 def step_rows(trace: dict[str, Any]) -> list[dict[str, str]]:
     """One summary row per agent step, in execution order."""
     rows = []
@@ -157,8 +179,6 @@ def step_rows(trace: dict[str, Any]) -> list[dict[str, str]]:
         prompt = step.get("prompt")
         guard = step.get("guard")
         llm_calls = step.get("llm_calls", [])
-        # output_tokens already includes thinking_tokens (trace schema), so thinking is not added again.
-        tokens = sum(c["input_tokens"] + c["output_tokens"] for c in llm_calls)
         rows.append(
             {
                 "#": str(step["index"]),
@@ -167,7 +187,7 @@ def step_rows(trace: dict[str, Any]) -> list[dict[str, str]]:
                 "Tools": ", ".join(call["tool"] for call in step["tool_calls"]) or "-",
                 "Prompt": f"{prompt['file']} v{prompt['version']}" if prompt else "-",
                 "Guard": guard["action"] if guard else "-",
-                "LLM tokens": str(tokens) if llm_calls else "-",
+                "LLM tokens": llm_tokens_cell(llm_calls),
                 "Latency (ms)": str(step["latency_ms"]),
             }
         )
@@ -384,6 +404,9 @@ def timeline_html(trace: dict[str, Any]) -> str:
         if step.get("guard"):
             action = step["guard"]["action"]
             tags.append(f'<span class="va-tag va-guard-{_e(action)}">{_e(action)}</span>')
+        if failed_llm_calls(step.get("llm_calls", [])):
+            # The node fell back to its rules; the reason is in the trace errors shown under the answer.
+            tags.append('<span class="va-tag va-llm-failed">model failed</span>')
         if step["node"].startswith("guard"):
             kind = "guard"
         elif step["node"] == "refusal":
@@ -489,6 +512,7 @@ header[data-testid="stHeader"] { background: transparent; }
 .va-guard-ALLOW { background: #DDF3EF; color: #0F766E; }
 .va-guard-MASK, .va-guard-REVIEW { background: #FEF3C7; color: #92400E; }
 .va-guard-BLOCK { background: #FEE2E2; color: #B91C1C; }
+.va-llm-failed { background: #FEF3C7; color: #92400E; }
 .va-note { border-radius: .8rem; padding: .6rem .85rem; font-size: .86rem; margin: .4rem 0; }
 .va-note-muted { background: #F5EEE6; color: #6B5B4B; }
 .va-note-warn { background: #FEF3C7; color: #92400E; }

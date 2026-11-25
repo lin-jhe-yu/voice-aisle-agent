@@ -111,11 +111,23 @@ def _fake_client_module(monkeypatch, enter_error=None):
 def test_backend_uses_the_mcp_client_when_it_starts(monkeypatch):
     monkeypatch.setattr(live, "_start_mcp_tools", REAL_START_MCP)   # with a stand-in client module
     calls = _fake_client_module(monkeypatch)
-    backend = live.build_backend({})
-    assert backend.live_tools and backend.tools_label == live.TOOLS_MCP and backend.warnings == []
+    backend = live.build_backend({"MCP_BACKEND": "serper"})
+    assert backend.live_tools and backend.warnings == []
+    assert backend.tools_label == "MCP server (stdio), backend: serper"
     assert backend.deps.rag_search.__name__ == "rag_search"
     backend.close()
     assert calls == ["enter", "exit"]
+
+
+@pytest.mark.parametrize("env", [{}, {"MCP_BACKEND": ""}, {"MCP_BACKEND": " Fixtures "}])
+def test_mcp_server_on_its_fixture_backend_is_not_called_real_data(monkeypatch, env):
+    """The server's default MCP_BACKEND serves the invented products, so the badge must say so."""
+    monkeypatch.setattr(live, "_start_mcp_tools", REAL_START_MCP)
+    _fake_client_module(monkeypatch)
+    backend = live.build_backend(env)
+    assert not backend.live_tools
+    assert backend.tools_label == "MCP server (stdio), backend: fixtures (invented products from fixtures/)"
+    assert "va-badge-fixture" in app.backend_html(backend.tools_label, backend.llm_label, backend.live_tools)
 
 
 def test_backend_falls_back_to_fixtures_when_mcp_fails(monkeypatch):

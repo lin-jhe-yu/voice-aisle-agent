@@ -102,6 +102,46 @@ def test_step_rows_count_thinking_tokens_once():
     assert rows[0]["LLM tokens"] == "280"
 
 
+# fixtures/agent_turn_model_failed.json is a byte-for-byte copy of the fixture in PR #91 (contract #83): the router's
+# model call failed with no response (no token fields), and the critic's reply came back but was not valid JSON
+# (token fields, outcome "error"). It is not offered in the replay picker (its name does not match *trace*.json).
+MODEL_FAILED_PATH = ROOT / "fixtures" / "agent_turn_model_failed.json"
+
+
+@pytest.fixture
+def model_failed():
+    return app.load_trace(MODEL_FAILED_PATH)
+
+
+def test_step_rows_show_failed_model_calls(model_failed):
+    by_node = {r["Node"]: r for r in app.step_rows(model_failed)}
+    assert by_node["router"]["LLM tokens"] == "failed"            # no response: no tokens to count
+    assert by_node["critic"]["LLM tokens"] == "5440 (failed)"     # a reply came back, then failed
+    assert by_node["planner"]["LLM tokens"] == "1548"
+    assert by_node["guard_in"]["LLM tokens"] == "-"
+
+
+def test_llm_tokens_cell_counts_part_failures():
+    ok = {"input_tokens": 10, "output_tokens": 5, "outcome": "ok"}
+    no_reply = {"outcome": "error", "error_type": "LLMCallError"}
+    assert app.llm_tokens_cell([ok, no_reply]) == "15 (1 of 2 failed)"
+    assert app.llm_tokens_cell([no_reply, no_reply]) == "failed"
+    assert app.llm_tokens_cell([{"input_tokens": 3, "output_tokens": 4}]) == "7"   # a record without outcome is ok
+
+
+def test_timeline_tags_steps_whose_model_failed(model_failed):
+    html = app.timeline_html(model_failed)
+    assert html.count("va-llm-failed") == 2
+
+
+def test_every_trace_helper_accepts_a_failed_model_call(model_failed):
+    for helper in (app.transcript_view, app.step_rows, app.comparison_rows, app.citation_rows, app.spoken_view,
+                   app.block_reasons, app.product_cards, app.timeline_html, app.header_html, app.total_latency_ms):
+        helper(model_failed)
+    for step in model_failed["steps"]:
+        app.tool_call_rows(step)
+
+
 def test_tool_call_rows_keep_request_and_result_ids(trace):
     retriever = next(s for s in trace["steps"] if s["node"] == "retriever")
     rows = app.tool_call_rows(retriever)
@@ -305,3 +345,19 @@ def test_page_shows_the_blocked_turn(blocked):
     assert "No products: the request was blocked." in html
     assert '<div class="va-section">Comparison</div>' not in html
     assert "va-dot-refusal" in html
+
+
+def test_page_replays_a_turn_whose_model_failed(tmp_path, model_failed):
+    """Saved traces are offered in replay mode, so a live turn with a failed model call must render too."""
+    testing = pytest.importorskip("streamlit.testing.v1")
+    saved = tmp_path / "logs" / "traces" / MODEL_FAILED_PATH.name   # LOG_DIR is tmp_path/logs (autouse fixture)
+    saved.parent.mkdir(parents=True)
+    saved.write_bytes(MODEL_FAILED_PATH.read_bytes())
+    at = testing.AppTest.from_file(str(APP_FILE), default_timeout=30).run()
+    at.radio[0].set_value(app.MODE_REPLAY).run()
+    at.selectbox[0].select(saved).run()
+    assert not at.exception, at.exception
+    html = "".join(element.proto.body for element in at.get("html"))
+    assert html.count("va-llm-failed") == 2
+    for error in model_failed["errors"]:
+        assert escape(error) in html

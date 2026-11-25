@@ -11,7 +11,9 @@ The page (ui/app.py) calls only these functions, so they are tested without Stre
 Backend choice, shown on the page so a demo never passes fixture data off as the real catalog:
 - Tools: the MCP client (`voice_aisle_agent.mcp_server.client.McpToolClient`, stdio) when it is
   installed and the server starts; otherwise the fixture tools of agent/fakes.py, which search the
-  invented products in fixtures/. A failed start is reported, not hidden.
+  invented products in fixtures/. A failed start is reported, not hidden. The MCP server answers from
+  the backend named by MCP_BACKEND (default `fixtures`, the same invented products), so the label
+  names that backend and counts it as real data only when it is not `fixtures`.
 - LLM: `get_chat_model` when LLM_PROVIDER names a real provider and every role's settings load;
   otherwise None, and the nodes run their rules. A settings problem is reported, never a key.
 """
@@ -35,8 +37,9 @@ logger = logging.getLogger(__name__)
 REPO_ROOT = Path(__file__).resolve().parents[3]
 AUDIO_SUFFIXES = (".wav", ".mp3", ".m4a")   # the formats of docs/contracts/voice_interface.md
 
-TOOLS_MCP = "MCP server (stdio): rag.search over the catalog, web.search live"
+TOOLS_MCP = "MCP server (stdio), backend: {backend}"
 TOOLS_FIXTURES = "Fixture tools: invented products from fixtures/, canned web results"
+MCP_FIXTURE_BACKEND = "fixtures"   # the MCP server's default MCP_BACKEND (mcp_server/server.py)
 LLM_RULES = "No LLM: rule-based nodes"
 
 
@@ -47,7 +50,7 @@ class Backend:
     deps: Dependencies
     tools_label: str
     llm_label: str
-    live_tools: bool
+    live_tools: bool   # True when the tools answer from real data, not from fixtures/
     warnings: list[str] = field(default_factory=list)
     close: Callable[[], None] = lambda: None
 
@@ -87,6 +90,11 @@ def _llm_choice(env: Mapping[str, str]) -> tuple[Callable[[str], Any] | None, st
     return get_chat_model, "LLM: " + ", ".join(models), None
 
 
+def mcp_backend(env: Mapping[str, str]) -> str:
+    """The backend the MCP server answers from; the client forwards MCP_* variables to the server."""
+    return (env.get("MCP_BACKEND") or MCP_FIXTURE_BACKEND).strip().lower()
+
+
 def build_backend(env: Mapping[str, str] | None = None, *, use_mcp: bool = True) -> Backend:
     """Choose the tools and the LLM for live turns. Never raises for a missing piece; it falls back and warns."""
     env = os.environ if env is None else env
@@ -97,7 +105,11 @@ def build_backend(env: Mapping[str, str] | None = None, *, use_mcp: bool = True)
         warnings.append(problem)
     if client is not None:
         rag_search, web_search = client.rag_search, client.web_search
-        tools_label, live_tools = TOOLS_MCP, True
+        backend_name = mcp_backend(env)
+        tools_label = TOOLS_MCP.format(backend=backend_name)
+        if backend_name == MCP_FIXTURE_BACKEND:
+            tools_label += " (invented products from fixtures/)"
+        live_tools = backend_name != MCP_FIXTURE_BACKEND
         close = lambda: client.__exit__(None, None, None)  # noqa: E731
     else:
         rag_search, web_search = FakeRagSearch(), FakeWebSearch()

@@ -8,7 +8,7 @@ An agentic voice-to-voice shopping assistant. You ask for a toy out loud ("a sci
 
 ![The Streamlit app after one live turn](docs/architecture/ui-screenshot.png)
 
-_One live turn in the app (`make demo`). Ask in the chat bar by typing, recording with the microphone, or attaching a wav/mp3/m4a clip. The page shows the transcript, the answer, the agent steps with their tool calls, product cards, the comparison table, citations (catalog `doc_id`s and live links), and the spoken answer with playback. The badges under the title name the tools and the model in use. This screenshot ran on the fixture tools and the rule-based nodes, so the products are invented; it will be retaken on the real catalog. Each live trace is saved to `logs/traces/` and can be opened again with "Replay a saved trace". A demo video follows the voice end-to-end milestone (2026-11-29)._
+_One live turn in the app (`make demo`). Ask in the chat bar by typing, recording with the microphone, or attaching a wav/mp3/m4a clip. The page shows the transcript, the answer, the agent steps with their tool calls, product cards, the comparison table, citations (catalog `doc_id`s and live links), and the spoken answer with playback. The badges under the title name the tools and the model in use. This screenshot ran through the MCP server on its `fixtures` backend with the rule-based nodes, so the products are invented; it will be retaken on the real catalog. Each live trace is saved to `logs/traces/` and can be opened again with "Replay a saved trace". A demo video follows the voice end-to-end milestone (2026-11-29)._
 
 ## How it works
 
