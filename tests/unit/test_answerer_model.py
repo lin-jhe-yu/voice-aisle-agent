@@ -520,3 +520,53 @@ def test_through_the_graph_an_ungrounded_product_in_the_reply_never_reaches_the_
     trace = graph_conversation(model, products).ask("a blocks toy for my 5 year old")
     assert "ghost" not in json.dumps(trace["answer"]) and [r["doc_id"] for r in trace["answer"]["comparison_table"]] == ["g-1"]
     assert next(s for s in trace["steps"] if s["node"] == "critic")["output"]["grounded"] is True
+
+
+# ---- fixes after the review on #98 (Ellie), one group per commit ----------------------------------------------------------
+OLD = toy("o-1", "Maple Blocks Set", age=8, features="Wooden blocks. Recommended age 8 years and up.")
+
+
+def shown(result, title="Maple Blocks Set"):
+    return line_of(result.updates["draft_answer"], title)
+
+
+def spoken_of(spoken, *products, **extra):
+    """The spoken summary of the answer when the model sends a good highlight for the first product and this spoken summary."""
+    result = run(Model(good((products[0]["doc_id"], "Sturdy wooden blocks."), spoken=spoken)), *products, **extra)
+    assert "Sturdy wooden blocks." in line_of(result.updates["draft_answer"], products[0]["title"])      # the model reply was in use
+    return result.updates["draft_answer"]["spoken_summary"]
+
+
+# a. no suitability or audience statement in a highlight or in the spoken summary
+SUITABILITY = ["Safe for your 2-year-old, with no choking hazard.", "Perfect for babies.", "Suitable for toddlers.", "Great for your 3 year old.",
+               "Ideal for kids aged 4 to 6.", "A set to play with toddlers.", "Made for infants.", "Great for a 2-year-old.",
+               "Designed for children under 3.", "Fun with babies around."]
+
+
+@pytest.mark.parametrize("highlight", SUITABILITY)
+def test_a_highlight_with_a_suitability_or_audience_statement_is_dropped(highlight):
+    result = run(Model(good(("o-1", highlight))), OLD)
+    assert result.updates["draft_answer"] == template(OLD) and highlight not in json.dumps(result.updates["draft_answer"])
+
+
+@pytest.mark.parametrize("highlight", ["Great for stacking and building.", "Perfect for a rainy afternoon.", "Wooden blocks in bright colors.",
+                                       "Ideal for building towers."])
+def test_a_highlight_that_only_describes_the_product_is_kept(highlight):
+    assert highlight in shown(run(Model(good(("o-1", highlight))), OLD))
+
+
+@pytest.mark.parametrize("spoken", ["Great for your toddler, the Maple Blocks Set is a fit.", "I found one set that is perfect for babies.",
+                                    "Suitable for a 2 year old.", "The Maple Blocks Set is safe for kids."])
+def test_a_spoken_summary_with_a_suitability_statement_is_replaced_by_the_template_one(spoken):
+    assert spoken_of(spoken, OLD) == template(OLD)["spoken_summary"]
+
+
+def test_a_spoken_summary_without_a_suitability_statement_is_kept():
+    assert spoken_of("I found one set of blocks. The details are on screen.", OLD).startswith("I found one set of blocks.")
+
+
+def test_a_claim_the_product_text_supports_still_goes_through_the_claim_check():
+    kept = run(Model(good(("t-1", "Wooden blocks with non-toxic paint."))), NONTOXIC)
+    assert "non-toxic paint" in line(kept, "Maple Blocks Set")
+    dropped = run(Model(good(("t-2", "Wooden blocks with non-toxic paint."))), PLAIN)
+    assert dropped.updates["draft_answer"] == template(PLAIN)

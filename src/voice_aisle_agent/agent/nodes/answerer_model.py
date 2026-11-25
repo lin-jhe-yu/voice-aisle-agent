@@ -35,6 +35,16 @@ SCHEMA = {
 }
 
 SAFETY_WORDS = re.compile(r"\b(?:safe|safety|choking|hazards?|small\s+parts?|toxic|bpa|phthalates?|hypoallergenic|flame)\b", re.IGNORECASE)
+AUDIENCE = r"(?:babies|baby|infants?|newborns?|toddlers?|preschoolers?|child|children|kids?|boys?|girls?|your|their|anyone|everyone|all\s+ages|ages?|little\s+ones|young|\d)"
+# A suitability or audience statement: who the toy is safe or good for, who plays with it, or a child's age. The age and every caution come
+# from the code, never from the model's words.
+SUITABILITY = re.compile(
+    rf"\b(?:safe|suitable|appropriate|recommended|designed|made|intended)\s+for\b"
+    rf"|\b(?:perfect|great|ideal|good|best|fun|right)\s+(?:for|with)\s+(?:\w+\s+){{0,2}}{AUDIENCE}\b"
+    r"|\bwith\s+(?:babies|infants|toddlers|newborns|children|kids)\b"
+    r"|\b(?:babies|infants|newborns|toddlers?)\b"
+    r"|\b\d+(?:\.\d+)?\s*-?\s*(?:year|yr|month|mo)s?\s*-?\s*(?:olds?)?\b|\bages?\s+\d|\b(?:under|over|above|from)\s+\d+\s*(?:years?|months?)\b",
+    re.IGNORECASE)
 DOLLARS = re.compile(r"\$\s?(\d[\d,]*(?:\.\d+)?)|(\d[\d,]*(?:\.\d+)?)\s*(?:dollars?|bucks?|usd)\b", re.IGNORECASE)
 NUMBER_WORDS = ("zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|"
                 "twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundred|thousand")
@@ -100,7 +110,7 @@ def spoken_ok(spoken, rows: list, constraints: dict) -> bool:
         return False
     if len(spoken.split()) > MAX_SPOKEN_WORDS:
         return False
-    if any(pattern.search(spoken) for pattern in CLAIM_PATTERNS) or SAFETY_WORDS.search(spoken):
+    if any(pattern.search(spoken) for pattern in CLAIM_PATTERNS) or SAFETY_WORDS.search(spoken) or SUITABILITY.search(spoken):
         return False
     if STOCK_WORDS.search(spoken) or SPELLED_DOLLARS.search(spoken) or LINK.search(spoken):      # no live evidence sits next to the speech
         return False
@@ -137,6 +147,8 @@ def highlight_problem(state: dict, row: dict, highlight: str, rows: list, produc
             return "it has a stock word and no live result says so"
         if (negative and availability != "out_of_stock") or (positive and not negative and availability == "out_of_stock") or (positive and negative):
             return "its stock word contradicts the live result"
+    if SUITABILITY.search(highlight):
+        return "it says who the toy is safe or good for"
     claims = claim_problems(f"- {row['title']}: {highlight}", [row], [product])
     if claims:
         return "a claim this product's text does not make: " + ", ".join(sorted(claims))
