@@ -570,3 +570,36 @@ def test_a_claim_the_product_text_supports_still_goes_through_the_claim_check():
     assert "non-toxic paint" in line(kept, "Maple Blocks Set")
     dropped = run(Model(good(("t-2", "Wooden blocks with non-toxic paint."))), PLAIN)
     assert dropped.updates["draft_answer"] == template(PLAIN)
+
+
+# c. a short product name or a brand phrase of another retrieved product is enough to drop a highlight
+LONG = toy("l-2", "Melissa & Doug Wooden Pattern Blocks and Boards Classic Toy Educational Set for Kids Ages 4 and Up (30 Pieces)")
+MAPLE = toy("l-1", "Maple Blocks Set")
+
+
+@pytest.mark.parametrize("highlight", ["Pairs well with the Melissa & Doug pattern blocks.", "Better than the pattern blocks from Melissa and Doug.",
+                                       "Similar to Melissa & Doug.", "Goes with the Wooden Pattern Blocks and Boards."])
+def test_a_highlight_with_a_short_name_of_another_product_is_dropped(highlight):
+    result = run(Model(good(("l-1", highlight), ("l-2", "Wooden pattern tiles."))), MAPLE, LONG)
+    assert highlight not in json.dumps(result.updates["draft_answer"]) and "Wooden pattern tiles." in line_of(result.updates["draft_answer"], LONG["title"])
+
+
+def test_a_highlight_with_the_brand_of_another_product_is_dropped_when_the_brand_field_is_set():
+    other = {**toy("l-3", "Bright Cedar Stacking Cups"), "brand": "Hape"}
+    result = run(Model(good(("l-1", "Comes from the maker of Hape toys."))), MAPLE, other)
+    assert "Hape" not in result.updates["draft_answer"]["text"]
+
+
+def test_a_highlight_that_mentions_its_own_brand_or_its_own_title_words_is_kept():
+    own = {**toy("l-4", "Melissa & Doug Maple Blocks Set"), "brand": "Melissa & Doug"}
+    other = {**toy("l-5", "Melissa & Doug Pine Puzzle Box"), "brand": "Melissa & Doug"}
+    result = run(Model(good(("l-4", "Wooden blocks made by Melissa & Doug."), ("l-5", "A wooden puzzle box."))), own, other)
+    assert "Wooden blocks made by Melissa & Doug." in line_of(result.updates["draft_answer"], own["title"])
+    maple_puzzle = toy("l-6", "Maple Puzzle Box")
+    kept = run(Model(good(("l-1", "Sturdy maple blocks."))), MAPLE, maple_puzzle)
+    assert "Sturdy maple blocks." in line_of(kept.updates["draft_answer"], "Maple Blocks Set")
+
+
+def test_one_shared_word_with_another_title_does_not_drop_a_highlight():
+    result = run(Model(good(("l-1", "Wooden pattern play for stacking."))), MAPLE, LONG)
+    assert "Wooden pattern play for stacking." in line_of(result.updates["draft_answer"], "Maple Blocks Set")

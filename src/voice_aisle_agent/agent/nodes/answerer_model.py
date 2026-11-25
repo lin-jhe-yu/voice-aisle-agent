@@ -129,11 +129,39 @@ def _live_availability(state: dict, row: dict) -> str | None:
     return availability if availability in ("in_stock", "out_of_stock") else None
 
 
+STOP_WORDS = frozenset("a an and the of for with by in to on set kit toy toys pack kids kid boys girls ages age years year pieces piece pcs count".split())
+
+
+def _words(text) -> list[str]:
+    return re.findall(r"[a-z0-9]+", text.lower()) if isinstance(text, str) else []
+
+
+def names_product(text: str, title: str, brand=None, *, own_title: str = "", own_brand=None) -> bool:
+    """True when `text` names the product `title` (with `brand`) by its full title, a run of three of its title words, its first two
+    distinctive words, or its brand. Words of the writer's own title and brand never count: they are the same product's words."""
+    own = set(_words(own_title)) | set(_words(own_brand)) | STOP_WORDS
+    spoken = _words(text)
+    joined = " " + " ".join(spoken) + " "
+    words = _words(title)
+    if words and " " + " ".join(words) + " " in joined:
+        return True
+    for i in range(min(len(words), 8) - 2):
+        run = words[i:i + 3]
+        if not all(w in own for w in run) and " " + " ".join(run) + " " in joined:
+            return True
+    distinct = [w for w in words if w not in own]
+    if len(distinct) >= 2 and all(w in spoken for w in distinct[:2]):
+        return True
+    brand_words = [w for w in _words(brand) if w not in own]
+    return bool(brand_words) and all(w in spoken for w in brand_words)
+
+
 def highlight_problem(state: dict, row: dict, highlight: str, rows: list, product: dict) -> str | None:
     """Why a highlight may not be shown, or None. Checked in code, whatever the model was told."""
     lowered = highlight.lower()
     for other in rows:
-        if other["doc_id"] != row["doc_id"] and (other["title"].lower() in lowered or re.search(rf"\b{re.escape(other['doc_id'].lower())}\b", lowered)):
+        if other["doc_id"] != row["doc_id"] and (re.search(rf"\b{re.escape(other['doc_id'].lower())}\b", lowered)
+                                                 or names_product(highlight, other["title"], other.get("brand"), own_title=row["title"], own_brand=row.get("brand"))):
             return "it names another product"
     if LINK.search(highlight):
         return "it has a link"
