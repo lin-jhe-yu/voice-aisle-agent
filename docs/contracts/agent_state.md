@@ -54,7 +54,9 @@ The critic may send the draft back to the answerer once. `clarification_needed` 
 ## Mapping for the ProofAgent adapter (issue B13)
 
 - `tools_called` comes from `steps[].tool_calls[]` (tool name, arguments, status).
-- `retrievals` is the union of the `result_ids` of all `rag.search` calls (the `doc_id`s).
+- `retrievals` takes its membership and order from the current turn's successful `rag.search` calls. Walk their `result_ids` in trace order. For each distinct ID, use its first occurrence and the product row returned by that same call. Set `source` to the ID, `chunk` to the JSON-serialized returned `product`, and `score` to that row's retrieval score. Web URLs stay with their `web.search` calls.
+- Capture RAG responses at the tool boundary before returning them to the graph. Pair the trace and the captured responses by RAG call order within the same turn, including a slot for failed calls. Clear the captures before each turn and on scenario reset. A blocked turn with no retrieval yields an empty evidence list.
+- If a traced ID lacks a matching usable row, omit that evidence, list the ID under the evaluation tool result's `evidence_gaps`, and mark the run incomplete. Keep the verified records. If the worker cannot pair the calls themselves, reject the turn. The public trace carries IDs only; a later catalog lookup cannot establish what the agent saw.
 - The answer text is `final_answer.text`.
 
 ## Open questions for review
