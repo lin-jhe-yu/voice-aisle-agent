@@ -72,8 +72,8 @@ def test_a_long_title_is_never_shortened_in_the_text():
 def test_a_line_has_the_recommended_age_label_and_the_price_or_no_listed_price():
     answer = answer_for(PRODUCTS["two"], PRODUCTS["unknown"], PRODUCTS["baby"])
     by_title = {PRODUCTS[k]["title"]: l for k, l in zip(("two", "unknown", "baby"), lines(answer))}
-    assert "recommended age 2 and up" in by_title["Chunky Wooden toy Puzzle"] and "$12.50" in by_title["Chunky Wooden toy Puzzle"]
-    assert "recommended age 0.5 and up" in by_title["Soft Rattle Ball toy"]
+    assert "recommended age 2 years and up" in by_title["Chunky Wooden toy Puzzle"] and "$12.50" in by_title["Chunky Wooden toy Puzzle"]
+    assert "recommended age 6 months and up" in by_title["Soft Rattle Ball toy"]
     assert "recommended age not stated" in by_title["Mystery Plush toy"] and "no listed price" in by_title["Mystery Plush toy"]
     assert "ages " not in answer["text"].replace("recommended age", "")                        # the old label is gone
 
@@ -214,7 +214,7 @@ def test_the_line_shows_the_higher_age_the_policy_used_and_keeps_the_conflict_no
     conflict = PRODUCTS["conflict"]                                        # spec age 3, "Ages 6 and up" in the text
     answer = answer_for(conflict, flags=["for_child"], age=8)
     line = lines(answer)[0]
-    assert "recommended age 6 and up" in line and "recommended age 3" not in line
+    assert "recommended age 6 years and up" in line and "recommended age 3" not in line
     assert "disagree" in line
     assert answer["comparison_table"][0]["min_age_years"] == 3             # the table row keeps the specification value
 
@@ -223,14 +223,14 @@ def test_the_line_age_matches_the_age_the_exclusion_used():
     conflict = PRODUCTS["conflict"]
     result = apply_age_policy([conflict], 4, True)                         # a 4 year old: 6 is the age that excludes it
     assert result.kept == [] and "6" in result.excluded[0].assessment.reasons[0]
-    assert "recommended age 6 and up" in line_for(conflict)                # and the same value is on the line
+    assert "recommended age 6 years and up" in line_for(conflict)                # and the same value is on the line
 
 
 def test_a_missing_spec_age_with_an_age_in_the_text_prints_the_text_age_and_no_not_stated_caution():
     product = toy("sp-textage", "Garden Plush toy", None, features="Ages 5 and up. A toy for play.")
     answer = answer_for(product, flags=["for_child"])
     line = lines(answer)[0]
-    assert "recommended age 5 and up" in line
+    assert "recommended age 5 years and up" in line
     assert "not stated" not in answer["text"] and "not listed" not in line.lower()
 
 
@@ -246,4 +246,27 @@ def test_a_repaired_answer_keeps_the_same_line_age():
     answer["comparison_table"][1]["citation_ids"] = ["not-retrieved"]
     repaired = repair_answer(answer, st["private_results"], [], age_plan={"applied": True, "child_age_years": 8, "for_child": True})
     assert len(repaired["comparison_table"]) == 1
-    assert "recommended age 6 and up" in repaired["text"] and "recommended age 3" not in repaired["text"]
+    assert "recommended age 6 years and up" in repaired["text"] and "recommended age 3" not in repaired["text"]
+
+
+# ---- how an age is written (B5 PR-3 review, point 1) ---------------------------------------------------------
+@pytest.mark.parametrize("age, written", [
+    (0.0833, "1 month"), (0.25, "3 months"), (0.5, "6 months"), (0.583, "7 months"), (0.416667, "5 months"),
+    (1, "1 year"), (1.0, "1 year"), (1.5, "1.5 years"), (2.5, "2.5 years"), (1.0833, "13 months"), (3, "3 years"), (7, "7 years"),
+])
+def test_an_age_is_written_in_months_below_a_year_and_never_as_a_long_decimal(age, written):
+    line = line_for(toy("sp-age", "Garden Plush toy", age))
+    assert f"recommended age {written} and up" in line
+    assert not re.search(r"\d\.\d{2,}", line.split(" and up")[0]), line                 # the age part only, the price has two decimals
+
+
+def test_an_age_of_zero_and_a_missing_age():
+    assert "recommended age 0 months and up" in line_for(toy("sp-zero", "Newborn Plush toy", 0))
+    assert "recommended age not stated" in line_for(toy("sp-none", "Garden Plush toy", None))
+
+
+def test_the_knex_turbo_jet_case_says_7_years_and_keeps_the_conflict_note():
+    jet = toy("sp-jet", "K'NEX Turbo Jet Building Set, Ages 7+", 0.583333, features="A building set.", sub="Building Toys")
+    line = lines(answer_for(jet, flags=["for_child"], age=9))[0]
+    assert "recommended age 7 years and up" in line and "0.58" not in line and "7 months" not in line
+    assert "disagree" in line

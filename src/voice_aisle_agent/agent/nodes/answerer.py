@@ -67,6 +67,21 @@ def _spoken(rows: list, budget) -> str:
     return _strip_claims(text)
 
 
+def _age_text(age: float) -> str:
+    """An age as people say it: whole months below a year, whole years from a year up, a half year as "1.5 years".
+
+    Any other age from a year up is a number of months ("13 months"), so no age is ever printed as a long decimal. In the
+    catalog the effective ages from one year up are whole years (2,713 products), half years (56) or odd months (18).
+    """
+    months = round(age * 12)
+    if months < 12 or months % 12 not in (0, 6):
+        return f"{months} month{'' if months == 1 else 's'}"
+    years = months // 12
+    if months % 12 == 6:
+        return f"{years}.5 years"
+    return f"{years} year{'' if years == 1 else 's'}"
+
+
 def _policy_ages(private_results: list | None) -> dict:
     """{doc_id: the age the policy used} (the higher of the specification age and the age in the text) for the retrieved products."""
     ages = {}
@@ -88,7 +103,7 @@ def _table_text(rows: list, notes: dict | None = None, private_results: list | N
     for r in rows:
         price = f"${r['price']:.2f}" if r["price"] is not None else "no listed price"
         shown = policy_ages[r["doc_id"]] if r.get("doc_id") in policy_ages else r["min_age_years"]
-        age = f"recommended age {shown:g} and up" if shown is not None else "recommended age not stated"
+        age = f"recommended age {_age_text(shown)} and up" if shown is not None else "recommended age not stated"
         line = f"- {r['title']}: {age}, {price}."
         note = (notes or {}).get(r.get("doc_id"))
         lines.append(f"{line} {note}" if note else line)
