@@ -75,9 +75,12 @@ BARE_DOLLARS = re.compile(rf"\$\s*(?P<amt>{DIGITS})")
 # "a $20 budget", "a 20 dollar budget"; they set max_price when no under/below price did.
 BUDGET_AFTER = re.compile(rf"\bbudget\s+(?:of\s+|is\s+|around\s+|about\s+|at\s+)?(?P<amt>\$?\s*{NUMBER})(?:\s*{MONEY_UNIT})?{END}", re.I)
 BUDGET_BEFORE = re.compile(rf"(?P<amt>\$\s*{NUMBER}|{NUMBER}[ -]?{MONEY_UNIT})[ -]*budget\b", re.I)
-AGE_IN_MONTHS = re.compile(rf"\b(?P<n>\d+|{NUMWORDS})[ -]months?[ -]olds?\b", re.I)
+# The digits may carry a decimal ("3.5 year old"). The number starts after a non-word, non-dot character, so "3.5" is never read
+# as the 5 after the dot, and "35" is never cut.
+_AGE_NUM = rf"(?<![\w.])(?P<n>\d+(?:\.\d+)?|{NUMWORDS})"
+AGE_IN_MONTHS = re.compile(rf"{_AGE_NUM}[ -]months?[ -]olds?\b", re.I)
 # "10 year old", "10-yr-old", "10yo", "10 y/o": a child's age in years.
-AGE_IN_YEARS = re.compile(rf"\b(?P<n>\d+|{NUMWORDS})(?:[ -]?(?:years?|yrs?)[ -]?olds?\b|[ -]?y/?o\b|\s?y\.o\.)", re.I)
+AGE_IN_YEARS = re.compile(rf"{_AGE_NUM}(?:[ -]?(?:years?|yrs?)[ -]?olds?\b|[ -]?y/?o\b|\s?y\.o\.)", re.I)
 # "kids under 3", "toddlers under 36 months", "a toy for under 3": the child is younger than N. The number is atomic
 # (a group that cannot give characters back), so "twenty five" never backs off to "twenty" and "3.50" never to "3".
 # A decimal is an age only after a word that is clearly about a child ("kids under 2.5"), never after a bare "for".
@@ -187,7 +190,7 @@ def _age_range(text: str) -> float | None:
         lo, hi = _number(match["lo"]), _number(match["hi"])
         if lo is None or hi is None:
             continue
-        if match["dash"] and not (match["lo"].isdigit() and match["hi"].isdigit()):
+        if match["dash"] and not (re.fullmatch(r"\d+(?:\.\d+)?", match["lo"]) and re.fullmatch(r"\d+(?:\.\d+)?", match["hi"])):
             continue                                    # a dash joins digits only
         if match["word"] and match["word"].lower() == "and" and not re.search(r"\bbetween\b", match.group(0), re.I):
             continue                                    # "3 and 5" is a range only after "between"
