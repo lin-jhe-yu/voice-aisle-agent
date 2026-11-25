@@ -641,3 +641,27 @@ def test_a_lowercase_name_of_an_unshown_or_earlier_product_is_caught_too():
     assert spoken_of("I found blocks, and the pine puzzle box is another pick.", A, B, **extra) == template(A, B, **extra)["spoken_summary"]
     history = [{"role": "assistant", "content": "Here are 1 option:\n- Cedar Stacking Cups: recommended age 1 year and up, $9.00."}]
     assert spoken_of("I found blocks, much like the cedar stacking cups.", A, messages=history) == template(A)["spoken_summary"]
+
+
+# d. shipping, delivery and promotion wording is never shown, even with a live in_stock result
+SHIPPING = ["Free shipping and two-day delivery.", "Ships tomorrow.", "It ships in two days.", "Now on sale.", "A great deal today.", "Delivered to your door.",
+            "Comes with a discount.", "Fast delivery.", "Special promotion this week."]
+
+
+@pytest.mark.parametrize("highlight", SHIPPING)
+def test_shipping_delivery_and_promotion_wording_is_dropped_even_with_a_live_in_stock_result(highlight):
+    for extra in (live_state("in_stock"), live_state("out_of_stock"), {}):
+        result = run(Model(good(("t-1", highlight))), NONTOXIC, PLAIN, **extra)
+        assert result.updates["draft_answer"] == template(NONTOXIC, PLAIN, **extra), (highlight, extra and "live")
+
+
+def test_only_an_explicit_stock_statement_that_matches_the_live_availability_still_passes():
+    assert "In stock at the shop." in line(run(Model(good(("t-1", "In stock at the shop."))), NONTOXIC, PLAIN, **live_state("in_stock")), "Maple Blocks Set")
+    assert "Sold out at the shop." in line(run(Model(good(("t-1", "Sold out at the shop."))), NONTOXIC, PLAIN, **live_state("out_of_stock")), "Maple Blocks Set")
+    both = run(Model(good(("t-1", "In stock, with free shipping."))), NONTOXIC, PLAIN, **live_state("in_stock"))
+    assert both.updates["draft_answer"] == template(NONTOXIC, PLAIN, **live_state("in_stock"))
+
+
+@pytest.mark.parametrize("spoken", ["Free shipping on the Maple Blocks Set.", "Now on sale, the Maple Blocks Set is a fit.", "It ships fast."])
+def test_a_spoken_summary_with_shipping_or_promotion_wording_is_replaced_by_the_template_one(spoken):
+    assert spoken_of(spoken, A, B) == template(A, B)["spoken_summary"]

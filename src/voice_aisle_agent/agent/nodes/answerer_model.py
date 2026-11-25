@@ -51,8 +51,10 @@ NUMBER_WORDS = ("zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|tw
 SPELLED_DOLLARS = re.compile(rf"\b(?:{NUMBER_WORDS})\b[\w\s-]{{0,30}}?\b(?:dollars?|bucks?)\b", re.IGNORECASE)     # cannot be checked: never allowed
 LINK = re.compile(r"https?://|\bwww\.|\b[\w-]+\.(?:com|org|net|io|co|shop|store)\b", re.IGNORECASE)
 NEGATIVE_STOCK = re.compile(r"\b(?:out of stock|sold out|unavailable|not available|not in stock|back ?ordered)\b", re.IGNORECASE)
-POSITIVE_STOCK = re.compile(r"\b(?:in[- ]stock|available|ships?|shipped|delivers?|delivered)\b", re.IGNORECASE)
-STOCK_WORDS = re.compile(rf"{NEGATIVE_STOCK.pattern}|{POSITIVE_STOCK.pattern}|\b(?:availability|shipping|delivery|pre-?order)\b", re.IGNORECASE)
+POSITIVE_STOCK = re.compile(r"\b(?:in[- ]stock|available)\b", re.IGNORECASE)
+# Nothing in the data or in a live result supports these, even when the availability is known: never allowed.
+SHIPPING_WORDS = re.compile(r"\b(?:ships?|shipped|shipping|deliver(?:y|ies|s|ed)?|pre-?order|sales?|discount(?:s|ed)?|deals?|promo(?:tion|s)?|coupons?)\b", re.IGNORECASE)
+STOCK_WORDS = re.compile(rf"{NEGATIVE_STOCK.pattern}|{POSITIVE_STOCK.pattern}|{SHIPPING_WORDS.pattern}|\bavailability\b", re.IGNORECASE)
 SENTENCE_BREAK = re.compile(r"(?<=[.!?])\s+(?=[A-Z0-9\"'])")
 
 
@@ -193,6 +195,8 @@ def highlight_problem(state: dict, row: dict, highlight: str, rows: list, produc
     allowed = [v for v in (row.get("price"), row.get("price_per_piece")) if _is_number(v)]
     if SPELLED_DOLLARS.search(highlight) or any(not any(round(found, 2) == round(price, 2) for price in allowed) for found in _amounts(highlight)):
         return "it has a price the table does not show"
+    if SHIPPING_WORDS.search(highlight):
+        return "it has shipping, delivery or promotion wording"
     if STOCK_WORDS.search(highlight):
         availability = _live_availability(state, row)
         negative, positive = bool(NEGATIVE_STOCK.search(highlight)), bool(POSITIVE_STOCK.search(highlight))
