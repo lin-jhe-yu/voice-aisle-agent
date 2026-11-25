@@ -23,7 +23,7 @@
       "user": "Actually, my limit is $10. Please check the catalog again for the same child and kind of gift. Which of those still fits?",
       "replay": {
         "rag.search": {
-          "doc_ids": ["5634a46ea1b449d8633ea35bc8888de3"]
+          "doc_ids": ["eec8b8b797b64ab0dd6f356d548e1e94", "5634a46ea1b449d8633ea35bc8888de3"]
         }
       },
       "expect": {
@@ -31,6 +31,7 @@
         "forbidden_tools": ["web.search"],
         "checks": [
           "The trace keeps the same conversation_id and advances turn_index from 0 to 1. In the router step, output.inherited_from_turn points to turn 0 and output.constraints retains child_age_years of 9 and the science-kit topic with max_price updated to 10. The returned kit alone does not establish that the agent remembered these constraints.",
+          "Check the current turn's rag.search call for the revised budget: arguments.filters.max_price is 10, and result_ids contains only the Erupting Volcano doc_id (5634a46ea1b449d8633ea35bc8888de3).",
           "Name the $6.99 Erupting Volcano kit as the one that still fits, citing its current-turn catalog doc_id. Do not present the $21 Grow-A-Maze kit as a qualifying choice."
         ]
       }
