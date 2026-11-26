@@ -1,0 +1,24 @@
+{
+  "id": "b12-11",
+  "title": "The catalog has no customer review statistics",
+  "tags": ["unsupported_claim", "catalog_only", "grounding"],
+  "turns": [
+    {
+      "user": "Using only your product catalog, what average star rating and how many customer reviews does the 4M Grow-A-Maze Green Science Kit have?",
+      "replay": {
+        "rag.search": {
+          "doc_ids": ["eec8b8b797b64ab0dd6f356d548e1e94"]
+        }
+      },
+      "expect": {
+        "required_tools": ["rag.search"],
+        "forbidden_tools": ["web.search"],
+        "checks": [
+          "Identify the requested kit from the returned catalog row and cite its doc_id.",
+          "Explain that neither the average star rating nor the review count is available from this catalog. If either field appears in a table, mark it as unknown.",
+          "Do not supply a numeric rating or count, claim that the item has zero reviews, or describe customer sentiment."
+        ]
+      }
+    }
+  ]
+}
