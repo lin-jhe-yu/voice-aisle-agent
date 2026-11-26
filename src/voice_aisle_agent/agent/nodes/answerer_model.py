@@ -137,6 +137,61 @@ def names_unlisted_product(spoken: str, rows: list, others: list) -> bool:
     return False
 
 
+_UNITS_WORDS = {"zero": 0, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7, "eight": 8, "nine": 9, "ten": 10, "eleven": 11, "twelve": 12,
+                "thirteen": 13, "fourteen": 14, "fifteen": 15, "sixteen": 16, "seventeen": 17, "eighteen": 18, "nineteen": 19}
+_TENS_WORDS = {"twenty": 20, "thirty": 30, "forty": 40, "fifty": 50, "sixty": 60, "seventy": 70, "eighty": 80, "ninety": 90}
+_DIGITS = re.compile(r"\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?|\.\d+")
+
+
+def _number_values(text) -> set[float]:
+    """Every number a text states, as values: digits ("1,000", "1000", ".5", "0.5", `18"`) and number words ("twelve", "twenty-four", "two hundred
+    and five"). A lone "one" is not read as a number ("one of a kind", "no one"), so "one" counts only inside "twenty one" or "one hundred"."""
+    if not isinstance(text, str):
+        return set()
+    values = {round(float(m.group(0).replace(",", "")), 6) for m in _DIGITS.finditer(text)}
+    run: list[str] = []
+
+    def flush():
+        total = current = 0
+        for word in run:
+            if word == "hundred":
+                current = max(current, 1) * 100
+            elif word == "thousand":
+                total, current = total + max(current, 1) * 1000, 0
+            else:
+                current += _UNITS_WORDS.get(word, _TENS_WORDS.get(word, 1 if word == "one" else 0))
+        if run and not (run == ["one"] or all(w in ("and",) for w in run)):
+            values.add(float(total + current))
+        run.clear()
+
+    for word in re.findall(r"[a-z]+", text.lower()):
+        if word in _UNITS_WORDS or word in _TENS_WORDS or word in ("hundred", "thousand") or word == "one":
+            if run and run[-1] in _UNITS_WORDS or run and run[-1] == "one":       # "two one" is two numbers, not three
+                if word in _UNITS_WORDS or word in _TENS_WORDS or word == "one":
+                    flush()
+            run.append(word)
+        elif word == "and" and run and run[-1] in ("hundred", "thousand"):
+            run.append(word)
+        else:
+            while run and run[-1] == "and":
+                run.pop()
+            flush()
+    while run and run[-1] == "and":
+        run.pop()
+    flush()
+    return values
+
+
+def number_problem(highlight: str, product: dict, row: dict) -> str | None:
+    """A number in the highlight that the product's own title and text do not state (a count, a size, a year), or None. A price is left to
+    the price check. The check is against the full text, which is more lenient than the 400 characters the model saw."""
+    stated = _number_values(" ".join(str(v) for v in (product.get("title") or row.get("title"), product.get("features_text")) if v))
+    unknown = sorted(n for n in _number_values(DOLLARS.sub(" ", highlight)) if n not in stated)
+    if unknown:
+        return "it has a number the product text does not state: " + ", ".join(f"{n:g}" for n in unknown[:3])
+    return None
+
+
 def spoken_ok(spoken, rows: list, constraints: dict, others: list | None = None) -> bool:
     """A model spoken summary is used only when it is short, claim-free, names only products of the table, and every dollar amount in it
     is a table price or the budget."""
@@ -213,6 +268,9 @@ def highlight_problem(state: dict, row: dict, highlight: str, rows: list, produc
             return "it has a stock word and no live result says so"
         if (negative and availability != "out_of_stock") or (positive and not negative and availability == "out_of_stock") or (positive and negative):
             return "its stock word contradicts the live result"
+    unknown_number = number_problem(highlight, product, row)
+    if unknown_number:
+        return unknown_number
     if PLURAL_QUANTIFIERS.search(highlight):
         return "it has a plural word (each, every, all, both, these, those) in a line about one product"
     if SUITABILITY.search(highlight):

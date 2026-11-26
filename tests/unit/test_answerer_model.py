@@ -738,7 +738,8 @@ def test_an_invented_price_in_a_new_form_is_replaced_in_the_spoken_summary(spoke
 
 @pytest.mark.parametrize("highlight", ["Only 19.99 for the set.", "USD 19.99.", "A set at $19.99.", "Wooden blocks, 2.5 inches wide.", "Made of 30 pieces."])
 def test_a_price_that_equals_the_row_price_or_a_number_that_is_not_a_price_is_kept(highlight):
-    assert highlight in line(run(Model(good(("t-1", highlight))), NONTOXIC, PLAIN), "Maple Blocks Set")
+    sized = toy("t-1", "Maple Blocks Set", features="Wooden blocks. Non-toxic paint. Each block is 2.5 inches wide. A set of 30 pieces.")
+    assert highlight in line(run(Model(good(("t-1", highlight))), sized, PLAIN), "Maple Blocks Set")
 
 
 def test_a_spoken_amount_that_equals_a_table_price_or_the_budget_is_kept_in_the_new_forms():
@@ -812,3 +813,61 @@ def test_the_critic_has_no_issue_with_the_answer_after_the_plural_highlight_was_
     st.update(result.updates)
     verdict = critic(st, Dependencies(rag_search=None, web_search=None))
     assert verdict.updates.get("revisions", 0) == 0 and "problem" not in verdict.summary
+
+
+# n. a number in a highlight must be in that product's own title or text (review of #98 by Diana)
+from voice_aisle_agent.agent.nodes.answerer_model import _number_values  # noqa: E402
+
+STACKER = toy("n-1", "Melissa & Doug Counting Shape Stacker", features="Wooden stacker with 55 shapes and 10 number tiles. Measures 12.5 inches. "
+              "Twelve pegs hold 1,000 colored beads. Takes .5 hours to sort and the box is 24\" wide.")
+OTHER = toy("n-2", "Pine Puzzle Box", features="A wooden puzzle box with 77 animal pieces and 3 trays.", price=24.5)
+NOTHING = toy("n-3", "Plain Rattle", features=None, price=9.0)
+
+
+@pytest.mark.parametrize("text,values", [("55 shapes", {55.0}), ("1,000 beads", {1000.0}), ("1000 beads", {1000.0}), (".5 hours", {0.5}), ("0.5 hours", {0.5}),
+                                         ("12.50 inches", {12.5}), ("twelve pegs", {12.0}), ("twenty-four pieces", {24.0}), ("two hundred and five", {205.0}),
+                                         ("1, 2, 3", {1.0, 2.0, 3.0}), ("no one cares", set()), ("one of a kind", set()), ("a pair", set()), ("18\" wide", {18.0}),
+                                         ("4M robot", {4.0}), ("one hundred pieces", {100.0}), ("twenty one blocks", {21.0}), ("two one-piece sets", {2.0}), ("", set())])
+def test_number_values_reads_digits_and_number_words(text, values):
+    assert _number_values(text) == values
+
+
+@pytest.mark.parametrize("highlight", ["Includes 120 shapes and 12 pegs.", "Measures 18 inches wide.", "Winner of the 2019 Toy of the Year award.",
+                                       "Requires 3 AA batteries, which are included.", "Has twenty tiles to sort.", "Made of recycled plastic with 40 pieces."])
+def test_a_highlight_with_a_number_the_product_text_does_not_have_is_dropped(highlight):
+    result = run(Model(good(("n-1", highlight))), STACKER)
+    assert result.updates["draft_answer"] == template(STACKER)
+    assert any("n-1" in n and "number" in n for n in notes_of(result))
+
+
+@pytest.mark.parametrize("highlight", ["A wooden stacker with 55 shapes.", "Comes with 10 number tiles.", "Has 12 pegs.", "Includes twelve pegs.", "Holds 1000 beads.",
+                                       "Holds 1,000 colored beads.", "Measures 12.50 inches.", "Measures 12.5 inches.", "Takes 0.5 hours to sort.", "The box is 24 inches wide.",
+                                       "Has ten number tiles.", "One of a kind wooden stacker.", "A wooden stacker for sorting shapes."])
+def test_a_highlight_whose_numbers_are_in_the_product_text_is_kept_in_any_written_form(highlight):
+    assert highlight in shown(run(Model(good(("n-1", highlight))), STACKER), STACKER["title"])
+
+
+def test_a_number_from_another_products_text_is_dropped():
+    result = run(Model(good(("n-1", "Has 77 animal pieces."), ("n-2", "Has 77 animal pieces."))), STACKER, OTHER)
+    assert "77" not in shown(result, STACKER["title"]) and "Has 77 animal pieces." in shown(result, OTHER["title"])
+    assert any("n-1" in n and "number" in n for n in notes_of(result))
+
+
+def test_with_no_features_text_only_the_titles_numbers_pass():
+    titled = toy("n-4", "Wooden Rattle 3 Pack", features=None, price=9.0)
+    assert "Three rattles." in shown(run(Model(good(("n-4", "Three rattles."))), titled), titled["title"])
+    for features in (None, "", "   "):
+        product = toy("n-3", "Plain Rattle", features=features, price=9.0)
+        result = run(Model(good(("n-3", "Has 4 bells."))), product)
+        assert result.updates["draft_answer"] == template(product) and any("number" in n for n in notes_of(result))
+
+
+def test_a_price_equal_to_the_row_price_is_not_a_number_the_text_must_have():
+    assert "At $24.50." in shown(run(Model(good(("n-2", "At $24.50."))), OTHER), OTHER["title"])
+    assert run(Model(good(("n-2", "At $30.00."))), OTHER).updates["draft_answer"] == template(OTHER)       # the price check still drops it
+
+
+def test_a_dropped_number_highlight_leaves_the_template_line_and_the_others_stay():
+    result = run(Model(good(("n-1", "Includes 120 shapes."), ("n-2", "A wooden puzzle box with 77 animal pieces."))), STACKER, OTHER)
+    assert shown(result, STACKER["title"]) == line_of(template(STACKER, OTHER), STACKER["title"])
+    assert "77 animal pieces" in shown(result, OTHER["title"])
