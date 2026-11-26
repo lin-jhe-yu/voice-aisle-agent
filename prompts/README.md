@@ -5,6 +5,6 @@ One file per prompt, read by the code at run time (`voice_aisle_agent.agent.prom
 | File | Version | Used by | Issue |
 |---|---|---|---|
 | `router.md` | 0.5 | router node | A8, B3 |
-| `answerer_critic.md` | 0.2 | answerer node (the model writes a highlight per product and a spoken summary) | B6 |
+| `answerer_critic.md` | 0.3 | answerer node (the model writes a highlight per product and a spoken summary) | B6 |
 
 Each prompt adds one row when its file is added.

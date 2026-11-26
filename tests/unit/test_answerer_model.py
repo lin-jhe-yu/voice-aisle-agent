@@ -101,7 +101,7 @@ def test_a_good_reply_puts_each_highlight_on_its_products_line_and_keeps_every_c
 def test_a_good_reply_is_one_llm_call_with_the_prompt_recorded():
     result = run(Model(good(("m-1", "Sturdy wooden blocks."))), A, B)
     assert len(result.llm_calls) == 1 and result.llm_calls[0]["provider"] == "fake" and result.llm_calls[0]["input_tokens"] == 300
-    assert result.prompt == {"file": "prompts/answerer_critic.md", "version": "0.2"}
+    assert result.prompt == {"file": "prompts/answerer_critic.md", "version": "0.3"}
 
 
 def test_the_model_is_asked_for_the_answerer_role_with_the_schema_and_gets_the_history_and_the_products():
@@ -213,7 +213,7 @@ def test_fallback_an_unusable_reply_gives_the_template_and_records_the_call_that
     summary = [e for e in result.errors if not e.startswith("answerer_note:")]          # the notes about single items come after it
     assert len(summary) == 1 and summary[0].startswith("answerer: model reply unusable") and summary[0].endswith("used the template")
     assert result.errors[0] == summary[0]
-    assert len(result.llm_calls) == 1 and result.prompt == {"file": "prompts/answerer_critic.md", "version": "0.2"}   # a reply came back
+    assert len(result.llm_calls) == 1 and result.prompt == {"file": "prompts/answerer_critic.md", "version": "0.3"}   # a reply came back
 
 
 def test_one_bad_item_among_good_ones_is_dropped_and_the_good_ones_stay():
@@ -318,17 +318,18 @@ def prompt_examples():
 
 def test_the_prompt_loads_with_its_version_and_has_the_key_rules():
     prompt = load_prompt("answerer_critic")
-    assert prompt.file == "prompts/answerer_critic.md" and prompt.version == "0.2"
+    assert prompt.file == "prompts/answerer_critic.md" and prompt.version == "0.3"
     system = prompt.system
     for rule in ("ONE JSON object", "spoken_summary", "items", "doc_id", "highlight", "at most 40 words", "Use only the products you are given",
                  "Never add a product", "Never write a price", "stock, delivery, or availability", "Never write a safety claim", "Never name another product",
-                 "audience or suitability statement", "shipping, delivery, sale or promotion"):
+                 "audience or suitability statement", "shipping, delivery, sale or promotion",
+                 "Do not state sizes, counts or other numbers unless they appear in the product text"):
         assert rule in system, rule
 
 
 def test_the_readme_has_one_row_for_the_prompt_mapped_to_the_answerer_node():
     rows = [l for l in PROMPTS_README.read_text(encoding="utf-8").splitlines() if l.startswith("| `answerer_critic.md`")]
-    assert len(rows) == 1 and "0.2" in rows[0] and "answerer node" in rows[0] and "B6" in rows[0]
+    assert len(rows) == 1 and "0.3" in rows[0] and "answerer node" in rows[0] and "B6" in rows[0]
 
 
 def test_the_prompt_has_two_or_three_examples():

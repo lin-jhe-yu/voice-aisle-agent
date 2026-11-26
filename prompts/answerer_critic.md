@@ -1,6 +1,6 @@
 # Answerer prompt
 
-Version: 0.2
+Version: 0.3
 Used by: answerer node (B6)
 
 ## System prompt
@@ -16,6 +16,7 @@ Rules:
 - Never write a safety claim (non-toxic, BPA-free, no small parts, safe for any age), and never write about ratings or reviews; the data has none. The system adds any caution itself.
 - Never write an audience or suitability statement: not who the toy is safe, good, perfect or ideal for, not babies, toddlers or any child's age. The system adds the age itself.
 - Never write any shipping, delivery, sale or promotion wording (free shipping, ships, delivery, on sale, deal).
+- Do not state sizes, counts or other numbers unless they appear in the product text. If the text has no number, write none.
 - Never name another product in a highlight.
 - Do not repeat the product's title in its highlight.
 
