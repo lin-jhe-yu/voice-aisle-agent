@@ -872,3 +872,57 @@ def test_a_dropped_number_highlight_leaves_the_template_line_and_the_others_stay
     result = run(Model(good(("n-1", "Includes 120 shapes."), ("n-2", "A wooden puzzle box with 77 animal pieces."))), STACKER, OTHER)
     assert shown(result, STACKER["title"]) == line_of(template(STACKER, OTHER), STACKER["title"])
     assert "77 animal pieces" in shown(result, OTHER["title"])
+
+
+# o. the template's spoken summary names the top product by a short name, without audience wording
+from voice_aisle_agent.agent.nodes.answerer import _spoken  # noqa: E402
+
+MELISSA = ("Melissa & Doug Mine to Love Jordan 12” Baby Doll (Includes Romper, Cap, Pacifier, Great Gift for Girls and Boys - Best for Babies, "
+           "18 Month Olds, 24 Month Olds, 1 and 2 Year Olds )")
+CRAYOLA = "Crayola Round Storage Box - Creative Kids Art Storage Container with Lid for Storing Pens, Pencils, Crayons and Other Craft Supplies, Razzmatazz, Kids 3+ Years"
+SPINNERS = "Learning Advantage Four-Color Spinners - Set of 5 - Game Spinner - Write On/Wipe Off Surface for Multiple Uses"
+CAPSULE = "Capsule Chix Ultimix 4 Pack, 4.5 inch Small Doll with Capsule Machine Unboxing and Mix and Match Fashions and Accessories"
+MUDPUPPY = "Mudpuppy Under the Sea Glow-in-the-Dark Puzzle, 100 Pieces, 18”x12” – Perfect for Kids Age 5+ - Colorful Illustrations of Underwater Fish, Plants, Sea Creatures"
+
+
+def top_name(title):
+    text = _spoken([{"title": title, "price": 12.0}], None)
+    assert text.startswith("I found 1 option. My top pick is ") and text.endswith(", $12.00. Details and sources are on screen.")
+    assert len(text.split()) <= 40
+    return text[len("I found 1 option. My top pick is "):-len(", $12.00. Details and sources are on screen.")]
+
+
+@pytest.mark.parametrize("title,name", [
+    (MELISSA, "Melissa & Doug Mine to Love"), (CRAYOLA, "Crayola Round Storage Box"), (SPINNERS, "Learning Advantage Four-Color Spinners"),
+    (CAPSULE, "Capsule Chix Ultimix 4 Pack"), (MUDPUPPY, "Mudpuppy Under the Sea Glow-in-the-Dark Puzzle"),
+    ("Wooden Stacking Blocks", "Wooden Stacking Blocks"), ("Ball", "Ball"), ("Maple Blocks Set", "Maple Blocks Set"),
+    ("Melissa Doug Wooden Alphabet Puzzle Board With Letters Pegs Extra", "Melissa Doug Wooden Alphabet Puzzle Board"),
+    ("Brand [Pack of 2] Wooden Cups", "Brand"), ("Lego Classic: Big Box of Bricks", "Lego Classic"),
+])
+def test_the_spoken_name_is_the_text_up_to_the_first_separator_at_most_six_words(title, name):
+    assert top_name(title) == name
+
+
+@pytest.mark.parametrize("title,name", [
+    ("Wooden Stacking Blocks for Kids Ages 3 and Up", "Wooden Stacking Blocks"), ("Soft Plush Bear Ages 2+ Gift", "Soft Plush Bear"),
+    ("Learning Puzzle 3+ Years Wooden Edition", "Learning Puzzle"), ("Floor Puzzle Perfect for Toddlers Edition", "Floor Puzzle"),
+    ("Jumbo Crayons for Kids", "Jumbo Crayons"), ("Art Set great for children 4 5", "Art Set"),
+])
+def test_the_spoken_name_drops_audience_wording_and_what_follows_it(title, name):
+    assert top_name(title) == name
+
+
+@pytest.mark.parametrize("title", ["Ages 3 and Up Wooden Blocks", "Perfect for Kids Art Set", "3+ Years Puzzle", "", "   ", None, 12])
+def test_a_title_that_starts_with_audience_wording_or_is_missing_gets_a_neutral_name(title):
+    assert top_name(title) == "the first product"
+
+
+def test_the_spoken_summary_with_a_budget_and_several_options_stays_short_and_has_no_audience_wording():
+    rows = [{"title": MELISSA, "price": 16.82}, {"title": CRAYOLA, "price": 9.0}, {"title": SPINNERS, "price": 5.0}]
+    text = _spoken(rows, 30)
+    assert text == "I found 3 options under $30. My top pick is Melissa & Doug Mine to Love, $16.82. Details and sources are on screen."
+    assert len(text.split()) <= 40 and "Year" not in text and "Babies" not in text
+
+
+def test_a_price_not_listed_still_reads_well_with_the_short_name():
+    assert _spoken([{"title": CRAYOLA, "price": None}], None) == "I found 1 option. My top pick is Crayola Round Storage Box, price not listed. Details and sources are on screen."

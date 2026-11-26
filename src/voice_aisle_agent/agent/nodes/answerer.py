@@ -55,17 +55,35 @@ def _strip_claims(text: str) -> str:
     return re.sub(r"\s{2,}", " ", text).strip()
 
 
+SPOKEN_NAME_WORDS = 6
+_NAME_END = re.compile(r"[,(\[:|]|\s[-\u2013\u2014]\s")      # the first comma, bracket, colon, bar or spaced dash ends the name
+# Audience wording a title can carry ("Kids 3+ Years", "Ages 3 and Up", "for kids", "perfect for"): never read aloud.
+_AUDIENCE_WORDS = re.compile(
+    r"\bages?\s*\d|\b\d+(?:\.\d+)?\s*\+|\b\d+\s*(?:years?|yrs?|months?)\b|\bfor\s+(?:\w+\s+){0,2}?(?:kids?|children|child|toddlers?|babies|infants?|boys|girls)\b"
+    r"|\b(?:perfect|great|ideal|suitable|safe)\s+for\b|\b(?:toddlers?|infants?|newborns?)\b", re.IGNORECASE)
+NO_NAME = "the first product"
+
+
+def _spoken_name(title) -> str:
+    """How the voice names a product: the brand and the text up to the first comma, bracket, colon or dash, at most six words, with no
+    audience wording and nothing after it. Amazon titles run to 150 characters or more and are packed with marketing text."""
+    if not isinstance(title, str):
+        return NO_NAME
+    head = _NAME_END.split(title, maxsplit=1)[0]
+    name = " ".join(head.split()[:SPOKEN_NAME_WORDS])
+    audience = _AUDIENCE_WORDS.search(name)
+    if audience:
+        name = name[:audience.start()]
+    return name.strip(" ,;:-\u2013\u2014") or NO_NAME
+
+
 def _spoken(rows: list, budget) -> str:
     n = len(rows)
     top = rows[0]
-    title = top["title"]
     price = f"${top['price']:.2f}" if top["price"] is not None else "price not listed"
     base = f"I found {n} option{'s' if n != 1 else ''}"
     base += f" under ${budget:g}." if budget else "."
-    text = f"{base} My top pick is {title}, {price}. Details and sources are on screen."
-    if _word_count(text) > MAX_SPOKEN_WORDS:   # shorten the title rather than cut the sentence
-        short = " ".join(title.split()[:5])
-        text = f"{base} My top pick is {short}, {price}. Details and sources are on screen."
+    text = f"{base} My top pick is {_spoken_name(top['title'])}, {price}. Details and sources are on screen."
     return _strip_claims(text)
 
 
