@@ -30,6 +30,8 @@ The data has almost no safety text (13 of 3,765 products mention small parts or 
 | Child age known, effective age unknown, child under 3 | exclude | |
 | Child age known, effective age unknown, child 3 or older | warn | `age_not_stated` |
 | Child age known, small-parts warning, child under 3 | exclude | `small_parts_warning` |
+| Child age known under 3, 300 or more pieces | exclude (reason "high piece count") | |
+| Child age known under 4, 100 or more pieces, not excluded | warn | `high_piece_count` |
 | Child age unknown, request is for a child, effective age 13 or higher | exclude (collector or adult product) | |
 | Child age unknown, request is for a child, effective age unknown | warn | `age_not_stated` |
 | Child age unknown, request is for a child, small-parts warning | warn | `small_parts_warning` |
@@ -50,6 +52,24 @@ A negated phrase is not a warning: "no small parts", "without small parts", and 
 removed from the text before the check (3 Tegu block sets in the slice say "no small parts"). A sentence that
 also contains a real warning still warns. The negation changes nothing else: the minimum-age rules apply as
 before, and "no small parts" in an answer is still a claim that needs the same words in the retrieved text.
+
+## Piece-count rule
+
+Some jigsaw puzzles with 1,000 pieces are listed for babies, and their text says nothing about small parts (issue #95). The
+rule uses the piece count as a proxy:
+
+- Child age known and under 3: a product with `piece_count` of 300 or more is excluded (reason "high piece count").
+- Child age known and under 4, product not excluded: a product with `piece_count` of 100 or more gets one caution and the flag
+  `high_piece_count`. The caution says the piece count is high and the product may contain small pieces. It does not claim
+  small parts. A product with several reasons gets one sentence that names each of them.
+- Child age unknown: no piece-count rule (a child flag with no age still gets none).
+- A missing piece count never fires: `None`, 0, a negative number, a bool, a string, NaN and infinity are all unknown.
+
+The thresholds (`PIECE_EXCLUDE_AT = 300`, `PIECE_CAUTION_AT = 100`, caution age 4) are **our conservative choice from the
+distribution of the catalog, not a safety standard**. **Known limit:** only the 13% of products with a parsed piece count
+(497 of 3,765) are covered; the others stay as before. On the real data, with a child aged 0, 1, 2 and 2.9 the rule excludes 1,
+12, 19 and 19 products that the age rules kept, and with a child aged 3 or 3.9 it adds the caution to 46 (10 of them have no
+stated age).
 
 ## Unsupported claims
 
