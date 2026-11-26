@@ -15,6 +15,7 @@ Skeleton: a template, no model. Issue B6 writes the answer with a model and keep
 """
 from __future__ import annotations
 
+import math
 import re
 
 from voice_aisle_agent.agent.guardrails.age_safety import CLAIM_PATTERNS, WARN, apply_age_policy, assess, effective_min_age, violations
@@ -85,6 +86,54 @@ def _spoken(rows: list, budget) -> str:
     base += f" under ${budget:g}." if budget else "."
     text = f"{base} My top pick is {_spoken_name(top['title'])}, {price}. Details and sources are on screen."
     return _strip_claims(text)
+
+
+# "Which one is cheapest" is answered in code from the prices of the rows the answer shows (after the live-price rule), never by the model.
+CHEAPEST_QUESTION = re.compile(r"\b(?:cheapest|lowest[- ]priced?|lowest[- ]cost|least\s+expensive|most\s+affordable)\b", re.IGNORECASE)
+CHEAPEST_SCOPE = "Of the products listed here, "
+ONE_PRICE = "Only one product here lists a price, so I can't compare prices."
+_CHEAPEST_LINE = re.compile(rf"^(?:{re.escape(CHEAPEST_SCOPE)}.+ (?:is the cheapest at|are tied for the cheapest at) \$[\d,]+\.\d{{2}}\.|{re.escape(ONE_PRICE)})$")
+
+
+def _known_price(value) -> bool:
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value) and value > 0
+
+
+def _join_names(names: list) -> str:
+    return names[0] if len(names) == 1 else ", ".join(names[:-1]) + " and " + names[-1]
+
+
+def _cheapest(rows: list) -> tuple[str, str] | None:
+    """(the sentence for the text, the spoken summary) about the cheapest shown product, or None when no row has a price.
+
+    Only the given rows are compared, with the price each row shows; a price that is not a finite number above zero is unknown. Ties
+    name every tied product. The wording never says it is the cheapest overall.
+    """
+    priced = [r for r in rows if _known_price(r.get("price"))]
+    if not priced:
+        return None
+    if len(priced) < 2:
+        return ONE_PRICE, f"{ONE_PRICE} Details are on screen."
+    lowest = min(round(r["price"], 2) for r in priced)
+    tied = [r for r in priced if round(r["price"], 2) == lowest]
+    verb = "is the cheapest at" if len(tied) == 1 else "are tied for the cheapest at"
+    sentence = f"{CHEAPEST_SCOPE}{_join_names([r['title'] for r in tied])} {verb} ${lowest:.2f}."
+    spoken = f"Of these, {_join_names([_spoken_name(r['title']) for r in tied])} {verb} ${lowest:.2f}. Details are on screen."
+    return sentence, _strip_claims(spoken)      # a claim word in a title never reaches the voice
+
+
+def _with_cheapest(answer: dict, asked: bool) -> dict:
+    """The answer with the cheapest sentence first (and as the spoken summary) when the question asked for it; any earlier one is replaced."""
+    rows = answer.get("comparison_table") or []
+    if not asked or not rows:
+        return answer
+    lines = answer["text"].split("\n")
+    if _CHEAPEST_LINE.match(lines[0]):
+        lines = lines[1:]
+    found = _cheapest(rows)
+    if found is None:
+        return {**answer, "text": "\n".join(lines)}
+    return {**answer, "text": "\n".join([found[0], *lines]), "spoken_summary": found[1]}
 
 
 def _age_text(age: float) -> str:
@@ -251,10 +300,11 @@ def _drop_unverified(answer: dict, private_results: list, live_results: list, *,
     if not kept:
         flags = flags + ["ungrounded_after_revision"] if "ungrounded_after_revision" not in flags else flags
         return {**answer, **_answer(UNVERIFIED, flags, missing=[]), "safety": {**answer["safety"], "flags": flags}}
+    asked = bool(_CHEAPEST_LINE.match(answer.get("text", "").split("\n")[0]))      # the question asked for the cheapest: keep the sentence for the rows that remain
     fixed = {**answer, "comparison_table": kept, "citations": citations, "spoken_summary": _spoken(kept, max_price)}
     if len(kept) != len(rows):
         fixed["text"] = _table_text(kept, notes, private_results)
-    return fixed
+    return _with_cheapest(fixed, asked)
 
 
 # ---------------------------------------------------------------------------------------------
@@ -343,6 +393,7 @@ def answerer(state: dict, deps) -> StepResult:
                 if flag not in shown:
                     shown.append(flag)
         answer = _answer(text, shown, rows, citations, spoken=model.spoken or _spoken(rows, constraints.get("max_price")), missing=["rating"])
+        answer = _with_cheapest(answer, bool(CHEAPEST_QUESTION.search(state.get("user_text") or "")))
         summary = f"Draft recommendation with a {len(rows)}-row comparison table" + (" and a model highlight on each line" if model.highlights else "")
         llm_calls, prompt, errors = model.llm_calls, model.prompt, model.errors
     report = state.get("critic_report")

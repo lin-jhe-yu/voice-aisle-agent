@@ -926,3 +926,157 @@ def test_the_spoken_summary_with_a_budget_and_several_options_stays_short_and_ha
 
 def test_a_price_not_listed_still_reads_well_with_the_short_name():
     assert _spoken([{"title": CRAYOLA, "price": None}], None) == "I found 1 option. My top pick is Crayola Round Storage Box, price not listed. Details and sources are on screen."
+
+
+# p. "which one is cheapest" is answered in code from the prices of the shown rows
+import math  # noqa: E402
+
+from voice_aisle_agent.agent.nodes.answerer import _drop_unverified, repair_answer  # noqa: E402
+from voice_aisle_agent.agent.nodes.answerer_model import spoken_ok  # noqa: E402
+
+ASK = "which one is the cheapest"
+SCOPE = "Of the products listed here, "
+CA = toy("c-1", "Maple Blocks Set", price=19.99)
+CB = toy("c-2", "Pine Puzzle Box", price=24.5)
+CC = toy("c-3", "Cedar Stacking Cups", age=1, price=9.0)
+
+
+def first_line(result):
+    return result.updates["draft_answer"]["text"].split("\n")[0]
+
+
+def asked(*products, model=None, **extra):
+    extra.setdefault("user_text", ASK)
+    if model is None:
+        return answerer(state(*products, **extra), Dependencies(rag_search=None, web_search=None))
+    return run(model, *products, **extra)
+
+
+@pytest.mark.parametrize("text", ["which one is the cheapest", "What's the cheapest?", "CHEAPEST please", "which has the lowest price", "the lowest-priced one",
+                                  "the lowest priced option", "which is least expensive", "what is the most affordable", "show me the cheapest-looking one",
+                                  "Which one is cheapest for my 5 year old under $30"])
+def test_the_cheapest_question_is_found_in_the_user_text(text):
+    assert first_line(asked(CA, CB, CC, user_text=text)).startswith(SCOPE)
+
+
+@pytest.mark.parametrize("text", ["show me puzzles", "something cheaper than the first one", "which is the most expensive", "a cheap toy", "blocks for my 4 year old", ""])
+def test_other_questions_add_nothing(text):
+    assert asked(CA, CB, CC, user_text=text).updates["draft_answer"] == template(CA, CB, CC, user_text=text)
+    assert "cheapest" not in asked(CA, CB, CC, user_text=text).updates["draft_answer"]["text"]
+
+
+def test_a_clear_cheapest_of_three_is_named_with_its_full_title_and_price_and_the_table_is_unchanged():
+    plain = template(CA, CB, CC)
+    result = asked(CA, CB, CC)
+    answer = result.updates["draft_answer"]
+    assert answer["text"] == f"{SCOPE}Cedar Stacking Cups is the cheapest at $9.00.\n" + plain["text"]
+    assert answer["comparison_table"] == plain["comparison_table"] and answer["citations"] == plain["citations"] and answer["safety"] == plain["safety"]
+    assert "overall" not in answer["text"] and "catalog" not in answer["text"].split("\n")[0]
+
+
+def test_the_model_path_has_the_sentence_and_a_code_built_spoken_summary_that_replaces_the_models():
+    model = Model(good(("c-1", "Sturdy blocks."), spoken="I found three sets. The Maple Blocks Set looks like a good fit."))
+    answer = asked(CA, CB, CC, model=model).updates["draft_answer"]
+    assert answer["text"].startswith(f"{SCOPE}Cedar Stacking Cups is the cheapest at $9.00.\n") and "Sturdy blocks." in answer["text"]
+    assert answer["spoken_summary"] == "Of these, Cedar Stacking Cups is the cheapest at $9.00. Details are on screen."
+
+
+def test_when_the_model_fails_the_template_still_has_the_sentence():
+    answer = asked(CA, CB, CC, model=Model(LLMCallError("boom", status=503))).updates["draft_answer"]
+    assert answer["text"].startswith(f"{SCOPE}Cedar Stacking Cups is the cheapest at $9.00.\n")
+    assert answer["spoken_summary"].startswith("Of these, Cedar Stacking Cups is the cheapest")
+
+
+def test_a_tie_names_every_tied_product():
+    tied = toy("c-4", "Birch Rattle", price=9.0)
+    assert first_line(asked(CA, CC, tied)) == f"{SCOPE}Cedar Stacking Cups and Birch Rattle are tied for the cheapest at $9.00."
+    third = toy("c-5", "Oak Ring", price=9.0)
+    assert first_line(asked(CC, tied, third)) == f"{SCOPE}Cedar Stacking Cups, Birch Rattle and Oak Ring are tied for the cheapest at $9.00."
+    assert asked(CA, CC, tied).updates["draft_answer"]["spoken_summary"] == "Of these, Cedar Stacking Cups and Birch Rattle are tied for the cheapest at $9.00. Details are on screen."
+
+
+def test_a_product_without_a_price_is_not_compared():
+    nameless = toy("c-6", "Plain Rattle", price=None)
+    assert first_line(asked(CA, CB, nameless)) == f"{SCOPE}Maple Blocks Set is the cheapest at $19.99."
+
+
+@pytest.mark.parametrize("bad", [0, 0.0, -5.0, float("nan"), float("inf"), True, None])
+def test_only_a_finite_price_above_zero_counts(bad):
+    unknown = toy("c-7", "Odd Rattle", price=bad)
+    sentence = first_line(asked(CA, CB, unknown))
+    assert sentence == f"{SCOPE}Maple Blocks Set is the cheapest at $19.99." and "Odd Rattle" not in sentence
+
+
+def test_one_priced_product_cannot_be_compared_and_none_priced_adds_nothing():
+    one = asked(CA, toy("c-8", "Plain Rattle", price=None))
+    assert first_line(one) == "Only one product here lists a price, so I can't compare prices."
+    assert one.updates["draft_answer"]["spoken_summary"] == "Only one product here lists a price, so I can't compare prices. Details are on screen."
+    assert first_line(asked(CA)) == "Only one product here lists a price, so I can't compare prices."
+    none = asked(toy("c-9", "Plain Rattle", price=None), toy("c-10", "Odd Rattle", price=0))
+    assert none.updates["draft_answer"] == template(toy("c-9", "Plain Rattle", price=None), toy("c-10", "Odd Rattle", price=0), user_text=ASK)
+
+
+def test_the_price_that_is_compared_is_the_price_the_table_shows_after_the_live_price_rule():
+    first = toy("t-1", "Maple Blocks Set", price=19.99)
+    second = toy("t-2", "Pine Blocks Box", price=19.0)
+    extra = live_state("in_stock", live_price=18.0, resolution="report the live price, cite both", conflict=True)
+    result = asked(first, second, **extra)
+    assert result.updates["draft_answer"]["comparison_table"][0]["price"] == 18.0
+    assert first_line(result) == f"{SCOPE}Maple Blocks Set is the cheapest at $18.00."          # the old private 19.99 would have lost to 19.00
+
+
+def test_a_product_outside_the_budget_is_not_shown_and_not_named():
+    result = asked(CA, CB, CC, constraints={"min_price": 10})          # Cedar Stacking Cups (9.00) is outside the budget
+    assert "Cedar" not in result.updates["draft_answer"]["text"] and first_line(result) == f"{SCOPE}Maple Blocks Set is the cheapest at $19.99."
+
+
+def test_the_code_built_spoken_summary_passes_the_spoken_checks_and_has_the_table_price():
+    answer = asked(CA, CB, CC).updates["draft_answer"]
+    rows = answer["comparison_table"]
+    assert spoken_ok(answer["spoken_summary"], rows, {}) and "$9.00" in answer["spoken_summary"] and len(answer["spoken_summary"].split()) <= 40
+    assert not SAFETY_WORDS.search(answer["spoken_summary"])
+    long_title = toy("c-11", "Melissa & Doug Mine to Love Jordan 12” Baby Doll (Includes Romper, Cap, Pacifier, Great Gift for Girls and Boys - Best for Babies)", price=5.0)
+    spoken = asked(CA, long_title).updates["draft_answer"]["spoken_summary"]
+    assert spoken == "Of these, Melissa & Doug Mine to Love is the cheapest at $5.00. Details are on screen."
+
+
+def test_the_critic_accepts_the_sentence():
+    st = state(CA, CB, CC, user_text=ASK)
+    st.update(answerer(st, Dependencies(rag_search=None, web_search=None)).updates)
+    assert critic(st, Dependencies(rag_search=None, web_search=None)).updates["critic_report"] == {"grounded": True, "issues": []}
+
+
+def test_a_repair_that_drops_a_row_keeps_the_sentence_for_the_rows_that_remain():
+    answer = asked(CA, CB, CC).updates["draft_answer"]
+    ghost = {**answer["comparison_table"][2], "doc_id": "not-retrieved"}
+    answer = {**answer, "comparison_table": answer["comparison_table"][:2] + [ghost]}
+    retrieved = [{"doc_id": p["doc_id"], "score": 0.9, "product": p} for p in (CA, CB)]
+    fixed = _drop_unverified(answer, retrieved, [], max_price=None)
+    assert fixed["text"].split("\n")[0] == f"{SCOPE}Maple Blocks Set is the cheapest at $19.99." and "not-retrieved" not in json.dumps(fixed["comparison_table"])
+    assert fixed["spoken_summary"] == "Of these, Maple Blocks Set is the cheapest at $19.99. Details are on screen."
+
+
+def products_for_graph(*specs):
+    return [{**toy(i, title, age=age, features="A wooden toy for stacking.", price=price), "sub_category": "Building Toys"} for i, title, age, price in specs]
+
+
+def test_through_the_graph_the_fake_model_run_ends_with_the_sentence_and_never_names_an_excluded_product():
+    products = products_for_graph(("g-1", "Maple Toy Blocks", 1, 19.0), ("g-2", "Pine Toy Box", 1, 24.0), ("g-3", "Expert Toy Kit", 8, 4.0))
+    model = Model(good(("g-1", "A wooden toy for stacking."), ("g-2", "A wooden toy for stacking."), spoken="I found two toys."))
+    trace = graph_conversation(model, products).ask("which toy is the cheapest for my 2 year old")
+    text = trace["answer"]["text"]
+    assert text.startswith(f"{SCOPE}Maple Toy Blocks is the cheapest at $19.00.\n") and "Expert" not in text
+    assert trace["answer"]["spoken_summary"] == "Of these, Maple Toy Blocks is the cheapest at $19.00. Details are on screen."
+    assert next(s for s in trace["steps"] if s["node"] == "critic")["output"]["grounded"] is True
+
+
+def test_through_the_graph_when_every_product_is_left_out_there_is_no_sentence():
+    products = products_for_graph(("g-4", "Expert Toy Kit", 8, 4.0), ("g-5", "Expert Toy Set", 9, 5.0))
+    trace = graph_conversation(Model(good(("g-4", "x."))), products).ask("which toy is the cheapest for my 2 year old")
+    assert "cheapest" not in trace["answer"]["text"] and trace["answer"]["comparison_table"] == []
+
+
+def test_a_claim_word_in_the_title_never_reaches_the_spoken_cheapest_sentence():
+    claimed = toy("c-12", "BPA-free Maple Blocks Set", price=5.0, features="BPA-free wooden blocks.")
+    spoken = asked(CA, claimed).updates["draft_answer"]["spoken_summary"]
+    assert "BPA" not in spoken and spoken.endswith("is the cheapest at $5.00. Details are on screen.")
