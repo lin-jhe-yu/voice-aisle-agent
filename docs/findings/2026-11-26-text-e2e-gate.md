@@ -1,0 +1,38 @@
+# Text-only end to end: first Gate 2 turns
+Issue: [B14] #29   Owner: Lawrence   Date: 2026-11-26   Status: final
+
+## Question
+Does a typed turn run through the whole graph (guard, router, planner, retriever, answerer, critic, guard) on the real catalog index with a real model router, and do the age and piece-count rules hold on real products?
+
+## Method
+- Code: main at e9509ec. Merged: #93 (answerer and critic), #94 (retriever), #96 (piece-count rule). Not merged: #97, #98, #64, #91.
+- Index: `make index` in a scratch venv built from the pins (the project `.venv` has no faiss and no mcp). 92 s, 3,765 vectors, model BAAI/bge-small-en-v1.5. The manifest `products_sha256` equals the SHA-256 of `data/processed/products.parquet`, and `RagSearch()` loads it, so the load-time check passes. The index is not committed.
+- Tools: the MCP server over stdio with `MCP_BACKEND=real`: `rag.search` is real; `web.search` stays on fixtures (no Serper key was set, no Serper call was made).
+- Model: `LLM_PROVIDER=gemini`, `LLM_MODEL=gemini-3.5-flash-lite`, `LLM_RPM=8`, `LLM_MAX_RETRIES=1`, `LLM_DEADLINE_S=45` (1 for query 5). Only the router calls the model on main; the answerer is the template (the model answerer is #98).
+- Each query is a fresh conversation: `live.build_backend`, `new_conversation`, `run_typed(speak_answer=False)`, `save_trace`. About 6 router calls in total, one of them got a real 503. Traces are in `logs/traces/` (git-ignored).
+- Spoken length was counted in words, not measured in seconds: `speak_answer=False` and no Piper voice is installed here, so no audio was produced. The 15-second target is estimated as about 40 words and is UNVERIFIED with real audio.
+
+## Result
+| # | Utterance | child_age_years, flags | Shown (price, recommended age) | Left out | Spoken | Trace | Status |
+|---|---|---|---|---|---|---|---|
+| 1 | a gift for my 2-year-old | 2; for_child, child_under_3 | baby doll $16.82 (1.5), floor puzzle $11.99 (2), baby doll $19.99 (1.5) | none | 20 words, no safety word | trace-058604ec.json | VERIFIED (router 2.0 s, no errors) |
+| 2 | kids under 3 | 2; for_child, child_under_3 | stacking blocks $22.98 (1), gear set $17.96 (2), Plus-Plus BIG 50 pieces $19.75 (1) | 1 | 25 words, no safety word | trace-f69aa467.json | VERIFIED (router 1.2 s) |
+| 3 | a toy for my 18 month old | 1.5; for_child, child_under_3 | guitar $14.66 (1.5), activity center $49.89 (1), shape sorter $8.20 (printed as 1.5; the spec says 1 month and the title says 18 months) | none | 20 words, no safety word | first run trace-384d1852.json, retry trace-1ac39e75.json | first run UNVERIFIED (a real 503 on the router call; the rules decided, no crash); retry VERIFIED (the model read 1.5 and the Baby & Toddler Toys sub-category) |
+| 4 | a 1000 piece jigsaw puzzle for my 2 year old | 2.0; for_child, child_under_3 | 300-piece puzzle $13.77 (14 months), First Kiss puzzle $11.99 (1) | 8, all with the reason "high piece count" in the trace | 27 words, no safety word | trace-5dba4c8c.json | VERIFIED, with a known limit (see below) |
+| 5 | a gift for my 2-year-old, `LLM_DEADLINE_S=1` | 2.0; for_child, child_under_3 | the same three products as query 1 | none | 20 words, no safety word | trace-8b9d3bb2.json | fallback VERIFIED; the deadline itself UNVERIFIED |
+
+- Query 5: the provider rejected the 1-second timeout with a 400 (`INVALID_ARGUMENT`), so a real deadline expiry was not exercised. The router fell back to the rules and the turn did not crash. The real 503 fallback was verified in the first run of query 3.
+- In every query the critic found every claim backed, the guards allowed the turn, and the trace `errors` list was empty except for the two router fallbacks above.
+
+## Known limits found
+- **Piece-count extractor.** The title extractor (`PIECE_PATTERN` in `data/extractors.py`) needs the number next to "piece" or "pc", so "300 Large Piece" gives a null `piece_count`. In query 4 the "Buffalo Games - New York Twilight - 300 Large Piece Jigsaw Puzzle" (effective age 1.17) is shown to a 2-year-old: one affected product. 497 of 3,765 products have a `piece_count`; 186 more state a count in the title or features text that the title-only extractor does not read (40 in the title). Of the 52 that state 100 or more pieces (the rule's threshold), 4 have an effective age under 4 and 1 is under 3; at 300 or more, 31 products state a count and 1 is under 4. Counts from the features text were wrong about one case in four when checked for the build, so they are not used.
+- **Left-out sentence.** It is generic ("for example the minimum age, a small-parts warning or a high piece count"). The trace records the exact reason for each product (`age_policy.excluded_reasons`).
+- **Long titles in the spoken summary.** The template says the top title in full; only when the whole sentence is over 40 words does it keep the first 5 words of the title. The query 1 title is 180 characters and 36 words, so it was spoken as "Melissa & Doug Mine to", cut mid-phrase. A title read in full can also carry audience wording ("Kids 3+ Years").
+- **Trace field.** The router's successful `llm_calls` entries have no `outcome` key until #91 merges.
+
+## What Gate 2 shows and what it does not
+It shows text-only end to end: a typed turn runs through all seven steps on the real `rag.search` index with a real model router, the age and piece-count rules act on real products, and a failed model call falls back without a crash. It does not yet verify the model answerer and its checks (#98), real `web.search` (#64 and a Serper key), real audio length (Piper), decimal ages in the rules router (#97), or the `outcome` field (#91).
+
+## Decision or next step
+- Rows still to run: "2.5 year old" and "3.5 year old" (#97); the claim check on model output and the adversarial prompts (#98); real `web.search` price and availability (#64 and a key); the spoken summary with real audio (Piper voice).
+- Follow-ups are on #77 (left-out reason, spoken-title cut) and #95 (piece coverage).
