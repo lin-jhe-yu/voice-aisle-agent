@@ -12,6 +12,7 @@ import uuid
 from functools import lru_cache
 from pathlib import Path
 
+from ...data.filters import applied_filters, passes
 from ..contracts import REPO_ROOT
 
 FIXTURES = REPO_ROOT / "fixtures"
@@ -32,39 +33,12 @@ def _words(text: str) -> set[str]:
     return set(_WORD.findall(text.lower()))
 
 
-def applied_rag_filters(filters: dict | None) -> dict:
-    """The request filters with defaults filled in (the `applied_filters` field of the response)."""
-    applied = {"exclude_unknown_age": False, "include_flagged": False}
-    applied.update(filters or {})
-    return applied
-
-
-def passes_filters(product: dict, f: dict) -> bool:
-    """Metadata filters of rag.search, shared by the fixture and the real backend."""
-    if not f["include_flagged"] and (product.get("price_outlier") or product.get("price_missing")):
-        return False
-    price = product.get("price")
-    if "max_price" in f and (price is None or price > f["max_price"]):
-        return False
-    if "min_price" in f and (price is None or price < f["min_price"]):
-        return False
-    age = product.get("min_age_years")
-    if age is None:
-        if f["exclude_unknown_age"]:
-            return False
-    elif "child_age_years" in f and age > f["child_age_years"]:
-        return False
-    if f.get("sub_categories") and product.get("sub_category") not in f["sub_categories"]:
-        return False
-    return True
-
-
 def rag_search(request: dict) -> dict:
-    filters = applied_rag_filters(request.get("filters"))
+    filters = applied_filters(request.get("filters"))
     query = _words(request["query"])
     scored = []
     for product in _products():
-        if not passes_filters(product, filters):
+        if not passes(product, filters):
             continue
         text = _words(product["title"] + " " + product.get("features_text", ""))
         overlap = len(query & text) / len(query) if query else 0.0

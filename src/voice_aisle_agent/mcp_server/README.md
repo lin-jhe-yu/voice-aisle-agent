@@ -32,7 +32,7 @@ with McpToolClient() as tools:                        # spawns the server over s
 
 | Setting | Default | Meaning |
 |---|---|---|
-| `MCP_BACKEND` | `fixtures` | Which backends answer: `fixtures` today; B1 and B2 add the real ones |
+| `MCP_BACKEND` | `fixtures` | `fixtures` (invented products, no data or key) or `real` (`rag.search` on the index; `web.search` on the search API once B2 lands) |
 | `MCP_TRANSPORT` | `stdio` | Only stdio is implemented (decided in PLAN.md; HTTP is optional) |
 | `LOG_DIR` | `logs` | Where `mcp_tool_calls.jsonl` is written |
 | `CONTRACTS_DIR` | `docs/contracts` | Where the tool schemas are read from |
@@ -76,7 +76,36 @@ Every call appends one JSON line to `$LOG_DIR/mcp_tool_calls.jsonl` (git-ignored
 
 ## `rag.search`
 
-Written in issue B1.
+Issue [B1]. Backend: `tools/rag_search.py` (`RagSearch`), used when `MCP_BACKEND=real`.
+
+**Input** (`rag_search.schema.json#/$defs/request`):
+
+| Field | Type | Default | Meaning |
+|---|---|---|---|
+| `query` | string, required | | Natural-language need, for example "science kit for a 9 year old" |
+| `top_k` | integer 1 to 20 | 5 | Number of results |
+| `filters.max_price`, `filters.min_price` | number | none | USD; a price filter drops products without a price |
+| `filters.child_age_years` | number | none | Keeps products whose `min_age_years` is at most this age |
+| `filters.exclude_unknown_age` | boolean | false | Drops products whose age is unknown (by default they stay, and the age guardrail B7 decides) |
+| `filters.sub_categories` | list of the 10 slice names | all | Restricts to these sub-categories |
+| `filters.include_flagged` | boolean | false | Includes `price_outlier` (price above 200 or below 1) and `price_missing` products |
+
+**Output** (`#/$defs/response`): `request_id`, `results[]` (`doc_id`, `score` in [0, 1], `product` as in `product.schema.json`), `applied_filters` (the filters with defaults filled in), `count`, `latency_ms`.
+
+**How it searches (hybrid: metadata filters plus vectors)**
+
+1. The shared metadata filters (`data/filters.py`, from B8) run on the products table and give the allowed `doc_id`s.
+2. The FAISS index from A6 (`IndexFlatIP`, `BAAI/bge-small-en-v1.5`, normalized vectors, BGE query prefix) ranks only those `doc_id`s. Because the filter is applied before the ranking, a filter never empties a `top_k` that had matches lower down.
+3. `score = (cosine + 1) / 2`. Scores are for ordering, not a relevance threshold: top results sit between 0.84 and 0.92 even when the catalog has no true match (for example "LEGO fire truck").
+4. Each result carries the product record from `products.parquet`, restricted to the contract fields, with real nulls. Brand, age, price, and piece count are never filled in, and `rating` and `ingredients` are always null.
+
+**Safety checks at start-up:** the products file must exist (`make data`), and `VectorIndex.load` checks that the index manifest's SHA-256 and doc_id order match the products file (otherwise run `make index`). Every indexed `doc_id` must exist in the table.
+
+**Settings:** `DATA_DIR` (products at `$DATA_DIR/processed/products.parquet`, or `RAG_PRODUCTS_PATH`), `INDEX_DIR`, `EMBEDDING_MODEL` (must equal the model in the index manifest).
+
+**Measured on the real slice** (3,765 products, MacBook M4, 2026-11-20; see `docs/findings/2026-11-20-rag-search.md`): about 4.7 s server start (model load), about 160 ms for the first query, about 9 ms for later ones. All 6 test queries returned 5 schema-valid results with `doc_id`s, and every filter held.
+
+**macOS note:** faiss and torch each bundle an OpenMP runtime. Two runtimes in one process segfault on the first multi-threaded call (exit code 139; the client sees "Connection closed"). The server therefore sets `OMP_NUM_THREADS=1` unless you set it yourself.
 
 ## `web.search`
 
@@ -91,6 +120,7 @@ Written in issue B2 (search API terms, cache TTL, rate limit, domain allow-list)
 | `contracts.py` | Loads and bundles the tool schemas from `docs/contracts/`; validation helpers |
 | `calllog.py` | The JSONL call log |
 | `tools/fixture_backends.py` | Fixture backends for both tools (tests, offline development) |
+| `tools/rag_search.py` | Real `rag.search`: filters plus FAISS ranking (B1) |
 | `__main__.py` | `python -m voice_aisle_agent.mcp_server` |
 
 SDK: `mcp==2.3.0` (released 2026-10-02). In the 2.x SDK, `FastMCP` became `MCPServer`. We use the low-level `Server` so that the advertised schemas are exactly the contracts and not schemas generated from Python type hints.

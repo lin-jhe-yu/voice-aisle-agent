@@ -45,7 +45,13 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-dev = ["pytest>=8", "jsonschema>=4.18"]
+dev = [
+    "pytest>=8",
+    "jsonschema>=4.18",
+    # Enable JSON Schema format checks used in the contracts.
+    "rfc3986-validator==0.1.1",
+    "rfc3339-validator==0.1.4",
+]
 
 # Provider SDKs: install only the ones you use
 gemini = ["google-genai==2.34.0"]

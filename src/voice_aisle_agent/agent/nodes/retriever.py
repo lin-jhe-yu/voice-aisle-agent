@@ -1,53 +1,160 @@
 """Retriever: rag.search, then web.search when the plan asks for it, then reconcile private and live data.
 
-One rag.search with the constraints as filters, one web.search about the top private match, and a reconciliation by title
-(a missing price is never reported as an agreement). A failed tool is recorded and the turn continues with what is available.
+One rag.search with the constraints as filters, one web.search about the top private match, and a reconciliation by title and
+brand (see the matching section below; a missing price is never reported as an agreement). A failed tool is recorded and the turn continues with what is available.
 
 The query is the topic (or, for a bare follow-up such as "which is cheapest", the last user message), plus the brand and the
 preferences as words. The brand is a soft word, never a filter: a call that finds nothing is retried once without it and the step
-output says brand_dropped. The tool is asked for TOOL_TOP_K results and the answer keeps MAX_PRIVATE, so the age policy can drop
+output says brand_dropped. Of the products returned, those whose brand or title matches the brand hint (approximately, so a
+misheard name still counts) move to the front before the list is cut; the step output lists them under brand_hint. The tool is asked for TOOL_TOP_K results and the answer keeps MAX_PRIVATE, so the age policy can drop
 products and still leave a full list. The step output also says which plan fields the results can serve.
 """
 from __future__ import annotations
 
+import difflib
 import re
 
 from voice_aisle_agent.agent.guardrails.age_safety import UNDER_3, apply_age_policy
 from voice_aisle_agent.agent.runtime import StepResult, timed_tool_call
 
 
-def _words(text: str) -> set[str]:
-    return {w for w in re.sub(r"[^a-z0-9 ]+", " ", (text or "").lower()).split() if len(w) > 1}
+# ---- Matching by title and brand (B5): the brand hint and the private/live reconciliation --------------------------------
+#
+# Amazon titles are long ("Melissa & Doug Counting Shape Stacker (Wooden Educational Toy with 55 Shapes ...)") and live titles
+# are short and carry a store name ("Amazon.com: ...", "... : Target"). So a live result matches a private product when most of
+# the live title's words, other than the brand and store words, are in the private title. The brand is checked on its own,
+# approximately, because a spoken brand can be misheard ("Melissa and Dug"). Numbers (piece counts, model numbers) must agree.
+
+BRAND_MATCH_RATIO = 0.85      # difflib ratio for an approximate brand; "melissa and dug" vs "melissa and doug" is 0.97
+BRAND_FUZZY_MIN_LEN = 5       # shorter brands must match exactly, so "gun" never matches GUND and "ty" never matches "toy"
+TITLE_MATCH_MIN = 0.6         # share of the live title's product words found in the private title
+TITLE_MATCH_NO_BRAND = 0.8    # the same share when the private product's brand is known but missing from the live title
+TITLE_MIN_SHARED = 2          # product words both titles must share (besides the brand)
+
+_STOPWORDS = frozenset("a an and the of for with by in on to from at or as is it this that".split())
+# Store, page, and category words in live titles ("Amazon.com: ... : Toys & Games"). They never count on either side: they
+# say nothing about which product it is.
+_STORE_WORDS = frozenset(
+    "amazon com www shop store online official site buy toy toys game games walmart target kohls macys bestbuy best "
+    "barnesandnoble barnes noble costco samsclub sams club kmart zulily".split()
+)
 
 
-def titles_match(private_title: str, live_title: str) -> bool:
-    """A live title matches a private product if it contains every word of the private title."""
-    p, l = _words(private_title), _words(live_title)
-    return bool(p) and p <= l
+def _normalize(text) -> str:
+    """Lower case, '&' read as 'and', punctuation to spaces, single spaces."""
+    return " ".join(re.sub(r"[^a-z0-9 ]+", " ", str(text or "").lower().replace("&", " and ")).split())
+
+
+def _stem(word: str) -> str:
+    return word[:-1] if len(word) > 3 and word.endswith("s") and not word.endswith("ss") else word
+
+
+def _title_words(text) -> set[str]:
+    return {_stem(w) for w in _normalize(text).split() if w not in _STOPWORDS and (len(w) > 1 or w.isdigit())}
+
+
+def _close(a: str, b: str) -> bool:
+    if a == b:
+        return True
+    return len(a) >= BRAND_FUZZY_MIN_LEN and difflib.SequenceMatcher(None, a, b).ratio() >= BRAND_MATCH_RATIO
+
+
+def brand_in(brand, product_brand, title) -> bool:
+    """Whether `brand` is the product's brand or appears in its title, allowing a small spelling difference.
+
+    The title is checked too because about half of the catalog has no extracted brand, and some titles put the brand at the end
+    ("Creative LEGO Brick Set by LEGO Education").
+    """
+    wanted = _normalize(brand)
+    if not wanted:
+        return False
+    if _is_text(product_brand) and _close(wanted, _normalize(product_brand)):
+        return True
+    words, size = _normalize(title).split(), len(wanted.split())
+    return any(_close(wanted, " ".join(words[i:i + size])) for i in range(len(words) - size + 1))
+
+
+def rank_by_brand(private: list, brand) -> tuple[list, list]:
+    """Entries whose product matches the brand hint first, each group in the tool's order; and the matched doc_ids."""
+    if not _is_text(brand):
+        return private, []
+    matched = [e for e in private if brand_in(brand, e["product"].get("brand"), e["product"]["title"])]
+    return matched + [e for e in private if e not in matched], [e["product"]["doc_id"] for e in matched]
+
+
+def title_score(private_title, live_title, *, private_brand=None, live_domain=None) -> float:
+    """How well a live title matches a private product, from 0 to 1. 0 when it cannot be the same product.
+
+    The score is the share of the live title's product words (not brand, store, or domain words) that the private title has.
+    At least two product words must be shared (one if the private title has only one), or the live title's only product word
+    must be a model number of three digits or more ("LEGO 10696").
+    Two titles whose numbers are all different ("500 piece" and "1000 piece") score 0.
+    """
+    private_words, live_words = _title_words(private_title), _title_words(live_title)
+    brand_words = _title_words(private_brand) if _is_text(private_brand) else set()
+    domain_words = _title_words(re.sub(r"\.", " ", str(live_domain or "")))
+    noise = _STORE_WORDS | (domain_words - private_words)      # a domain that is also a product word ("lego") still counts
+    p, l = private_words - brand_words - _STORE_WORDS, live_words - brand_words - noise
+    if not p or not l:
+        return 0.0
+    p_numbers, l_numbers = {w for w in p if w.isdigit()}, {w for w in l if w.isdigit()}
+    if p_numbers and l_numbers and not p_numbers & l_numbers:
+        return 0.0
+    shared = p & l
+    model_number = len(l) == 1 and len(shared) == 1 and next(iter(shared)).isdigit() and len(next(iter(shared))) >= 3
+    if len(shared) < min(TITLE_MIN_SHARED, len(p)) and not model_number:   # one word in common is not a match ("LEGO 10696" is),
+        return 0.0                                                          # unless the product has only one ("Acme Kit")
+    return round(len(shared) / len(l), 3)
+
+
+def titles_match(private_title, live_title, *, private_brand=None, live_domain=None) -> bool:
+    """A live title matches a private product when `title_score` reaches the threshold (higher if the known brand is absent)."""
+    score = title_score(private_title, live_title, private_brand=private_brand, live_domain=live_domain)
+    brand_seen = not _is_text(private_brand) or brand_in(private_brand, None, live_title)
+    return score >= (TITLE_MATCH_MIN if brand_seen else TITLE_MATCH_NO_BRAND)
+
+
+def _best_live(product: dict, live_results: list, used: set) -> tuple[dict | None, float]:
+    """The unused live result that matches this product best, and its score."""
+    best, best_score = None, 0.0
+    for number, live in enumerate(live_results):
+        if number in used:
+            continue
+        kwargs = {"private_brand": product.get("brand"), "live_domain": live.get("source_domain")}
+        if titles_match(product["title"], live["title"], **kwargs):
+            score = title_score(product["title"], live["title"], **kwargs)
+            if score > best_score:
+                best, best_score = (number, live), score
+    return best, best_score
 
 
 def reconcile(private_results: list, live_results: list) -> list:
-    """For each private product with a live match: the two prices, and whether they differ."""
-    out = []
+    """For each private product with a live match: the two prices, and whether they differ.
+
+    Each live result is matched to at most one product: the best-scoring one, products taken in the retriever's order.
+    """
+    out, used = [], set()
     for result in private_results:
         product = result["product"]
-        for live in live_results:
-            if titles_match(product["title"], live["title"]):
-                private_price, live_price = product.get("price"), live.get("price")
-                conflict = live_price is not None and private_price is not None and abs(live_price - private_price) > 0.005
-                if live_price is None:
-                    resolution = "live price unknown"                      # nothing was compared
-                elif private_price is None:
-                    resolution = "private price unknown; live price used"
-                elif conflict:
-                    resolution = "report the live price, cite both"
-                else:
-                    resolution = "prices agree"                           # only when both prices exist and match
-                out.append({
-                    "doc_id": product["doc_id"], "private_price": private_price, "live_price": live_price,
-                    "live_url": live["url"], "conflict": bool(conflict), "resolution": resolution,
-                })
-                break
+        best, score = _best_live(product, live_results, used)
+        if best is None:
+            continue
+        number, live = best
+        used.add(number)
+        private_price, live_price = product.get("price"), live.get("price")
+        conflict = live_price is not None and private_price is not None and abs(live_price - private_price) > 0.005
+        if live_price is None:
+            resolution = "live price unknown"                      # nothing was compared
+        elif private_price is None:
+            resolution = "private price unknown; live price used"
+        elif conflict:
+            resolution = "report the live price, cite both"
+        else:
+            resolution = "prices agree"                           # only when both prices exist and match
+        out.append({
+            "doc_id": product["doc_id"], "private_price": private_price, "live_price": live_price,
+            "live_url": live["url"], "conflict": bool(conflict), "resolution": resolution, "match_score": score,
+        })
     return out
 
 
@@ -210,7 +317,7 @@ def _usable(tool: str, entries: list, problem) -> tuple[list, list]:
 def retriever(state: dict, deps) -> StepResult:
     constraints = state.get("constraints", {})
     sources = state.get("plan", {}).get("sources", ["rag"])
-    tool_calls, errors, private, live = [], [], [], []
+    tool_calls, errors, private, live, brand_matched = [], [], [], [], []
 
     brand = _clean(constraints.get("brand"))
     query = _query(state, constraints)
@@ -232,6 +339,7 @@ def retriever(state: dict, deps) -> StepResult:
         private, notes = _usable("rag.search", response["results"], _private_problem)
         errors.extend(notes)
         private, age_report = _apply_age_policy(private, age_plan)      # excluded products never reach the answerer
+        private, brand_matched = rank_by_brand(private, brand)          # the brand hint: its products first, before the cut
         private = private[:MAX_PRIVATE]
 
     if "web" in sources and private:
@@ -253,5 +361,6 @@ def retriever(state: dict, deps) -> StepResult:
         updates={"private_results": private, "live_results": live, "reconciled": reconciled},
         summary=summary, tool_calls=tool_calls, errors=errors,
         output={"reconciled": reconciled, "query": request["query"], "top_k": TOOL_TOP_K, "brand_dropped": brand_dropped,
+                "brand_hint": {"brand": brand, "matched_doc_ids": brand_matched},
                 "age_policy": age_report, "plan_coverage": _coverage(state.get("plan"), private, live)},
     )

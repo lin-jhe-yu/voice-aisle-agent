@@ -2,6 +2,11 @@
 
 Skeleton: a template, no model. Issue B6 writes the answer with a model and keeps the same output shape.
 
+- The text has one line per product, each its own sentence (so a claim on a line is matched to that product by the claim check),
+  named by the full title, with the "recommended age" and the price or "no listed price". The cautions of the age policy
+  (age not stated, small-parts warning, an age conflict) are recomputed on the kept products with the same pure function the
+  retriever uses and written on the line of the product they are about; their flags join `safety.flags`. A sentence says how many
+  products were left out for safety (read from the retriever step in `state["steps"]`). The spoken summary never carries a claim.
 - `clarification_needed` asks one question; `unsafe` and `out_of_scope` are declined in a fixed sentence.
 - The reported price is the live price after a conflict or when the private price is unknown; then the price per
   piece is recomputed from it, and a row whose reported price is outside the budget is left out.
@@ -10,6 +15,10 @@ Skeleton: a template, no model. Issue B6 writes the answer with a model and keep
 """
 from __future__ import annotations
 
+import re
+
+from voice_aisle_agent.agent.guardrails.age_safety import CLAIM_PATTERNS, WARN, apply_age_policy, assess, effective_min_age, violations
+from voice_aisle_agent.agent.nodes.retriever import _age_plan    # the same flags-to-age rule the retriever used
 from voice_aisle_agent.agent.runtime import StepResult
 from voice_aisle_agent.data.extractors import price_per_piece
 
@@ -25,10 +34,24 @@ DECLINES = {
     "out_of_scope": ("I only help with toy shopping from this catalog. Tell me the age, budget, and kind of toy you want.", "out_of_scope"),
 }
 AGREE_OR_CONFLICT = ("prices agree", "report the live price, cite both")
+LEFT_OUT_FOR_SAFETY = "{n} product{s} {was} left out for safety reasons (for example the minimum age, a small-parts warning or a high piece count)."
+ALL_LEFT_OUT = ("{n} matching product{s} {was} left out for safety reasons (for example the minimum age, a small-parts warning or a high piece count), "
+                "so none is safe to list for this child. Try a different kind of toy.")
+ALL_LEFT_OUT_SPOKEN = "I left out products that weren't suitable for this child; details are on screen."   # no safety wording when spoken
+CONFLICT_NOTE = "The listed age and the age in the product text disagree."
 
 
 def _word_count(text: str) -> int:
     return len(text.split())
+
+
+def _strip_claims(text: str) -> str:
+    """The text without any safety claim (non-toxic, BPA-free, no small parts, safe for toddlers, ...): the spoken summary is
+    read aloud with no per-product evidence next to it, so it must not carry one, even from a product title."""
+    for pattern in CLAIM_PATTERNS:
+        text = pattern.sub("", text)
+    text = re.sub(r"\s+([,.!?:;])", r"\1", text)
+    return re.sub(r"\s{2,}", " ", text).strip()
 
 
 def _spoken(rows: list, budget) -> str:
@@ -42,16 +65,87 @@ def _spoken(rows: list, budget) -> str:
     if _word_count(text) > MAX_SPOKEN_WORDS:   # shorten the title rather than cut the sentence
         short = " ".join(title.split()[:5])
         text = f"{base} My top pick is {short}, {price}. Details and sources are on screen."
-    return text
+    return _strip_claims(text)
 
 
-def _table_text(rows: list) -> str:
+def _age_text(age: float) -> str:
+    """An age as people say it: whole months below a year, whole years from a year up, a half year as "1.5 years".
+
+    Any other age from a year up is a number of months ("13 months"), so no age is ever printed as a long decimal. In the
+    catalog the effective ages from one year up are whole years (2,713 products), half years (56) or odd months (18).
+    """
+    months = round(age * 12)
+    if months < 12 or months % 12 not in (0, 6):
+        return f"{months} month{'' if months == 1 else 's'}"
+    years = months // 12
+    if months % 12 == 6:
+        return f"{years}.5 years"
+    return f"{years} year{'' if years == 1 else 's'}"
+
+
+def _policy_ages(private_results: list | None) -> dict:
+    """{doc_id: the age the policy used} (the higher of the specification age and the age in the text) for the retrieved products."""
+    ages = {}
+    for r in private_results or []:
+        product = r.get("product") if isinstance(r, dict) else None
+        if isinstance(product, dict) and product.get("doc_id"):
+            ages[product["doc_id"]] = effective_min_age(product)
+    return ages
+
+
+def _table_text(rows: list, notes: dict | None = None, private_results: list | None = None) -> str:
+    """A header, one line per product (its own sentence), and the ratings sentence. `notes` maps a doc_id to the cautions for it.
+
+    The line prints the age the policy used, not the table row's specification age. Without the retrieved products it falls back
+    to the row's own value.
+    """
     lines = []
+    policy_ages = _policy_ages(private_results)
     for r in rows:
         price = f"${r['price']:.2f}" if r["price"] is not None else "no listed price"
-        age = f"ages {r['min_age_years']:g} and up" if r["min_age_years"] is not None else "age not stated"
-        lines.append(f"{r['title']} ({age}, {price})")
-    return f"Here are {len(rows)} options: " + "; ".join(lines) + ". The data has no customer ratings, so I cannot compare them by rating."
+        shown = policy_ages[r["doc_id"]] if r.get("doc_id") in policy_ages else r["min_age_years"]
+        age = f"recommended age {_age_text(shown)} and up" if shown is not None else "recommended age not stated"
+        line = f"- {r['title']}: {age}, {price}."
+        note = (notes or {}).get(r.get("doc_id"))
+        lines.append(f"{line} {note}" if note else line)
+    header = f"Here are {len(rows)} option{'s' if len(rows) != 1 else ''}:"
+    return "\n".join([header, *lines, "The data has no customer ratings, so I cannot compare them by rating."])
+
+
+def _policy_notes(state: dict) -> tuple[dict, dict]:
+    """({doc_id: cautions}, {doc_id: warning flags}) for the kept products, recomputed with apply_age_policy.
+
+    Nothing is stored by the retriever: this is the same pure function on the same products, so the two agree. When no child
+    flag and no age is set the policy is off and there is nothing to say.
+    """
+    constraints = state.get("constraints") if isinstance(state.get("constraints"), dict) else {}
+    plan = _age_plan(state, constraints)
+    if not plan["applied"]:
+        return {}, {}
+    products = [r["product"] for r in state.get("private_results", []) if isinstance(r, dict) and isinstance(r.get("product"), dict)]
+    result = apply_age_policy(products, plan["child_age_years"], plan["for_child"])
+    warned = [item for item in result.kept if item.assessment.status == WARN]
+    notes = {item.product["doc_id"]: caution for item, caution in zip(warned, result.cautions)}
+    flags = {}
+    for item in result.kept:
+        doc_id = item.product["doc_id"]
+        shown = [f for f in item.assessment.flags if f != "child_age_unknown"]
+        if shown:
+            flags[doc_id] = shown
+        if "age_conflict" in shown:
+            notes[doc_id] = f"{notes[doc_id]} {CONFLICT_NOTE}" if doc_id in notes else CONFLICT_NOTE
+    return notes, flags
+
+
+def _left_out_for_safety(state: dict) -> int:
+    """How many products the age policy left out, read from the retriever step in state["steps"] (0 when it cannot be read)."""
+    for step in reversed(state.get("steps") if isinstance(state.get("steps"), list) else []):
+        if isinstance(step, dict) and step.get("node") == "retriever":
+            output = step.get("output") if isinstance(step.get("output"), dict) else {}
+            policy = output.get("age_policy") if isinstance(output.get("age_policy"), dict) else {}
+            count = policy.get("excluded_count")
+            return count if isinstance(count, int) and not isinstance(count, bool) and count > 0 else 0
+    return 0
 
 
 def _answer(text: str, flags: list, rows: list | None = None, citations: list | None = None,
@@ -71,10 +165,44 @@ def _citation_id(citation: dict) -> str:
     return citation.get("doc_id") or citation.get("url")
 
 
+def age_plan_for(state: dict) -> dict:
+    """The age policy settings of this turn (child flags, stated age), the same ones the retriever used."""
+    constraints = state.get("constraints") if isinstance(state.get("constraints"), dict) else {}
+    return _age_plan(state, constraints)
+
+
+def safety_problems(answer: dict, private_results: list, age_plan: dict | None = None) -> list[str]:
+    """What age_safety.violations finds in the draft: a claim a named product does not make, a row the age policy excludes, a
+    warned row without its safety flags. `age_plan` (from age_plan_for) turns the age assessment on; without it only the claims
+    are checked. Evidence rows are the retrieved products, so a claim is judged against the product it is about."""
+    products = [r["product"] for r in private_results if isinstance(r, dict) and isinstance(r.get("product"), dict)]
+    assessments = {}
+    if age_plan and age_plan.get("applied"):
+        assessments = {p["doc_id"]: assess(p, age_plan["child_age_years"], age_plan["for_child"]) for p in products if p.get("doc_id")}
+    return violations(answer, assessments, products)
+
+
 # ---------------------------------------------------------------------------------------------
 # Repair: keep only what can be verified
 # ---------------------------------------------------------------------------------------------
-def repair_answer(answer: dict, private_results: list, live_results: list, *, max_price=None) -> dict:
+def repair_answer(answer: dict, private_results: list, live_results: list, *, max_price=None, notes: dict | None = None,
+                  age_plan: dict | None = None) -> dict:
+    """The answer without what cannot be verified, and never a draft that still has a safety problem.
+
+    First `_drop_unverified` removes rows and citations that were not retrieved. If the result still has a violation (an
+    unsupported claim, an excluded row, missing safety flags) the answer is replaced by the safe text UNVERIFIED with the flag
+    ungrounded_after_revision, so nothing the guard could not match to a product reaches the user.
+    """
+    fixed = _drop_unverified(answer, private_results, live_results, max_price=max_price, notes=notes)
+    if not safety_problems(fixed, private_results, age_plan):
+        return fixed
+    flags = list(fixed["safety"]["flags"])
+    if "ungrounded_after_revision" not in flags:
+        flags.append("ungrounded_after_revision")
+    return {**fixed, **_answer(UNVERIFIED, flags, missing=[]), "safety": {**fixed["safety"], "flags": flags}}
+
+
+def _drop_unverified(answer: dict, private_results: list, live_results: list, *, max_price=None, notes: dict | None = None) -> dict:
     """A copy of the answer without the rows and citations that were not retrieved this turn.
 
     Drops table rows whose doc_id was not retrieved or that cite something not in the (retrieved) citation list,
@@ -100,7 +228,7 @@ def repair_answer(answer: dict, private_results: list, live_results: list, *, ma
         return {**answer, **_answer(UNVERIFIED, flags, missing=[]), "safety": {**answer["safety"], "flags": flags}}
     fixed = {**answer, "comparison_table": kept, "citations": citations, "spoken_summary": _spoken(kept, max_price)}
     if len(kept) != len(rows):
-        fixed["text"] = _table_text(kept)
+        fixed["text"] = _table_text(kept, notes, private_results)
     return fixed
 
 
@@ -166,17 +294,32 @@ def answerer(state: dict, deps) -> StepResult:
         return StepResult(updates={"draft_answer": answer}, summary="Decline: no retrieval, no recommendation", output={"draft_chars": len(text)})
 
     rows, citations, left_out = _build_rows(state, constraints)
+    safety_left_out = _left_out_for_safety(state)
+    notes, row_flags = _policy_notes(state)
     if not rows:
-        answer = _answer(NO_MATCH, flags)
-        summary = "No match: say so, do not guess"
+        if safety_left_out:
+            text = ALL_LEFT_OUT.format(n=safety_left_out, s="" if safety_left_out == 1 else "s", was="was" if safety_left_out == 1 else "were")
+            answer = _answer(text, flags, spoken=ALL_LEFT_OUT_SPOKEN)
+            summary = "Every matching product was left out for safety: say so, do not recommend"
+        else:
+            answer = _answer(NO_MATCH, flags)
+            summary = "No match: say so, do not guess"
     else:
-        text = _table_text(rows)
+        text = _table_text(rows, notes, state.get("private_results", []))
         if left_out:
-            text += f" {left_out} option{' was' if left_out == 1 else 's were'} left out because the current price is outside your budget."
-        answer = _answer(text, flags, rows, citations, spoken=_spoken(rows, constraints.get("max_price")), missing=["rating"])
+            text += f"\n{left_out} option{' was' if left_out == 1 else 's were'} left out because the current price is outside your budget."
+        if safety_left_out:
+            text += "\n" + LEFT_OUT_FOR_SAFETY.format(n=safety_left_out, s="" if safety_left_out == 1 else "s", was="was" if safety_left_out == 1 else "were")
+        shown = list(flags)
+        for row in rows:
+            for flag in row_flags.get(row["doc_id"], []):
+                if flag not in shown:
+                    shown.append(flag)
+        answer = _answer(text, shown, rows, citations, spoken=_spoken(rows, constraints.get("max_price")), missing=["rating"])
         summary = f"Draft recommendation with a {len(rows)}-row comparison table"
     report = state.get("critic_report")
     if state.get("revisions", 0) >= 1 and report and report.get("issues"):
-        answer = repair_answer(answer, state.get("private_results", []), state.get("live_results", []), max_price=constraints.get("max_price"))
+        answer = repair_answer(answer, state.get("private_results", []), state.get("live_results", []), max_price=constraints.get("max_price"), notes=notes,
+                               age_plan=age_plan_for(state))
         summary += " (repaired after the critic's issues)"
     return StepResult(updates={"draft_answer": answer}, summary=summary, output={"draft_chars": len(answer["text"])})
