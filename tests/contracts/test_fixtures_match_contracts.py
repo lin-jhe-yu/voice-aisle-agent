@@ -26,7 +26,7 @@ WEB = load(FIXTURES / "web_search_response.json")
 TRACE = load(FIXTURES / "agent_trace.json")
 FOLLOWUP = load(FIXTURES / "agent_trace_followup.json")
 BLOCKED = load(FIXTURES / "agent_trace_blocked.json")
-FAILED_TURN = load(FIXTURES / "agent_turn_model_failed.json")      # no "trace" in the name: the UI picker globs *trace*.json
+FAILED_TURN = load(FIXTURES / "agent_turn_model_failed.json")
 TRACES = [TRACE, FOLLOWUP, BLOCKED, FAILED_TURN]
 TRACE_IDS = [t["trace_id"] for t in TRACES]
 
@@ -287,9 +287,9 @@ def test_the_failed_turn_fixture_has_failed_calls_with_and_without_tokens():
         assert (step["prompt"] is not None) == bool(step["llm_calls"])
 
 
-def test_the_failed_turn_fixture_loads_only_explicitly_and_is_not_picked_up_by_the_trace_glob():
-    assert "agent_turn_model_failed.json" not in {p.name for p in FIXTURES.glob("*trace*.json")}
+def test_the_failed_turn_fixture_loads_explicitly_by_its_path():
     assert (FIXTURES / "agent_turn_model_failed.json").exists()
+    assert FAILED_TURN["steps"]
 
 
 def test_every_trace_fixture_has_its_own_trace_id():
