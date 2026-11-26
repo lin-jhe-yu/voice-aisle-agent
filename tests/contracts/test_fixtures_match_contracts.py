@@ -5,8 +5,10 @@ Uses the project dev dependencies for schema and format validation.
 import json
 from pathlib import Path
 
+import jsonschema
 import pytest
 from jsonschema import ValidationError
+from referencing import Registry, Resource
 
 ROOT = Path(__file__).resolve().parents[2]
 FIXTURES = ROOT / "fixtures"
@@ -250,6 +252,11 @@ def test_the_blocked_fixture_is_a_new_conversation_with_no_history():
 
 
 # ---- a failed model call and the tool-call record (issue #83) ------------------------------------------------
+CONTRACTS = ROOT / "docs" / "contracts"
+SCHEMAS = {p.name: load(p) for p in CONTRACTS.glob("*.schema.json")}
+REGISTRY = Registry().with_resources([(schema["$id"], Resource.from_contents(schema)) for schema in SCHEMAS.values()])
+
+
 def item_validator(pointer: str) -> jsonschema.Draft202012Validator:
     """Validator for one item of the trace schema, for example the entries of steps[].llm_calls."""
     return jsonschema.Draft202012Validator({"$ref": SCHEMAS["trace.schema.json"]["$id"] + pointer}, registry=REGISTRY)
