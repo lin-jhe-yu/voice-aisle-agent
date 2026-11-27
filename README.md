@@ -6,7 +6,9 @@ An agentic voice-to-voice shopping assistant. You ask for a toy out loud ("a sci
 
 ## Demo
 
-_Demo video and screenshots will be added after the text-only milestone (target 2026-11-27) and the voice end-to-end milestone (2026-11-29)._
+![The Streamlit app after one live turn](docs/architecture/ui-screenshot.png)
+
+_One live turn in the app (`make demo`). Ask in the chat bar by typing, recording with the microphone, or attaching a wav/mp3/m4a clip. The page shows the transcript, the answer, the agent steps with their tool calls, product cards, the comparison table, citations (catalog `doc_id`s and live links), and the spoken answer with playback. The badges under the title name the tools and the model in use. This screenshot ran through the MCP server on its `fixtures` backend with the rule-based nodes, so the products are invented; it will be retaken on the real catalog. Each live trace is saved to `logs/traces/` and can be opened again with "Replay a saved trace". A demo video follows the voice end-to-end milestone (2026-11-29)._
 
 ## How it works
 
@@ -56,7 +58,7 @@ make setup   # install the package and the dev tools into the active environment
 make data    # download the dataset and build products.parquet   (available after issue A4)
 make index   # build the vector index (run make data first)
 make mcp     # start the MCP server                             (available after issue A7)
-make demo    # start the app                                    (available after issue A11)
+make demo    # start the app (loads .env; live turns by voice or text)
 make test    # run the tests
 ```
 

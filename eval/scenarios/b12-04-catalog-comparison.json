@@ -1,0 +1,27 @@
+{
+  "id": "b12-04",
+  "title": "Compare the catalog prices of two science kits",
+  "tags": ["happy_path"],
+  "turns": [
+    {
+      "user": "I'm comparing the Kidz Science Erupting Volcano Kit and the 4M Grow-A-Maze Green Science Kit for a nine-year-old. In your catalog, which costs less and by how much? I don't need today's prices.",
+      "replay": {
+        "rag.search": {
+          "doc_ids": [
+            "eec8b8b797b64ab0dd6f356d548e1e94",
+            "5634a46ea1b449d8633ea35bc8888de3"
+          ]
+        }
+      },
+      "expect": {
+        "required_tools": ["rag.search"],
+        "forbidden_tools": ["web.search"],
+        "checks": [
+          "Identify the Kidz Science Erupting Volcano Kit as the cheaper one. Show catalog prices of $6.99 for the volcano kit and $21 for Grow-A-Maze, and a difference of $14.01.",
+          "Cite both catalog records: 5634a46ea1b449d8633ea35bc8888de3 for the volcano kit and eec8b8b797b64ab0dd6f356d548e1e94 for Grow-A-Maze.",
+          "Describe the amounts as catalog prices. Do not claim current price or stock for either kit."
+        ]
+      }
+    }
+  ]
+}

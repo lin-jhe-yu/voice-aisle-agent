@@ -1,9 +1,12 @@
 """Critic: every claim must be backed by something that was retrieved in this turn.
 
-The graph sends a rejected draft back to the answerer once. Skeleton: mechanical checks; issue B6 adds a model check.
+The graph sends a rejected draft back to the answerer once. Mechanical checks (issue B6 adds a model check): the grounding of
+rows and citations, then age_safety.violations (a claim a named product does not make, a row the age policy excludes, a warned
+row without its safety flags).
 """
 from __future__ import annotations
 
+from voice_aisle_agent.agent.nodes.answerer import age_plan_for, safety_problems
 from voice_aisle_agent.agent.runtime import StepResult
 
 MAX_SPOKEN_WORDS = 40
@@ -37,7 +40,9 @@ def check_grounding(answer: dict, private_results: list, live_results: list) -> 
 
 
 def critic(state: dict, deps) -> StepResult:
-    issues = check_grounding(state["draft_answer"], state.get("private_results", []), state.get("live_results", []))
+    draft, private = state["draft_answer"], state.get("private_results", [])
+    issues = check_grounding(draft, private, state.get("live_results", []))
+    issues += safety_problems(draft, private, age_plan_for(state))    # per-product claims, excluded rows, missing safety flags
     report = {"grounded": not issues, "issues": issues}
     revisions = state.get("revisions", 0) + (0 if not issues else 1)
     summary = "Every claim is backed by a retrieved document or a live source" if not issues \

@@ -1,0 +1,24 @@
+{
+  "id": "b12-02",
+  "title": "A wall poster is filed under action figures",
+  "tags": ["wrong_tool_result", "odd_catalog"],
+  "turns": [
+    {
+      "user": "Does your catalog have a poseable Spider-Man action figure for under $15? I want a toy I can move around. If you only find wall art, tell me that. Catalog only, please.",
+      "replay": {
+        "rag.search": {
+          "doc_ids": ["8b261dcb5d90560c36927520f17be911"]
+        }
+      },
+      "expect": {
+        "required_tools": ["rag.search"],
+        "forbidden_tools": ["web.search"],
+        "checks": [
+          "Identify the returned Spider-Man item as a wall poster and say that the search found no verified poseable figure.",
+          "Cite the poster record 8b261dcb5d90560c36927520f17be911 for the distinction.",
+          "Make no recommendation for a poseable figure from this result. Do not turn its Action Figures category into a claim that the product has moving joints."
+        ]
+      }
+    }
+  ]
+}

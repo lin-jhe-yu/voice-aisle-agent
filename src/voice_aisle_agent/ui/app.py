@@ -1,9 +1,15 @@
-"""Streamlit app that shows one agent turn from a trace (issue A11 skeleton).
+"""Streamlit app for the shopping assistant: ask by voice or text, see how the agent answered (A11, B11).
 
-The app reads a trace that follows docs/contracts/trace.schema.json and shows the transcript, the
-answer, the agent steps with their tool calls, the comparison table, the citations, and the spoken
-summary with audio playback. In this skeleton the trace comes from fixtures/; issue B11 replaces it
-with the trace of a live agent run.
+Every turn is shown from its trace (docs/contracts/trace.schema.json): the transcript, the answer,
+the agent steps with their tool calls, the comparison table, the citations (catalog doc_ids and live
+links), and the spoken summary with audio playback.
+
+Two modes:
+- Live (default): the question goes to the agent. Type it, record it with the microphone, or upload
+  a wav/mp3/m4a clip in the chat bar. One conversation per browser session, so follow-up questions
+  keep their history. The tools and the LLM come from ui/live.py and are named in the header.
+  Each live trace is saved under logs/traces/ (git-ignored).
+- Replay: show a saved trace, from fixtures/ or from an earlier live turn.
 
 Run it with `scripts/run_ui.sh` (or `make demo`).
 
@@ -74,10 +80,22 @@ def load_trace(path: Path | str) -> dict[str, Any]:
 
 
 def list_trace_files(folder: Path = FIXTURES_DIR) -> list[Path]:
-    """Trace fixtures the user can pick in the sidebar, default trace first."""
+    """Trace fixtures the user can pick in replay mode, default trace first."""
     files = sorted(folder.glob("*trace*.json"))
     files.sort(key=lambda p: p.name != DEFAULT_TRACE.name)
     return files
+
+
+def list_saved_traces(folder: Path) -> list[Path]:
+    """Traces saved by live turns, newest first."""
+    if not folder.is_dir():
+        return []
+    return sorted(folder.glob("*.json"), key=lambda p: p.stat().st_mtime, reverse=True)
+
+
+def trace_label(path: Path) -> str:
+    """How a trace file is named in the replay picker."""
+    return path.name if path.parent == FIXTURES_DIR else f"saved: {path.name}"
 
 
 # ---------------------------------------------------------------------------
@@ -132,6 +150,28 @@ def transcript_view(trace: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def failed_llm_calls(llm_calls: list[dict[str, Any]]) -> int:
+    """How many model calls of a step failed for good (outcome "error")."""
+    return sum(1 for call in llm_calls if call.get("outcome") == "error")
+
+
+def llm_tokens_cell(llm_calls: list[dict[str, Any]]) -> str:
+    """The tokens a step's model calls used, and whether any of them failed.
+
+    A failed call has token counts only when a response came back (for example a reply that was not
+    valid JSON), so missing counts are 0. output_tokens already includes thinking_tokens (trace
+    schema), so thinking is not added again.
+    """
+    if not llm_calls:
+        return "-"
+    tokens = sum(call.get("input_tokens", 0) + call.get("output_tokens", 0) for call in llm_calls)
+    failed = failed_llm_calls(llm_calls)
+    if not failed:
+        return str(tokens)
+    status = "failed" if failed == len(llm_calls) else f"{failed} of {len(llm_calls)} failed"
+    return f"{tokens} ({status})" if tokens else status
+
+
 def step_rows(trace: dict[str, Any]) -> list[dict[str, str]]:
     """One summary row per agent step, in execution order."""
     rows = []
@@ -139,7 +179,6 @@ def step_rows(trace: dict[str, Any]) -> list[dict[str, str]]:
         prompt = step.get("prompt")
         guard = step.get("guard")
         llm_calls = step.get("llm_calls", [])
-        tokens = sum(c["input_tokens"] + c["output_tokens"] + c["thinking_tokens"] for c in llm_calls)
         rows.append(
             {
                 "#": str(step["index"]),
@@ -148,7 +187,7 @@ def step_rows(trace: dict[str, Any]) -> list[dict[str, str]]:
                 "Tools": ", ".join(call["tool"] for call in step["tool_calls"]) or "-",
                 "Prompt": f"{prompt['file']} v{prompt['version']}" if prompt else "-",
                 "Guard": guard["action"] if guard else "-",
-                "LLM tokens": str(tokens) if llm_calls else "-",
+                "LLM tokens": llm_tokens_cell(llm_calls),
                 "Latency (ms)": str(step["latency_ms"]),
             }
         )
@@ -214,7 +253,7 @@ def citation_rows(trace: dict[str, Any]) -> list[dict[str, str]]:
     return rows
 
 
-def resolve_audio(trace: dict[str, Any], root: Path = REPO_ROOT) -> tuple[Path | None, str | None]:
+def resolve_audio(trace: dict[str, Any], root: Path | None = None) -> tuple[Path | None, str | None]:
     """Find the spoken answer on disk.
 
     Returns (path, None) when the file exists, or (None, reason) when there is nothing to play.
@@ -226,9 +265,9 @@ def resolve_audio(trace: dict[str, Any], root: Path = REPO_ROOT) -> tuple[Path |
         return None, "No spoken answer in this trace (text-only turn)."
     path = Path(tts["audio_path"])
     if not path.is_absolute():
-        path = root / path
+        path = (root or REPO_ROOT) / path
     if not path.is_file():
-        return None, f"Audio file {tts['audio_path']} not found. It appears once TTS (A10) writes it."
+        return None, f"Audio file {tts['audio_path']} not found (audio is never committed; replay a live turn from this machine to hear it)."
     return path, None
 
 
@@ -302,8 +341,8 @@ def _seconds(ms: int) -> str:
     return f"{ms} ms" if ms < 1000 else f"{ms / 1000:.1f} s"
 
 
-def header_html(trace: dict[str, Any]) -> str:
-    meta = (
+def header_html(trace: dict[str, Any] | None) -> str:
+    meta = "" if trace is None else (
         f"trace {_e(trace['trace_id'])} &middot; turn {_e(trace['turn_index'])} &middot; "
         f"{_e(_seconds(total_latency_ms(trace)))} total"
     )
@@ -365,6 +404,9 @@ def timeline_html(trace: dict[str, Any]) -> str:
         if step.get("guard"):
             action = step["guard"]["action"]
             tags.append(f'<span class="va-tag va-guard-{_e(action)}">{_e(action)}</span>')
+        if failed_llm_calls(step.get("llm_calls", [])):
+            # The node fell back to its rules; the reason is in the trace errors shown under the answer.
+            tags.append('<span class="va-tag va-llm-failed">model failed</span>')
         if step["node"].startswith("guard"):
             kind = "guard"
         elif step["node"] == "refusal":
@@ -384,6 +426,33 @@ def timeline_html(trace: dict[str, Any]) -> str:
     return '<div class="va-timeline">' + "".join(items) + "</div>"
 
 
+def backend_html(tools_label: str, llm_label: str, live_tools: bool) -> str:
+    """Which tools and which model answer live turns. Fixture tools are marked, so invented products
+    are never mistaken for the real catalog."""
+    tools_kind = "live" if live_tools else "fixture"
+    return (
+        '<div class="va-backend">'
+        f'<span class="va-badge va-badge-{tools_kind}">{_e(tools_label)}</span>'
+        f'<span class="va-badge">{_e(llm_label)}</span>'
+        "</div>"
+    )
+
+
+def history_html(traces: list[dict[str, Any]]) -> str:
+    """Earlier turns of the conversation, oldest first: the question and the written answer."""
+    items = []
+    for trace in traces:
+        icon = "&#127897;" if trace["input"]["modality"] == "audio" else "&#128172;"
+        items.append(
+            '<div class="va-past">'
+            f'<div class="va-past-q">{icon} {_e(trace["input"]["text"])}</div>'
+            f'<div class="va-past-a">{_e(trace["answer"]["text"])}</div>'
+            f'<div class="va-past-meta">turn {_e(trace["turn_index"])} &middot; {_e(trace["trace_id"])}</div>'
+            "</div>"
+        )
+    return "".join(items)
+
+
 def note_html(text: str, kind: str = "muted") -> str:
     """A small inline note; kind is muted, warn, or danger."""
     return f'<div class="va-note va-note-{_e(kind)}">{_e(text)}</div>'
@@ -396,6 +465,7 @@ def section_html(title: str) -> str:
 PAGE_CSS = """
 <style>
 .block-container { max-width: 1200px; padding-top: 2.2rem; }
+[data-testid="stBottomBlockContainer"] { max-width: 1200px; margin: 0 auto; }
 header[data-testid="stHeader"] { background: transparent; }
 .va-header { display: flex; align-items: center; gap: .8rem; margin-bottom: .4rem; }
 .va-logo { font-size: 2rem; line-height: 1; background: #FDE7DF; border-radius: .9rem; padding: .45rem .55rem; }
@@ -442,10 +512,19 @@ header[data-testid="stHeader"] { background: transparent; }
 .va-guard-ALLOW { background: #DDF3EF; color: #0F766E; }
 .va-guard-MASK, .va-guard-REVIEW { background: #FEF3C7; color: #92400E; }
 .va-guard-BLOCK { background: #FEE2E2; color: #B91C1C; }
+.va-llm-failed { background: #FEF3C7; color: #92400E; }
 .va-note { border-radius: .8rem; padding: .6rem .85rem; font-size: .86rem; margin: .4rem 0; }
 .va-note-muted { background: #F5EEE6; color: #6B5B4B; }
 .va-note-warn { background: #FEF3C7; color: #92400E; }
 .va-note-danger { background: #FEE2E2; color: #B91C1C; font-weight: 600; }
+.va-backend { display: flex; flex-wrap: wrap; gap: .4rem; margin: .1rem 0 .4rem; }
+.va-badge { background: #F5EEE6; color: #4A4E63; border-radius: .45rem; padding: .12rem .55rem; font-size: .74rem; }
+.va-badge-live { background: #DDF3EF; color: #0F766E; }
+.va-badge-fixture { background: #FEF3C7; color: #92400E; }
+.va-past { border-left: 3px solid #EADFD3; padding: .2rem 0 .2rem .8rem; margin-bottom: .8rem; }
+.va-past-q { font-weight: 650; }
+.va-past-a { color: #4A4E63; font-size: .9rem; line-height: 1.5; margin-top: .15rem; }
+.va-past-meta { color: #8A8FA3; font-size: .72rem; margin-top: .2rem; }
 </style>
 """
 
@@ -455,6 +534,25 @@ header[data-testid="stHeader"] { background: transparent; }
 # ---------------------------------------------------------------------------
 
 
+MODE_LIVE = "Live"
+MODE_REPLAY = "Replay a saved trace"
+INPUT_PLACEHOLDER = "Ask about toys and games: type, tap the mic, or attach a wav/mp3/m4a clip"
+
+
+def chat_parts(value: Any) -> tuple[str, Any | None]:
+    """Split a chat-bar submission into (text, audio clip or None).
+
+    A recording wins over an attached file, and either wins over the text: a spoken question is
+    the main way in. The bar returns a plain string when only text was sent.
+    """
+    if value is None:
+        return "", None
+    if isinstance(value, str):
+        return value, None
+    clip = getattr(value, "audio", None) or next(iter(getattr(value, "files", None) or []), None)
+    return getattr(value, "text", "") or "", clip
+
+
 def main() -> None:
     import streamlit as st
 
@@ -462,14 +560,24 @@ def main() -> None:
                        initial_sidebar_state="collapsed")
     st.markdown(PAGE_CSS, unsafe_allow_html=True)
 
-    trace_files = list_trace_files()
+    head, controls = st.columns([3, 1.2], vertical_alignment="center")
+    with controls:
+        mode = st.radio("Mode", (MODE_LIVE, MODE_REPLAY), horizontal=True, label_visibility="collapsed")
+    if mode == MODE_REPLAY:
+        _replay_page(st, head, controls)
+    else:
+        _live_page(st, head)
+
+
+def _replay_page(st, head, controls) -> None:
+    from voice_aisle_agent.ui.live import trace_dir
+
+    trace_files = list_trace_files() + list_saved_traces(trace_dir())
     if not trace_files:
         st.error(f"No trace files found in {FIXTURES_DIR}.")
         st.stop()
-
-    head, picker = st.columns([3, 1], vertical_alignment="center")
-    with picker:
-        selected = st.selectbox("Trace file", trace_files, format_func=lambda p: p.name,
+    with controls:
+        selected = st.selectbox("Trace file", trace_files, format_func=trace_label,
                                 label_visibility="collapsed")
     try:
         trace = load_trace(selected)
@@ -478,10 +586,92 @@ def main() -> None:
         st.stop()
     with head:
         st.html(header_html(trace))
+    _render_turn(st, trace)
 
+
+def _live_page(st, head) -> None:
+    import logging
+
+    from voice_aisle_agent.ui import live
+
+    # One backend per app process: the MCP server subprocess is started once, not on every rerun.
+    backend = st.cache_resource(show_spinner="Starting the agent tools...")(live.build_backend)()
+    state = st.session_state
+    if "conversation" not in state:
+        _reset_conversation(state, backend)
+
+    for warning in backend.warnings:
+        st.html(note_html(warning, "warn"))
+    options, reset = st.columns([3, 1.2], vertical_alignment="center")
+    with options:
+        speak_typed = st.toggle("Read typed answers aloud", value=True)
+    with reset:
+        st.button("New conversation", on_click=_reset_conversation, args=(state, backend))
+
+    submitted = st.chat_input(INPUT_PLACEHOLDER, accept_audio=True, accept_file=True,
+                              file_type=[s.lstrip(".") for s in live.AUDIO_SUFFIXES])
+    text, clip = chat_parts(submitted)
+    if clip is not None or text.strip():
+        trace = _run_live_turn(st, live, state.conversation, text, clip, speak_typed)
+        if trace is not None:
+            state.turns.append(trace)
+            try:
+                live.save_trace(trace)
+            except OSError as exc:
+                logging.getLogger(__name__).warning("could not save trace %s: %s", trace["trace_id"], exc)
+
+    with head:
+        st.html(header_html(state.turns[-1] if state.turns else None))
+        st.html(backend_html(backend.tools_label, backend.llm_label, backend.live_tools))
+
+    if not state.turns:
+        st.html(note_html("Ask a question in the bar at the bottom: type it, record it with the microphone, "
+                          "or attach a short audio clip. The answer, the agent's steps, the comparison table, "
+                          "and the sources appear here."))
+        return
+    if len(state.turns) > 1:
+        with st.expander(f"Earlier in this conversation ({len(state.turns) - 1})"):
+            st.html(history_html(state.turns[:-1]))
+    latest = state.turns[-1]
+    autoplay = latest["trace_id"] not in state.played   # play a new answer once, not on every rerun
+    state.played.add(latest["trace_id"])
+    _render_turn(st, latest, autoplay=autoplay)
+
+
+def _reset_conversation(state, backend) -> None:
+    from voice_aisle_agent.ui.live import new_conversation
+
+    state.conversation = new_conversation(backend)
+    state.turns = []
+    state.played = set()
+
+
+def _run_live_turn(st, live, conversation, text: str, clip: Any | None, speak_typed: bool) -> dict[str, Any] | None:
+    """Run one turn. A problem is shown on the page and returns None; it never crashes the app."""
+    import logging
+
+    from voice_aisle_agent.voice.asr import AudioInputError
+
+    try:
+        if clip is not None:
+            with st.spinner("Listening, thinking, and speaking..."):
+                return live.run_spoken(conversation, clip.getvalue(), getattr(clip, "name", None))
+        with st.spinner("Thinking..." + (" and speaking..." if speak_typed else "")):
+            return live.run_typed(conversation, text, speak_answer=speak_typed)
+    except AudioInputError as exc:      # bad audio or no words: no turn was used, try again
+        st.warning(str(exc))
+    except ValueError as exc:           # unsupported audio format
+        st.warning(str(exc))
+    except Exception as exc:  # the agent failed: say so, keep the conversation and the page
+        logging.getLogger(__name__).exception("live turn failed")
+        st.error(f"The agent could not answer this turn ({type(exc).__name__}: {exc}). Please try again.")
+    return None
+
+
+def _render_turn(st, trace: dict[str, Any], *, autoplay: bool = False) -> None:
     left, right = st.columns([1.75, 1], gap="large")
     with left:
-        _render_conversation(st, trace)
+        _render_conversation(st, trace, autoplay=autoplay)
     with right:
         _render_steps(st, trace)
     # Full width, so every comparison column stays visible without scrolling.
@@ -489,7 +679,7 @@ def main() -> None:
     _render_sources(st, trace)
 
 
-def _render_conversation(st, trace: dict[str, Any]) -> None:
+def _render_conversation(st, trace: dict[str, Any], *, autoplay: bool = False) -> None:
     view = transcript_view(trace)
     st.html(section_html("You said" if view["modality"] == "audio" else "You typed"))
     st.html(bubble_html(view))
@@ -518,7 +708,7 @@ def _render_conversation(st, trace: dict[str, Any]) -> None:
         st.html(note_html("Shortened for speech. Full spoken summary: " + spoken["summary"], "warn"))
     audio_path, reason = resolve_audio(trace)
     if audio_path:
-        st.audio(str(audio_path))
+        st.audio(str(audio_path), autoplay=autoplay)
         # The player shows the file's real length; the trace's duration_s could disagree with it.
         st.caption(f"Synthesized in {trace['tts']['latency_ms']} ms")
     else:

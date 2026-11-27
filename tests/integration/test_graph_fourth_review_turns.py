@@ -16,6 +16,7 @@ from voice_aisle_agent.agent.deps import Dependencies
 from voice_aisle_agent.agent.fakes import FakeRagSearch, FakeWebSearch
 from voice_aisle_agent.agent.nodes import answerer as answerer_module
 from voice_aisle_agent.agent.nodes.guards import guard_out as real_guard_out
+from trace_checks import check_token_relation
 
 ROOT = Path(__file__).resolve().parents[2]
 SCHEMAS = {p.name: json.loads(p.read_text(encoding="utf-8")) for p in (ROOT / "docs" / "contracts").glob("*.schema.json")}
@@ -38,6 +39,7 @@ def ask(monkeypatch, guard_out):
     deps = Dependencies(rag_search=FakeRagSearch(), web_search=FakeWebSearch(), new_id=iter(f"{i:04d}" for i in range(1, 999)).__next__)
     trace = Conversation(deps, overrides={"answerer": always_ungrounded}).ask(KIT)
     VALIDATOR.validate(trace)
+    check_token_relation(trace)
     return trace
 
 

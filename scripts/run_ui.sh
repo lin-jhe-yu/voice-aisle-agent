@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Start the Streamlit UI (issue A11). Extra arguments go to `streamlit run`, for example:
+# Start the Streamlit UI (issues A11, B11). Extra arguments go to `streamlit run`, for example:
 #   scripts/run_ui.sh --server.port 8502
 set -euo pipefail
 
@@ -8,6 +8,15 @@ cd "$(dirname "$0")/.."
 if [ -z "${VIRTUAL_ENV:-}" ] && [ -f .venv/bin/activate ]; then
   # shellcheck disable=SC1091
   . .venv/bin/activate
+fi
+
+# Live turns (issue B11) read the LLM, voice, and tool settings from the environment; load .env the
+# same way `make live` does. Nothing from it is printed.
+if [ -f .env ]; then
+  set -a
+  # shellcheck disable=SC1091
+  . ./.env
+  set +a
 fi
 
 if ! python -c "import streamlit" 2>/dev/null; then

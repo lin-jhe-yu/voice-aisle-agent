@@ -13,7 +13,10 @@ from referencing import Registry, Resource
 from voice_aisle_agent.agent.conversation import Conversation
 from voice_aisle_agent.agent.deps import Dependencies
 from voice_aisle_agent.agent.fakes import FakeRagSearch, FakeWebSearch
+from voice_aisle_agent.agent.llm import LLMResponse, Usage
 from voice_aisle_agent.agent.nodes import answerer as answerer_module
+from voice_aisle_agent.agent.runtime import StepResult
+from trace_checks import check_token_relation
 
 ROOT = Path(__file__).resolve().parents[2]
 SCHEMAS = {p.name: json.loads(p.read_text(encoding="utf-8")) for p in (ROOT / "docs" / "contracts").glob("*.schema.json")}
@@ -32,8 +35,8 @@ class Reply:
         self.text = text if text is not None else json.dumps(parsed)
 
     def to_trace(self):
-        return {"provider": "fake", "model_id": "fake-model", "input_tokens": 40, "output_tokens": 12, "thinking_tokens": 0,
-                "latency_ms": 5, "attempts": 1, "finish_reason": "stop"}
+        return LLMResponse(text="", provider="fake", model_id="fake-model", usage=Usage(40, 12, 0), latency_ms=5,
+                           finish_reason="stop").to_trace()
 
 
 class ScriptedModel:
@@ -63,6 +66,7 @@ def nodes(trace):
 
 def check(trace):
     VALIDATOR.validate(trace)
+    check_token_relation(trace)
     assert nodes(trace)[0] == "guard_in" and nodes(trace)[-1] == "guard_out"
     for step in trace["steps"]:
         assert (step["prompt"] is not None) == bool(step["llm_calls"]), step["node"]
@@ -136,11 +140,13 @@ def test_item_b_a_draft_with_nothing_verifiable_is_replaced_by_the_safe_message(
 
 # ---- C: a revision needs one extra pass, not an endless loop ---------------------------------------
 def test_item_c_a_revised_template_draft_needs_only_one_extra_answerer_and_critic_pass():
-    def mismatched_rag(request):   # the result says doc "fx-0005" but the product inside is another doc: the first draft is ungrounded
-        return {"request_id": "req-1", "results": [{"doc_id": "fx-0005", "score": 0.9, "product": PRODUCTS["fx-0007"]}],
-                "applied_filters": {}, "count": 1, "latency_ms": 1}
+    # The result says doc "fx-0005" but the product inside is another doc: the first draft is ungrounded. The real retriever now
+    # skips such an entry (B5 PR-2, the doc_id check), so the mismatch is put into the state by a scripted retriever step.
+    def mismatched_retriever(state, deps_):
+        entry = {"doc_id": "fx-0005", "score": 0.9, "product": PRODUCTS["fx-0007"]}
+        return StepResult(updates={"private_results": [entry], "live_results": [], "reconciled": []}, summary="scripted: doc_id differs from the product")
 
-    trace = Conversation(deps(rag_search=mismatched_rag)).ask(KIT)
+    trace = Conversation(deps(), overrides={"retriever": mismatched_retriever}).ask(KIT)
     check(trace)
     assert nodes(trace) == ["guard_in", "router", "planner", "retriever", "answerer", "critic", "answerer", "critic", "guard_out"]
     assert trace["steps"][5]["output"]["grounded"] is False and trace["steps"][7]["output"]["grounded"] is True

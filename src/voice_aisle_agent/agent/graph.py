@@ -13,7 +13,7 @@ from typing import Callable
 from langgraph.graph import END, START, StateGraph
 
 from voice_aisle_agent.agent.deps import Dependencies
-from voice_aisle_agent.agent.nodes.answerer import answerer, repair_answer
+from voice_aisle_agent.agent.nodes.answerer import age_plan_for, answerer, repair_answer
 from voice_aisle_agent.agent.nodes.critic import critic
 from voice_aisle_agent.agent.nodes.guards import guard_in, guard_out
 from voice_aisle_agent.agent.nodes.planner import planner
@@ -74,7 +74,7 @@ def run_turn(graph, deps: Dependencies, *, user_text: str, conversation_id: str,
     # replaced with a refusal is left alone (it is not an ungrounded answer).
     if report and not report["grounded"] and not answer["safety"]["blocked"]:
         repaired = repair_answer(answer, final.get("private_results", []), final.get("live_results", []),
-                                 max_price=final.get("constraints", {}).get("max_price"))
+                                 max_price=final.get("constraints", {}).get("max_price"), age_plan=age_plan_for(final))
         flags = repaired["safety"]["flags"]
         repaired["safety"] = {**repaired["safety"], "flags": flags if "ungrounded_after_revision" in flags else flags + ["ungrounded_after_revision"]}
         errors.append("critic: " + "; ".join(report["issues"]))

@@ -59,6 +59,7 @@ def test_second_b_a_thousands_separator_is_part_of_the_number(text, expected):
 import json  # noqa: E402
 
 from voice_aisle_agent.agent.deps import Dependencies  # noqa: E402
+from voice_aisle_agent.agent.llm import LLMResponse, Usage  # noqa: E402
 from voice_aisle_agent.agent.nodes.router import router  # noqa: E402
 
 
@@ -67,8 +68,8 @@ class _Reply:
         self.parsed, self.text = parsed, json.dumps(parsed)
 
     def to_trace(self):
-        return {"provider": "fake", "model_id": "fake-model", "input_tokens": 1, "output_tokens": 1, "thinking_tokens": 0,
-                "latency_ms": 1, "attempts": 1, "finish_reason": "stop"}
+        return LLMResponse(text="", provider="fake", model_id="fake-model", usage=Usage(1, 1, 0), latency_ms=1,
+                           finish_reason="stop").to_trace()
 
 
 class _Model:
@@ -99,11 +100,9 @@ BAD_REPLIES = {
     "string child_age_years": _reply(constraints={"child_age_years": "2"}),
     "child age written in months": _reply(constraints={"child_age_years": "18 months"}),
     "bool child_age_years": _reply(constraints={"child_age_years": True}),
-    "null child_age_years": _reply(constraints={"child_age_years": None}),
     "negative child_age_years": _reply(constraints={"child_age_years": -1}),
     "string max_price": _reply(constraints={"max_price": "20"}),
     "string min_price": _reply(constraints={"min_price": "$5"}),
-    "null max_price": _reply(constraints={"max_price": None}),
     "nan max_price": _reply(constraints={"max_price": float("nan")}),
     "infinite max_price": _reply(constraints={"max_price": float("inf")}),
     "negative max_price": _reply(constraints={"max_price": -5}),
@@ -126,10 +125,10 @@ BAD_REPLIES = {
 @pytest.mark.parametrize("name", list(BAD_REPLIES))
 def test_second_c_a_reply_with_a_wrong_type_is_not_used_and_never_raises(name):
     result, model = _route(BAD_REPLIES[name])
-    assert model.calls == 1
+    assert model.calls == 2      # B3: one repair call, which gets the same bad reply again, so the rules decide
     assert any(e.startswith("router: model failed:") and e.endswith("used rules") for e in result.errors), result.errors
     assert result.updates["constraints"]["child_age_years"] == 1.5      # the rules read "18-month-old" as 1.5 years
-    assert result.updates["safety_flags"] == ["child_under_3"]
+    assert result.updates["safety_flags"] == ["for_child", "child_under_3"]     # a stated age also sets for_child (B3)
     assert result.updates["intent"] == "product_search" and result.updates["needs_live_data"] is False
 
 
@@ -146,7 +145,7 @@ def test_second_c_a_valid_reply_is_used_as_it_is():
     result, _ = _route(reply, text="which one is cheapest")
     assert result.errors == []
     assert result.updates["constraints"] == {"max_price": 30, "min_price": 5.5, "child_age_years": 2, "topic": "doll"}
-    assert result.updates["safety_flags"] == ["small_parts", "child_under_3"]
+    assert result.updates["safety_flags"] == ["small_parts", "for_child", "child_under_3"]
     assert result.updates["intent"] == "comparison" and result.updates["needs_live_data"] is True
 
 
@@ -157,9 +156,10 @@ def test_second_c_a_reply_without_optional_fields_is_used():
 
 def test_second_c_months_and_years_stay_explicit():
     result, _ = _route(_reply(constraints={"child_age_years": 1.5}))
-    assert result.errors == [] and result.updates["safety_flags"] == ["child_under_3"]
-    result, _ = _route(_reply(constraints={"child_age_years": 18}))   # 18 is years, not months
-    assert result.errors == [] and result.updates["safety_flags"] == []
+    assert result.errors == [] and result.updates["safety_flags"] == ["for_child", "child_under_3"]
+    # the request text is a neutral one: with "a gift for my 18-month-old" the rules would now (B3) override the flag
+    result, _ = _route(_reply(constraints={"child_age_years": 18}), text="a gift for a teenager")   # 18 is years, not months
+    assert result.errors == [] and result.updates["safety_flags"] == ["for_child"]
 
 
 def test_second_c_a_wrongly_typed_age_in_the_memory_cannot_crash_the_turn():

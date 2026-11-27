@@ -9,6 +9,7 @@ import pytest
 from voice_aisle_agent.agent import prompts as prompts_module
 from voice_aisle_agent.agent.deps import Dependencies
 from voice_aisle_agent.agent.fakes import FakeRagSearch
+from voice_aisle_agent.agent.llm import LLMResponse, Usage
 from voice_aisle_agent.agent.nodes.answerer import answerer, repair_answer
 from voice_aisle_agent.agent.nodes.retriever import reconcile
 from voice_aisle_agent.agent.nodes.router import parse_constraints, router
@@ -22,8 +23,8 @@ class Reply:
         self.text = text if text is not None else json.dumps(parsed)
 
     def to_trace(self):
-        return {"provider": "fake", "model_id": "fake-model", "input_tokens": 40, "output_tokens": 12, "thinking_tokens": 0,
-                "latency_ms": 5, "attempts": 1, "finish_reason": "stop"}
+        return LLMResponse(text="", provider="fake", model_id="fake-model", usage=Usage(40, 12, 0), latency_ms=5,
+                           finish_reason="stop").to_trace()
 
 
 class ScriptedModel:
@@ -70,9 +71,12 @@ def test_item_a_a_model_that_raises_falls_back_to_the_rules_and_records_neither_
     Reply(parsed=valid(intent="banana")),                                    # intent outside the list
 ], ids=["prose", "missing-intent", "missing-needs-live-data", "invalid-intent"])
 def test_item_a_a_bad_reply_falls_back_to_the_rules_but_the_call_and_prompt_are_recorded(reply):
-    result = run_router("a puzzle under $20", llm=ScriptedModel(reply))
-    assert len(result.llm_calls) == 1 and result.llm_calls[0]["model_id"] == "fake-model"
-    assert result.prompt == {"file": "prompts/router.md", "version": "0.2"}
+    model = ScriptedModel(reply)
+    result = run_router("a puzzle under $20", llm=model)
+    # prose is not repaired here (the LLM layer does that); a JSON reply with a missing field or a wrong value gets one
+    # repair call, and this model gives the same bad reply again, so the rules decide (changed in B3: 2 calls, not 1)
+    assert len(result.llm_calls) == len(model.calls) and 1 <= len(model.calls) <= 2 and result.llm_calls[0]["model_id"] == "fake-model"
+    assert result.prompt == {"file": "prompts/router.md", "version": "0.5"}
     assert len(result.errors) == 1 and result.errors[0].startswith("router: model failed: ") and result.errors[0].endswith("; used rules")
     assert result.output["constraints"] == {"max_price": 20.0, "topic": "puzzle"}
 
@@ -141,9 +145,9 @@ def test_item_g_ages_are_not_read_as_prices(text):
 def test_item_f_the_router_prompt_file_exists_and_its_version_is_read():
     prompt = load_prompt("router")
     assert prompts_module.PROMPTS_DIR.joinpath("router.md").exists()
-    assert prompt.file == "prompts/router.md" and prompt.version == "0.2" and "intent" in prompt.system
+    assert prompt.file == "prompts/router.md" and prompt.version == "0.5" and "intent" in prompt.system
     text = prompts_module.PROMPTS_DIR.joinpath("router.md").read_text(encoding="utf-8")
-    assert "Version: 0.2" in text and "Used by: router node (A8, B3)" in text
+    assert "Version: 0.5" in text and "Used by: router node (A8, B3)" in text
     for heading in ("## System prompt", "## Output", "## Notes"):
         assert heading in text
 

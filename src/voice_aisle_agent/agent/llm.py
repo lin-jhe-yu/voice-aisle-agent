@@ -198,6 +198,7 @@ class LLMResponse:
             "latency_ms": self.latency_ms,
             "attempts": self.attempts,
             "finish_reason": self.finish_reason,
+            "outcome": "ok",          # a call that failed is recorded by its caller with outcome "error" (trace.schema.json)
         }
 
 

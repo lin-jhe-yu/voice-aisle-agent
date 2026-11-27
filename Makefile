@@ -10,7 +10,7 @@ index:
 	scripts/build_index.sh --test-queries
 
 mcp:
-	@echo "TODO (issue A7): start the MCP server"
+	python -m voice_aisle_agent.mcp_server
 
 demo:
 	./scripts/run_ui.sh
