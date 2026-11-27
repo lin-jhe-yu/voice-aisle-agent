@@ -81,7 +81,7 @@ Third-party pages read on 2026-11-20:
 ## Consequences
 
 - If the local models are too slow on demo day, the hosted fallback must already work; that is why the two function signatures stay fixed.
-- New runtime dependencies (pinned): `faster-whisper`, `piper-tts`, and four packages they pull in (`ctranslate2`, `onnxruntime`, `av`, `filelock`), pinned to releases at least 14 days old. `av` 18.1.0 is the last version that supports Python 3.11.
+- New runtime dependencies (pinned): `faster-whisper`, `piper-tts`, and four packages they pull in (`ctranslate2`, `onnxruntime`, `av`, `filelock`), pinned to releases at least 14 days old. `av` 18.1 is the last line that supports Python 3.11. 18.1.0 was later yanked, so `av` is pinned to 18.1.1 as an exception to the 14-day rule (decision 007, issue #102).
 - `piper-tts` is GPL-3.0-or-later and the voice is research-only. Fine for a private course project; check both before any redistribution.
 - Whisper writes numbers as digits ("9-year-old", "$30"), so the router (B3) must read digits and currency, not only words.
 - `base.en` is English only. In a manual test it got everyday words right but often misheard product and brand names. For now that is handled after ASR, not inside it: the transcript is shown, and the router and retriever match names approximately. If C2 tags failures at the ASR stage, try brand-name hotwords or `small.en`.
