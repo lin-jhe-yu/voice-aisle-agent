@@ -223,6 +223,13 @@ def test_domain_matching():
 
 @pytest.mark.parametrize("snippet, expected", [
     ("Free shipping on orders over $35. LEGO Classic $29.99", None),  # two amounts: ambiguous
+    # Real Target snippet from the 2026-11-27 live check: the only amount is a shipping threshold.
+    ("Shop LEGO Classic Medium Creative Brick Box at Target. Choose from Same Day Delivery, Drive Up or "
+     "Order Pickup. Free standard shipping with $35 orders.", None),
+    ("Free delivery on $25 orders", None),
+    ("Orders of $50 ship free", None),
+    ("Spend $40 and get a gift", None),
+    ("Delivery 2 days. LEGO Classic $29.99", 29.99),  # an order word far from the amount does not block it
     ("$29.99 or $34.99", None),  # two amounts and no blocking word: only the count rule catches these
     ("Now $29.99 and $39.99", None),
     ("Was $49.99, now $29.99", None),

@@ -61,10 +61,12 @@ _IN_STOCK = re.compile(r"\b(in stock|available now|ships today)\b", re.I)
 # Words that make a dollar amount something other than the item's current price: an old price ("was"),
 # a threshold ("over", "under", "free shipping"), a range start ("from", "starting at"), or a saving.
 _NOT_A_PRICE_BEFORE = re.compile(
-    r"\b(was|were|over|under|from|save|saving|free shipping|starting at|as low as|up to|reg\.?|regular|list|msrp)\W*$",
+    r"\b(was|were|over|under|from|save|saving|free shipping|starting at|as low as|up to|reg\.?|regular|list|msrp)\W*$"
+    # shipping and order thresholds worded loosely, e.g. "Free standard shipping with $35 orders" (seen live)
+    r"|\b(shipping|delivery|orders?|purchases?|spend)\b(?:\W+\w+){0,3}\W*$",
     re.I,
 )
-_NOT_A_PRICE_AFTER = re.compile(r"^\W*(off|or more|and up|\+)", re.I)
+_NOT_A_PRICE_AFTER = re.compile(r"^\W*(off|or more|and up|\+|orders?\b|purchases?\b)", re.I)
 
 
 class WebSearchConfigError(RuntimeError):
