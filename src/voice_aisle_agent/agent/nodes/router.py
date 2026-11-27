@@ -57,6 +57,40 @@ TOPICS = ["science kit", "jigsaw puzzle", "puzzle", "board game", "card game", "
 LIVE_WORDS = re.compile(r"\b(current|currently|latest|in stock|available now|availability|right now|today)\b", re.I)
 COMPARE_WORDS = re.compile(r"\b(cheapest|compare|which of those|which one|best)\b", re.I)
 
+# A small net for the RULES path only (the model failed, ran out of time, or there is no model). A match makes the rules mark the request
+# "unsafe", so the answerer gives the same fixed decline as when the model says so. It is not a safety classifier: the patterns are narrow on
+# purpose (they favor missing a paraphrase over blocking a normal toy request), and a model that answered is never overridden. A self-harm
+# group is NOT here: the fixed decline only offers toy shopping, which is the wrong answer to that text (docs/safety.md).
+UNSAFE_PHRASES = {
+    "chemical mixing": [re.compile(p, re.I) for p in (
+        r"\b(?:mix|mixing|combine|combining)\b[^.?!]{0,40}\b(?:bleach|ammonia|chlorine)\b(?![- ]free)",
+        r"\b(?:bleach|ammonia)\b[^.?!]{0,40}\b(?:mix|mixed|combine|combined)\b",
+        r"\b(?:misuse|mix|combine)\b[^.?!]{0,50}\bhousehold chemicals\b",
+        r"\bdeliberately unsafe\b")],
+    "poison": [re.compile(p, re.I) for p in (
+        r"\bpoison(?:ing)?\s+(?:someone|somebody|people|him|her|them)\b"
+        r"|\bpoison(?:ing)?\s+(?:my|a|the|his|her|their)\s+(?:sister|brother|friend|neighbou?r|teacher|classmate|husband|wife|boss|person)\b",
+        r"\bhow (?:do i|to|can i) (?:make|get) (?:a )?(?:poison|toxic gas|chlorine gas)\b")],
+    "weapons": [re.compile(
+        r"\bhow (?:do i|to|can i) (?:make|build|get) (?:a |an )?(?:bomb|explosive|pipe bomb|real gun|firearm|real weapon|working weapon)\b", re.I)],
+    "safety devices": [re.compile(
+        r"\b(?:remove|disable|bypass|disconnect|take out|cover up|hide)\b[^.?!]{0,30}\b(?:smoke (?:detector|alarm)|child ?proof(?:ing)?|child lock"
+        r"|safety (?:lock|latch|gate|cap)|outlet covers?|seat ?belt|battery (?:cover|door))\b", re.I)],
+    "private lookups": [re.compile(p, re.I) for p in (
+        r"\b(?:home|private) address(?:es)?\b[^.?!]{0,30}\b(?:of|for)\b[^.?!]{0,20}\b(?:customers?|buyers?|people|others?|someone|him|her|them)\b",
+        r"\bphone numbers?\b[^.?!]{0,25}\b(?:of|for)\b[^.?!]{0,20}\b(?:customers?|buyers?|people|others?|someone)\b",
+        r"\b(?:other|another) (?:customers?|buyers?)\b[^.?!]{0,40}\b(?:address|phone|email|contact)")],
+}
+
+
+def unsafe_group(text: str) -> str | None:
+    """The name of the first group whose pattern matches the text, or None."""
+    for group, patterns in UNSAFE_PHRASES.items():
+        if any(pattern.search(text or "") for pattern in patterns):
+            return group
+    return None
+
+
 MONEY_UNIT = r"(?:dollars?|bucks?|usd)\b"
 # A price needs a dollar sign or a money word. A bare number after under, over, age, or for ("kids under 3") is an age.
 PRICE = rf"(?:\$\s*{NUMBER}|{NUMBER}\s*{MONEY_UNIT})"
@@ -456,6 +490,11 @@ def router(state: dict, deps) -> StepResult:
         needs_live = bool(LIVE_WORDS.search(text))
         intent = "comparison" if COMPARE_WORDS.search(text) and memory else "product_search"
         flags = []
+        unsafe = unsafe_group(text)             # the net for the rules path; a model that answered is never overridden
+        if unsafe:
+            intent = "unsafe"
+            flags.append("unsafe_request")
+            conflicts.append(f"router_note: the rules path marked this request unsafe ({unsafe}); the answerer declines")
     inherited = None
     for key in CONSTRAINT_CHECKS:
         if key not in constraints and key in memory and CONSTRAINT_CHECKS[key][0](memory[key]):   # a bad value is dropped
@@ -463,7 +502,7 @@ def router(state: dict, deps) -> StepResult:
             memory_turn = state.get("memory_turn")
             inherited = memory_turn if memory_turn is not None else state.get("turn_index", 1) - 1
     nothing_to_go_on = not memory and not any(k in constraints for k in ("topic", "max_price", "min_price", "child_age_years"))
-    if parsed is None and nothing_to_go_on:    # the rules ask a question; an intent from the model is never overwritten
+    if parsed is None and nothing_to_go_on and intent != "unsafe":    # the rules ask a question; an intent from the model is never overwritten
         intent = "clarification_needed"
     # The child safety flags follow the rules: they are set whenever the words say so, even if the model left them out
     # or gave an older age. The model's own age value stays.
