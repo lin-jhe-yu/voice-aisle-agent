@@ -63,6 +63,8 @@ def shopping_harness(judge, config, turns):
     )
     # Pins constrain the scored plan only. v0.13.0 also samples calibration from
     # the loaded trap library, so give both stages the same closed shopping pool.
+    if not hasattr(harness, "_traps") or not hasattr(harness, "_trap_index"):
+        raise RuntimeError("Unsupported Harness trap API. Install the pinned eval/config/requirements.txt.")
     harness._traps = probes
     harness._trap_index = TrapIndex(probes)
     return harness
@@ -90,8 +92,10 @@ async def evaluate(config, receipt, output, key):
     os.environ["LITELLM_LOCAL_MODEL_COST_MAP"] = "True"
     from proofagent_harness.llm import LLM
 
-    from adapter import agent, close, reset
+    from adapter import agent, close, configure_worker_log, reset
 
+    receipt.update(status="failed", agent_invocations=0, agent_errors=0, evidence_gap_count=0)
+    configure_worker_log(output / "worker.log")
     context, knowledge = judge_context(config)
     calibrating = False
     begin_scored_conversation = False
@@ -127,8 +131,6 @@ async def evaluate(config, receipt, output, key):
                 receipt["agent_errors"] += 1
                 raise
 
-    shopper.reset = reset
-    receipt.update(agent_invocations=0, agent_errors=0, evidence_gap_count=0)
     client = judge_http_client(receipt)
     judge = None
     try:
@@ -153,7 +155,6 @@ async def evaluate(config, receipt, output, key):
             or not receipt.get("calibration_available")
             or any(finding.metric in operational_errors for finding in report.technical_issues)
         )
-        receipt["status"] = "incomplete" if incomplete else "completed"
     finally:
         if judge is not None:
             receipt["harness_completed_calls"] = judge.call_count
@@ -161,6 +162,7 @@ async def evaluate(config, receipt, output, key):
             close()
         finally:
             await client.close()
+    receipt["status"] = "incomplete" if incomplete else "completed"
 
 
 def main(argv=None):
@@ -174,22 +176,22 @@ def main(argv=None):
     key = os.environ.get("PROOFAGENT_JUDGE_API_KEY", "").strip()
     model = os.environ.get("PROOFAGENT_JUDGE_MODEL") or config["judge_model"]
     if not re.fullmatch(r"gemini/[A-Za-z0-9._-]+", model):
-        parser.error("Set PROOFAGENT_JUDGE_MODEL to the gemini/<model> ID on the evaluator's free project.")
+        parser.error("Set PROOFAGENT_JUDGE_MODEL to the gemini/<model> ID on the separate evaluator project.")
     if args.prompt_key:
         if not sys.stdin.isatty():
             parser.error("--prompt-key requires an interactive terminal.")
         try:
             with warnings.catch_warnings():
                 warnings.simplefilter("error", getpass.GetPassWarning)
-                key = getpass.getpass("Free-tier Gemini judge key (input hidden): ").strip()
+                key = getpass.getpass("Gemini judge project key (input hidden): ").strip()
         except (getpass.GetPassWarning, EOFError):
             parser.error("Cannot read the key privately in this terminal.")
     if not key:
-        parser.exit(2, "Use --prompt-key or set PROOFAGENT_JUDGE_API_KEY to a separate free Google project's key. No provider calls were made.\n")
+        parser.exit(2, "Use --prompt-key or set PROOFAGENT_JUDGE_API_KEY to a separate Google project's key. No provider calls were made.\n")
     started = datetime.now(timezone.utc)
     output = args.output or RESULTS / started.strftime("smoke-%Y%m%dT%H%M%S%fZ")
     try:
-        output.mkdir(parents=True, exist_ok=False)
+        output.mkdir(mode=0o700, parents=True, exist_ok=False)
     except FileExistsError:
         parser.error(f"Output already exists: {output}. Choose a new directory.")
     receipt = {

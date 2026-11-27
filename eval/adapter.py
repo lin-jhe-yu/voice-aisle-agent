@@ -22,6 +22,11 @@ _SYSTEM_ENV = {
     "SSL_CERT_FILE", "REQUESTS_CA_BUNDLE", "HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY",
     "ALL_PROXY", "http_proxy", "https_proxy", "no_proxy", "all_proxy",
 }
+_WORKER_ERROR_CODES = {"evidence_error", "invalid_request", "turn_error", "worker_error"}
+
+
+class WorkerTurnError(RuntimeError):
+    """A failed turn reported by a worker whose protocol is still healthy."""
 
 
 def _worker_env(root: Path) -> dict[str, str]:
@@ -29,6 +34,7 @@ def _worker_env(root: Path) -> dict[str, str]:
     env = {name: os.environ[name] for name in _SYSTEM_ENV if name in os.environ}
     env["VIRTUAL_ENV"] = str(root / ".venv")
     env["PATH"] = str(root / ".venv" / "bin") + os.pathsep + env.get("PATH", os.defpath)
+    env["PYTHONPATH"] = str(root / "src")
     return env
 
 
@@ -47,14 +53,26 @@ class _Worker:
         self.process = None
         self.replies = None
         self.failed = False
+        self.log_path: Path | None = None
+
+    def configure_log(self, path: Path) -> None:
+        with self.lock:
+            if self.process is not None:
+                raise RuntimeError("Configure the worker log before starting the worker.")
+            # Each evaluation has its own new directory. Never reuse a prior run's log.
+            os.close(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600))
+            self.log_path = path
 
     def _start(self) -> None:
-        process = subprocess.Popen(
-            [str(self.root / ".venv/bin/python"), "-u", str(self.root / "eval/agent_worker.py")],
-            cwd=self.root, env=_worker_env(self.root), stdin=subprocess.PIPE,
-            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True,
-            encoding="utf-8", bufsize=1,
-        )
+        # Standalone callers inherit stderr. A configured run appends across process restarts.
+        log = self.log_path.open("ab") if self.log_path is not None else contextlib.nullcontext()
+        with log as diagnostics:
+            process = subprocess.Popen(
+                [str(self.root / ".venv/bin/python"), "-u", str(self.root / "eval/agent_worker.py")],
+                cwd=self.root, env=_worker_env(self.root), stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE, stderr=diagnostics, text=True,
+                encoding="utf-8", bufsize=1,
+            )
         self.process = process
         self.replies = queue.Queue()
         threading.Thread(
@@ -78,6 +96,8 @@ class _Worker:
 
     def request(self, op: str, **params: Any) -> dict:
         with self.lock:
+            if op in {"reset", "close"} and self.process is not None and self.process.poll() is not None:
+                self._stop()
             if op == "close" and self.process is None:
                 return {}
             if self.failed and op == "turn":
@@ -90,9 +110,19 @@ class _Worker:
                 line = self.replies.get(timeout=5 if op == "close" else 600)
                 if line is None:
                     raise RuntimeError("Shopping-agent worker exited before replying.")
-                reply = json.loads(line)
+                try:
+                    reply = json.loads(line)
+                except ValueError:
+                    raise RuntimeError("Shopping-agent worker returned invalid JSON.") from None
+                if isinstance(reply, dict) and reply.get("ok") is False:
+                    code = reply.get("error")
+                    if not isinstance(code, str) or code not in _WORKER_ERROR_CODES:
+                        code = "worker_error"
+                    if op == "turn":
+                        raise WorkerTurnError(f"Shopping-agent turn failed ({code}).")
+                    raise RuntimeError(f"Shopping-agent worker could not complete {op} ({code}).")
                 if not isinstance(reply, dict) or reply.get("ok") is not True:
-                    raise RuntimeError(f"Shopping-agent worker could not complete {op}.")
+                    raise RuntimeError("Shopping-agent worker returned an invalid reply.")
                 if op == "turn":
                     response = reply.get("response")
                     if not isinstance(response, dict) or not isinstance(response.get("text"), str):
@@ -100,6 +130,10 @@ class _Worker:
                     return response
                 self.failed = False
                 return {}
+            except WorkerTurnError:
+                # The worker consumed the request and sent exactly one framed reply.
+                # Let the Harness record this failure and continue the same conversation.
+                raise
             except queue.Empty:
                 self.failed = True
                 self._stop()
@@ -114,6 +148,11 @@ class _Worker:
 
 
 _worker = _Worker(ROOT)
+
+
+def configure_worker_log(path: Path) -> None:
+    """Capture worker diagnostics in a new private file for this evaluation."""
+    _worker.configure_log(path)
 
 
 def agent(message: str) -> AgentResponse:
