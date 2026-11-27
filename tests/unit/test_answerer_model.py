@@ -160,10 +160,10 @@ RAISES = [
 
 
 @pytest.mark.parametrize("error", RAISES)
-def test_fallback_a_model_that_raises_gives_the_template_with_an_errors_line_and_no_prompt(error):
+def test_fallback_a_model_that_raises_gives_the_template_with_an_errors_line_and_a_failed_call_record(error):
     result = run(Model(error), A, B)
     assert result.updates["draft_answer"] == template(A, B)
-    assert result.llm_calls == [] and result.prompt is None                          # rule 7: no prompt without a call record
+    assert [c["outcome"] for c in result.llm_calls] == ["error"] and result.prompt is not None      # rule 7: a prompt goes with a call record
     assert len(result.errors) == 1 and result.errors[0].startswith("answerer: model failed: ") and type(error).__name__ in result.errors[0]
     assert result.errors[0].endswith("used the template")
 
@@ -1199,3 +1199,77 @@ def test_through_the_graph_a_spoken_note_reaches_the_trace_errors_without_a_repa
     trace = graph_conversation(Model(reply), products).ask("a blocks toy for my 5 year old")
     assert any(e.startswith("answerer_note: 1.") and "spoken summary" in e for e in trace["errors"])
     assert "repaired" not in next(s for s in trace["steps"] if s["node"] == "answerer")["summary"]
+
+
+# k. a failed model call is recorded in the contract format (review of #98, line 358; hard rules 6 and 7; contract #83 / #91)
+import types  # noqa: E402
+from pathlib import Path as _Path  # noqa: E402
+
+import jsonschema  # noqa: E402,F811
+from referencing import Registry, Resource  # noqa: E402
+
+_CONTRACTS = {p.name: json.loads(p.read_text(encoding="utf-8")) for p in (_Path(__file__).resolve().parents[2] / "docs" / "contracts").glob("*.schema.json")}
+_REGISTRY = Registry().with_resources([(s["$id"], Resource.from_contents(s)) for s in _CONTRACTS.values()])
+TRACE_SCHEMA_VALIDATOR = jsonschema.Draft202012Validator({"$ref": _CONTRACTS["trace.schema.json"]["$id"]}, registry=_REGISTRY)
+CALL_VALIDATOR = jsonschema.Draft202012Validator(
+    {"$ref": _CONTRACTS["trace.schema.json"]["$id"] + "#/properties/steps/items/properties/llm_calls/items"}, registry=_REGISTRY)
+
+
+class NamedModel(Model):
+    """A fake model that names its provider and the model it was asked for, as the real LLM classes do."""
+    provider = "fake"
+    settings = types.SimpleNamespace(model="fake-model-1")
+
+
+def with_usage(error, usage):
+    error.usage = usage
+    return error
+
+
+FAILURES = {
+    "a 503": (LLMCallError("503 unavailable", status=503, attempts=4, last_status=None), "LLMCallError", 503, None, 4, False),
+    "a 429": (LLMCallError("429 rate limit", status=429, attempts=2, last_status=None), "LLMCallError", 429, None, 2, False),
+    "a deadline": (LLMCallError("the 45s deadline passed", status=None, attempts=2, last_status=503), "LLMCallError", None, 503, 2, False),
+    "bad JSON": (StructuredOutputError("not valid JSON after one repair attempt"), "StructuredOutputError", None, None, 2, False),
+    "bad JSON with usage": (with_usage(StructuredOutputError("not valid JSON"), Usage(120, 30, 0)), "StructuredOutputError", None, None, 2, True),
+    "a timeout": (TimeoutError("timed out"), "TimeoutError", None, None, 1, False),
+}
+
+
+@pytest.mark.parametrize("name", FAILURES)
+def test_a_failed_model_call_is_recorded_in_the_contract_format_with_the_prompt(name):
+    error, error_type, http, last_http, attempts, has_usage = FAILURES[name]
+    result = run(NamedModel(error), A, B)
+    assert result.updates["draft_answer"] == template(A, B) and any("model failed" in e for e in result.errors)      # the template answer, as before
+    assert result.prompt == {"file": "prompts/answerer_critic.md", "version": "0.4"} and len(result.llm_calls) == 1
+    call = result.llm_calls[0]
+    CALL_VALIDATOR.validate(call)
+    assert call["outcome"] == "error" and call["error_type"] == error_type and call["http_status"] == http and call["last_http_status"] == last_http
+    assert call["provider"] == "fake" and call["model_id"] == "fake-model-1" and call["attempts"] == attempts      # the REQUESTED model
+    assert isinstance(call["latency_ms"], int) and call["latency_ms"] >= 0 and "finish_reason" not in call
+    assert ("input_tokens" in call) == has_usage and (not has_usage or (call["input_tokens"], call["output_tokens"], call["thinking_tokens"]) == (120, 30, 0))
+    assert ("output_tokens" in call) == has_usage and ("thinking_tokens" in call) == has_usage
+
+
+@pytest.mark.parametrize("name", ["a 503", "a deadline", "bad JSON with usage"])
+def test_through_the_graph_a_failed_answerer_call_gives_a_trace_that_satisfies_the_schema(name):
+    products = [{**toy("g-1", "Maple Blocks Toy"), "sub_category": "Building Toys"}, {**toy("g-2", "Pine Toy Box"), "sub_category": "Building Toys"}]
+    trace = graph_conversation(NamedModel(FAILURES[name][0]), products).ask("a blocks toy for my 5 year old")
+    TRACE_SCHEMA_VALIDATOR.validate(trace)
+    step = next(s for s in trace["steps"] if s["node"] == "answerer")
+    assert step["prompt"] == {"file": "prompts/answerer_critic.md", "version": "0.4"}                # a step with a prompt has a call entry
+    assert [c["outcome"] for c in step["llm_calls"]] == ["error"] and any("model failed" in e for e in trace["errors"])
+    assert trace["answer"]["text"] and trace["answer"]["safety"]["blocked"] is False
+
+
+def test_a_failure_while_building_the_request_is_not_reported_as_a_model_failure_and_makes_no_call_record():
+    model = NamedModel(good(("m-1", "x.")))
+    row = {"doc_id": "m-1", "title": "Maple Blocks Set", "brand": None, "price": 19.99, "price_per_piece": None, "source": "private"}
+    outcome = ask_model_for_test({"constraints": {}}, [row], Dependencies(rag_search=None, web_search=None, llm=model))     # no user_text: the request cannot be built
+    assert model.calls == [] and outcome.llm_calls == [] and outcome.prompt is None
+    assert len(outcome.errors) == 1 and "model failed" not in outcome.errors[0] and "request" in outcome.errors[0] and "template" in outcome.errors[0]
+
+
+def ask_model_for_test(st, rows, deps):
+    from voice_aisle_agent.agent.nodes.answerer_model import ask_model
+    return ask_model(st, rows, deps)
