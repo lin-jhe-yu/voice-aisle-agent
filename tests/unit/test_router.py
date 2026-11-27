@@ -10,7 +10,7 @@ import pytest
 from voice_aisle_agent.agent.conversation import Conversation
 from voice_aisle_agent.agent.deps import Dependencies
 from voice_aisle_agent.agent.fakes import FakeRagSearch, FakeWebSearch
-from voice_aisle_agent.agent.llm import LLMCallError
+from voice_aisle_agent.agent.llm import LLMCallError, LLMResponse, Usage
 from voice_aisle_agent.agent.nodes.router import router
 
 
@@ -21,8 +21,8 @@ class Reply:
         self.latency_ms = latency_ms
 
     def to_trace(self):
-        return {"provider": "fake", "model_id": "fake-model", "input_tokens": 40, "output_tokens": 12, "thinking_tokens": 0,
-                "latency_ms": 5, "attempts": 1, "finish_reason": "stop"}
+        return LLMResponse(text="", provider="fake", model_id="fake-model", usage=Usage(40, 12, 0), latency_ms=5,
+                           finish_reason="stop").to_trace()
 
 
 class FakeModel:
@@ -700,3 +700,69 @@ def test_the_price_next_to_an_age_stays_a_price():
     from voice_aisle_agent.agent.nodes.router import parse_constraints
     found = parse_constraints("a gift for my 10yo under 30 bucks")
     assert found["max_price"] == 30.0 and found["child_age_years"] == 10.0
+
+
+# ---- decimal ages (B3 follow-up, #77): "3.5 year old" is 3.5, never the 5 after the dot ----------------------
+@pytest.mark.parametrize("text,expected", [
+    ("a toy for my 3.5 year old", 3.5),
+    ("a toy for my 2.5 year old", 2.5),
+    ("a toy for a 2.5-year-old", 2.5),
+    ("a toy for my 2.5 yo", 2.5),
+    ("a toy for my 2.5yo", 2.5),
+    ("a toy for my 2.5 y/o", 2.5),
+    ("a toy for my 2.5 yrs old", 2.5),
+    ("a toy for my 2.5-yr-old", 2.5),
+    ("a toy for my 2.5 y.o.", 2.5),
+    ("a toy for my 0.5 year old", 0.5),
+    ("a toy for my 1.5 years old", 1.5),
+    ("a toy for 10.5 year olds", 10.5),
+    ("a toy for my 1.5 month old", 1.5 / 12),                   # months: the same flaw (it read 5 months)
+    ("a toy for my 0.5 months old", 0.5 / 12),
+    ("a toy for ages 2.5-4", 2.5),                              # a dash range with a decimal was dropped
+    ("a toy for ages 1.5-3", 1.5),
+    ("a toy for ages 2.5 to 4", 2.5),
+    ("a toy for a 2.5 to 4 year old", 2.5),
+    ("a toy for a child aged 2.5", 2.5),
+])
+def test_a_decimal_age_is_read_whole(text, expected):
+    assert _age(text) == pytest.approx(expected)
+
+
+@pytest.mark.parametrize("text,expected", [
+    ("a toy for my 3 year old", 3.0),
+    ("a toy for my 18 months old", 1.5),
+    ("a toy for my 36 months old", 3.0),
+    ("a toy for kids under 3", 2.0),
+    ("a toy for kids under 2.5", 2.0),
+    ("a toy for kids under 36 months", 35 / 12),
+    ("a toy for my three year old", 3.0),
+    ("a toy for my twenty five year old", 25.0),
+    ("a toy for my 10yo", 10.0),
+    ("a toy for my 35 year old", 35.0),                          # a longer number is not cut at a digit
+    ("a toy for a 2 to 4 year old", 2.0),
+    ("a game for ages 2-4", 2.0),
+])
+def test_the_whole_number_ages_are_unchanged(text, expected):
+    assert _age(text) == pytest.approx(expected)
+
+
+@pytest.mark.parametrize("text", [
+    "a toy under 25 dollars", "a toy under 2.5 dollars", "a toy for 3.5 dollars", "a toy for under 2.5",
+    "something 2.5-4 usd", "a toy with a 2.5 year warranty", "a toy for 2.5 bucks",
+])
+def test_a_price_or_a_warranty_next_to_a_decimal_is_still_no_age(text):
+    assert _age(text) is None
+
+
+@pytest.mark.parametrize("text,under_3", [("a toy for my 2.5 year old", True), ("a toy for my 0.5 year old", True),
+                                           ("a toy for my 1.5 years old", True), ("a toy for my 3.5 year old", False),
+                                           ("a toy for my 3 year old", False)])
+def test_the_rules_only_router_sets_the_age_and_the_under_3_flag_for_a_decimal(text, under_3):
+    result, _ = route(text)
+    assert result.updates["constraints"]["child_age_years"] == pytest.approx(_age(text))
+    assert ("child_under_3" in result.updates["safety_flags"]) is under_3
+    assert "for_child" in result.updates["safety_flags"]
+
+
+def test_a_number_glued_to_a_word_and_a_dot_is_not_an_age():
+    assert _age("a toy for the x3.5 year old") is None        # the 5 after the dot is not a number of its own

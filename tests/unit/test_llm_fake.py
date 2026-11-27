@@ -109,4 +109,4 @@ def test_install_fake_scripts_a_role_through_the_factory():
 
 def test_trace_record_has_the_fields_the_trace_needs():
     record = FakeChatModel(role="router").generate(MSG).to_trace()
-    assert set(record) == {"provider", "model_id", "input_tokens", "output_tokens", "thinking_tokens", "latency_ms", "attempts", "finish_reason"}
+    assert set(record) == {"provider", "model_id", "input_tokens", "output_tokens", "thinking_tokens", "latency_ms", "attempts", "finish_reason", "outcome"}

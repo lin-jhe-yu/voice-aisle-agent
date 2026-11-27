@@ -104,7 +104,7 @@ def test_step_rows_count_thinking_tokens_once():
 
 # fixtures/agent_turn_model_failed.json is a byte-for-byte copy of the fixture in PR #91 (contract #83): the router's
 # model call failed with no response (no token fields), and the critic's reply came back but was not valid JSON
-# (token fields, outcome "error"). It is not offered in the replay picker (its name does not match *trace*.json).
+# (token fields, outcome "error"). The replay picker globs *trace*.json and does not match its name; the tests below load it by its path.
 MODEL_FAILED_PATH = ROOT / "fixtures" / "agent_turn_model_failed.json"
 
 
@@ -361,3 +361,25 @@ def test_page_replays_a_turn_whose_model_failed(tmp_path, model_failed):
     assert html.count("va-llm-failed") == 2
     for error in model_failed["errors"]:
         assert escape(error) in html
+
+
+PAGE_FUNCTIONS = [app.total_latency_ms, app.transcript_view, app.step_rows, app.comparison_rows, app.citation_rows, app.resolve_audio,
+                  app.spoken_view, app.block_reasons, app.product_cards, app.header_html, app.timeline_html, lambda trace: app.history_html([trace])]
+
+
+@pytest.mark.parametrize("function", PAGE_FUNCTIONS, ids=lambda f: getattr(f, "__name__", "history_html"))
+def test_every_page_function_accepts_the_failed_model_call_turn(function, model_failed):
+    function(model_failed)
+
+
+@pytest.mark.parametrize("function", [app.step_rows, app.timeline_html, app.comparison_rows, app.citation_rows, app.product_cards],
+                         ids=lambda f: f.__name__)
+def test_the_page_functions_accept_a_turn_whose_steps_have_no_model_or_tool_calls(function, model_failed):
+    for step in model_failed["steps"]:
+        step["llm_calls"], step["tool_calls"] = [], []
+    function(model_failed)
+
+
+def test_the_failed_turn_rows_show_which_calls_failed(model_failed):
+    cells = [row["LLM tokens"] for row in app.step_rows(model_failed)]
+    assert "failed" in cells and any(cell.endswith("(failed)") for cell in cells)
