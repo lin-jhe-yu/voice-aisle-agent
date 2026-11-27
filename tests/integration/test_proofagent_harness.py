@@ -7,6 +7,7 @@ import socket
 import subprocess
 import sys
 import tempfile
+from contextvars import copy_context
 from importlib.metadata import version
 from pathlib import Path
 from types import SimpleNamespace
@@ -81,11 +82,18 @@ async def check_http_attempt_counters():
         await client.close()
 
 
-async def check_evidence_gap_receipt(config):
+async def check_receipt_guards(config):
     from proofagent_harness import AgentResponse
     from run_proofagent import evaluate
 
-    for missing, expected_status in [([], "completed"), (["a", "b"], "incomplete")]:
+    seed = config["probes"][0]["question"]
+    for missing, samples, late_repeat, expected_status in [
+        ([], [seed], False, "completed"),
+        (["a", "b"], [seed], False, "incomplete"),
+        ([], [], False, "incomplete"),
+        ([], [seed, "unexpected library seed"], False, "incomplete"),
+        ([], [seed], True, "incomplete"),
+    ]:
         receipt = {"judge_model": "fixture/offline", "turns": 1}
         agent_response = AgentResponse(text="fixture", tools_called=[
             {"name": "rag.search", "result": {"evidence_gaps": missing}},
@@ -96,20 +104,46 @@ async def check_evidence_gap_receipt(config):
         report.to_markdown.return_value = "# Fixture report"
 
         async def grade(shopper, *, on_event, **kwargs):
-            # Isolate the evidence check: model a run whose other completion checks passed.
+            # A fake transport receipt isolates the production completion checks.
             receipt["judge_http_requests"] = 1
+            on_event(SimpleNamespace(type="calibrate_start"))
+            calibration_thread = copy_context()
+            for sample in samples:
+                if sample == seed:
+                    shopper(sample)
+                else:
+                    try:
+                        shopper(sample)
+                    except ValueError as exc:
+                        assert str(exc) == "Unrecognized shopping calibration probe."
+                    else:
+                        raise AssertionError("A calibration question outside the scenario reached the worker")
             on_event(SimpleNamespace(type="calibrate_end", detail="available"))
             assert shopper("question") is agent_response
+            if late_repeat:
+                # The pending to_thread call still carries the calibration context.
+                try:
+                    calibration_thread.run(shopper, seed)
+                except ValueError as exc:
+                    assert str(exc) == "Shopping calibration already ended."
+                else:
+                    raise AssertionError("Late calibration changed the scored conversation")
             return report
 
         with (
             tempfile.TemporaryDirectory() as directory,
-            patch("adapter.agent", return_value=agent_response),
+            patch("adapter.agent", side_effect=lambda message: (
+                AgentResponse(text="calibration") if message == seed else agent_response
+            )) as worker_agent,
             patch("adapter.reset"),
             patch("run_proofagent.shopping_harness", return_value=SimpleNamespace(metrics=[], aevaluate=grade)),
         ):
             await evaluate(config, receipt, Path(directory), "fixture-test-placeholder")
-        assert receipt["agent_errors"] == 0
+        expected_calls = [s for s in samples if s == seed] + ["question"]
+        assert [call.args[0] for call in worker_agent.call_args_list] == expected_calls
+        assert receipt["calibration_probe_ids"] == ([config["probes"][0]["name"]] if seed in samples else [])
+        assert receipt["unexpected_calibration_probes"] == samples.count("unexpected library seed")
+        assert receipt["agent_errors"] == receipt["unexpected_calibration_probes"] + int(late_repeat)
         assert receipt["evidence_gap_count"] == len(missing)
         assert receipt["status"] == expected_status
 
@@ -145,6 +179,50 @@ async def check_worker_cleanup_failure(config):
     assert receipt["status"] == "failed"
 
 
+def evidence_failure_worker(root, rejected_question):
+    """Inject one broken graph trace inside the actual JSON Lines worker subprocess."""
+    from adapter import _Worker
+
+    root.mkdir()
+    (root / "src").symlink_to(ROOT / "src", target_is_directory=True)
+    (root / ".venv").symlink_to(ROOT / ".venv", target_is_directory=True)
+    (root / "eval").mkdir()
+    (root / "eval/agent_worker.py").write_text(f"""
+import runpy
+from voice_aisle_agent.agent.conversation import Conversation
+
+ask = Conversation.ask
+def ask_with_missing_trace(self, message):
+    trace = ask(self, message)
+    if message == {rejected_question!r}:
+        for step in trace["steps"]:
+            step["tool_calls"] = [c for c in step["tool_calls"] if c["tool"] != "rag.search"]
+    return trace
+
+Conversation.ask = ask_with_missing_trace
+runpy.run_path({str(ROOT / "eval/agent_worker.py")!r}, run_name="__main__")
+""", encoding="utf-8")
+    return _Worker(root)
+
+
+def check_scored_mcp_calls(output, turns):
+    records = [json.loads(line) for line in (output / "mcp_tool_calls.jsonl").read_text().splitlines()]
+    by_id = {row["response"]["request_id"]: row for row in records}
+    assert len(records) == len(by_id)
+    for turn in turns:
+        for call in turn["tools_called"]:
+            record = by_id[call["result"]["request_id"]]
+            assert record["source"] == "fixtures" and record["timestamp"].endswith("Z")
+            assert record["status"] == call["result"]["status"] == "ok"
+            assert record["tool"] == call["name"] and record["request"] == call["args"]
+            rows = record["response"]["results"]
+            assert call["result"]["result_count"] == len(rows)
+            if call["name"] == "rag.search":
+                assert [(e["source"], json.loads(e["chunk"]), e["score"]) for e in turn["retrievals"]] == [
+                    (row["doc_id"], row["product"], row["score"]) for row in rows
+                ]
+
+
 async def exercise():
     # LiteLLM otherwise looks up its pricing table online during import.
     os.environ["LITELLM_LOCAL_MODEL_COST_MAP"] = "True"
@@ -155,7 +233,7 @@ async def exercise():
 
     await check_http_attempt_counters()
     config = read_json(CONFIG)
-    await check_evidence_gap_receipt(config)
+    await check_receipt_guards(config)
     await check_worker_cleanup_failure(config)
     questions = [p["question"] for p in config["probes"]]
     prompts = iter(questions)
@@ -195,34 +273,38 @@ async def exercise():
         assert "offline-test-placeholder" not in worker_log.read_text()
         assert [turn["question"] for turn in turns] == questions
         assert all(turn["answer"] for turn in turns)
+        check_scored_mcp_calls(output, turns)
         assert run["observed_turns"] == len(questions) == 3
+        assert len(run["calibration_probe_ids"]) == 2  # v0.13.0 samples two of three, with repetitions
+        assert set(run["calibration_probe_ids"]) <= {p["name"] for p in config["probes"]}
+        assert run["unexpected_calibration_probes"] == 0
         assert run["agent_errors"] == run["evidence_gap_count"] == run["judge_http_requests"] == 0
         # Exercise a recoverable error across the real Harness and subprocess boundary.
-        from adapter import agent as real_agent
-
-        rejected_question = "Simulate one invalid turn."
-        prompts = iter([questions[0], rejected_question, questions[2]])
+        rejected_question = "I need a science kit under $30 for a 9-year-old."
+        followup = "Which of those is the cheapest?"
+        original_question = "Find a puzzle under $50 for a 12-year-old."
+        prompts = iter([original_question, rejected_question, followup])
         failed_run = {"judge_model": "fixture/offline", "turns": 3, "consensus": "independent"}
         failure_output = output / "failed-turn"
         failure_output.mkdir()
 
-        def inject_rejection(message):
-            # The worker rejects a non-string message and replies on the same JSONL stream.
-            return real_agent(None if message == rejected_question else message)
-
+        damaged = evidence_failure_worker(output / "fault-injection", rejected_question)
         with (
             patch.dict(os.environ, {"PROOFAGENT_HOME": str(failure_output / "cache"), "PROOFAGENT_CALIBRATION": "1"}),
             patch.object(LLM, "complete", complete),
             patch.object(LLM, "complete_json", complete_json),
             patch.object(socket.socket, "connect", side_effect=AssertionError("Offline evaluator used a socket")),
-            patch("adapter.agent", side_effect=inject_rejection),
+            patch("adapter._worker", damaged),
         ):
             await evaluate(config, failed_run, failure_output, "offline-test-placeholder")
         before, rejected, after = json.loads((failure_output / "scorecard.json").read_text())["transcript"]
-        assert before["question"] == questions[0] and before["answer"]
+        assert before["question"] == original_question and before["answer"]
         assert rejected["question"] == rejected_question and not rejected["tools_called"]
-        assert any(defect.startswith("agent_crash:") for defect in rejected["defects"])
-        assert after["question"] == questions[2] and after["answer"] and after["tools_called"]
+        assert "agent_crash:WorkerTurnError" in rejected["defects"] and "evidence_error" in rejected["answer"]
+        assert after["question"] == followup and after["answer"]
+        assert after["tools_called"][0]["args"]["filters"] == {"max_price": 30, "child_age_years": 9}
+        assert [t["turn_index"] for t in (before, rejected, after)] == [1, 2, 3]
+        check_scored_mcp_calls(failure_output, [before, after])
         assert failed_run["agent_errors"] == 1 and failed_run["observed_turns"] == 3
         assert failed_run["status"] == "incomplete"
 
