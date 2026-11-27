@@ -27,6 +27,9 @@ for line in sys.stdin:
     if req["op"] == "turn":
         if req["message"] == "simulate crash":
             sys.exit(1)
+        if req["message"] == "reject evidence":
+            print(json.dumps({"ok": False, "error": "evidence_error"}), flush=True)
+            continue
         history.append(req["message"])
         reply["response"] = {"text": json.dumps(history), "tools_called": [], "retrievals": []}
     elif req["op"] == "reset":
@@ -64,6 +67,26 @@ def test_parallel_requests_do_not_consume_another_turns_reply(worker):
     assert [json.loads(reply["text"])[-1] for reply in replies] == messages
 
 
+def test_rejected_turn_preserves_worker_and_prior_history(worker):
+    first = worker.request("turn", message="science kit under $30")
+    process = worker.process
+    with pytest.raises(RuntimeError, match="evidence_error"):
+        worker.request("turn", message="reject evidence")
+    followup = worker.request("turn", message="which is cheaper?")
+    assert worker.process is process
+    assert json.loads(followup["text"]) == [*json.loads(first["text"]), "which is cheaper?"]
+
+
+def test_reset_replaces_worker_that_died_between_requests(worker):
+    worker.request("turn", message="old scenario")
+    old = worker.process
+    old.kill()
+    old.wait(timeout=5)
+    worker.request("reset")
+    assert worker.process is not old
+    assert json.loads(worker.request("turn", message="new scenario")["text"]) == ["new scenario"]
+
+
 def test_crash_requires_explicit_reset(worker):
     with pytest.raises(RuntimeError, match="exited"):
         worker.request("turn", message="simulate crash")
@@ -82,3 +105,4 @@ def test_worker_does_not_inherit_judge_or_unrelated_keys(monkeypatch, tmp_path):
     env = adapter._worker_env(tmp_path)
     assert {"judge-only", "worker-secret", "search-secret"}.isdisjoint(env.values())
     assert env["PATH"].split(os.pathsep)[0] == str(tmp_path / ".venv/bin")
+    assert str(tmp_path / "src") in env["PYTHONPATH"].split(os.pathsep)

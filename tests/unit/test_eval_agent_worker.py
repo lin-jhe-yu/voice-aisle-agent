@@ -1,6 +1,9 @@
 """Run the evaluation worker against A8's graph and its fixture dependencies."""
 
 import json
+import os
+import subprocess
+import sys
 from io import StringIO
 from pathlib import Path
 
@@ -42,6 +45,32 @@ def test_fixture_conversation_reset_and_inherited_evidence():
     assert agent.conversation.turn_index == 0
     after = agent.turn("Which of those is the cheapest?")
     assert after["tools_called"] == after["retrievals"] == []
+
+
+def test_evidence_failure_does_not_commit_rejected_turn_constraints(monkeypatch):
+    from eval import agent_worker
+
+    agent = FixtureAgent()
+    agent.turn("Is a science kit under $30 for a 9-year-old in stock today?")
+    first = agent.conversation
+    compiled_graph = first.graph
+
+    def reject(trace, batches):
+        raise EvidenceError("Unable to pair a fixture reply")
+
+    with monkeypatch.context() as fault:
+        fault.setattr(agent_worker, "_agent_response", reject)
+        with pytest.raises(EvidenceError):
+            agent.turn("Change my budget to $10.")
+
+    followup = agent.turn("Which of those is the cheapest?")
+    first_call = followup["tools_called"][0]
+    assert first_call["args"]["filters"]["max_price"] == 30
+    assert agent.conversation.conversation_id == first.conversation_id
+    assert agent.conversation.turn_index == 2
+    assert len(agent.conversation.messages) == 4
+    agent.reset()
+    assert agent.conversation.graph is compiled_graph
 
 
 def test_injected_tools_capture_the_original_reply_and_isolate_a_new_blocked_scenario():
@@ -105,6 +134,15 @@ def test_multiple_calls_keep_actual_first_observation_and_record_errors():
     assert response["tools_called"][1]["result"]["error"] == "fixture timeout"
 
 
+def test_duplicate_rows_use_first_valid_product_in_the_same_call():
+    rows = [_row("a", "missing score", None), _row("a", "first valid", 0.8), _row("a", "later", 0.9)]
+    response = _agent_response(_trace(_rag_call(["a"])), [rows])
+    evidence, = response["retrievals"]
+    assert evidence["score"] == 0.8
+    assert json.loads(evidence["chunk"])["title"] == "first valid"
+    assert "evidence_gaps" not in response["tools_called"][0]["result"]
+
+
 @pytest.mark.parametrize("calls,batches", [
     ([_rag_call(["a"])], []),
     ([], [[_row("a", "one", 0.5)]]),
@@ -150,3 +188,39 @@ def test_worker_protocol_returns_one_reply_per_request_and_stops_on_close():
     assert turn["ok"] is True
     assert turn["response"]["text"]
     assert turn["response"]["tools_called"] == turn["response"]["retrievals"] == []
+
+def test_turn_error_reports_sanitized_diagnostic(monkeypatch, capfd):
+    def fail(self, message):
+        raise RuntimeError("private exception detail")
+
+    monkeypatch.setattr(FixtureAgent, "turn", fail)
+    output = StringIO()
+    serve(StringIO('{"op":"turn","message":"private shopper message"}\n{"op":"close"}\n'), output)
+    error, closed = map(json.loads, output.getvalue().splitlines())
+    assert error == {"ok": False, "error": "turn_error"}
+    assert closed == {"ok": True}
+    diagnostic = capfd.readouterr().err
+    assert "RuntimeError" in diagnostic
+    assert "private exception detail" not in diagnostic
+    assert "private shopper message" not in diagnostic
+
+
+def test_native_stdout_during_graph_import_cannot_corrupt_worker_protocol():
+    # An extension or a child process may write to fd 1 without using sys.stdout.
+    root = Path(__file__).resolve().parents[2]
+    bootstrap = """import os, runpy, sys
+class NoisyImport:
+    def find_spec(self, fullname, path=None, target=None):
+        if fullname == "voice_aisle_agent":
+            os.write(1, b"native startup message\\n")
+        return None
+sys.meta_path.insert(0, NoisyImport())
+runpy.run_path(sys.argv[1], run_name="__main__")
+"""
+    result = subprocess.run(
+        [sys.executable, "-c", bootstrap, str(root / "eval/agent_worker.py")],
+        input='{"op":"reset"}\n{"op":"close"}\n', cwd=root, capture_output=True,
+        text=True, timeout=30, check=True, env={**os.environ, "PYTHONPATH": str(root / "src")},
+    )
+    assert [json.loads(line) for line in result.stdout.splitlines()] == [{"ok": True}, {"ok": True}]
+    assert "native startup message" in result.stderr
