@@ -287,10 +287,10 @@ def test_a_spoken_dollar_amount_that_is_not_a_price_in_the_table_is_replaced_by_
     assert spoken_for(spoken, A, B) == template(A, B)["spoken_summary"]
 
 
-def test_a_spoken_dollar_amount_that_equals_a_table_price_or_the_budget_is_kept():
-    assert "$19.99" in spoken_for("The top pick is $19.99.", A, B)
-    assert "$24.50" in spoken_for("The other one is $24.50.", A, B)
-    assert "$30" in spoken_for("Both are under $30.", A, B, constraints={"max_price": 30})
+def test_a_spoken_dollar_amount_that_equals_the_price_of_the_row_named_next_to_it_is_kept_and_a_bare_budget_is_not():
+    assert "$19.99" in spoken_for("The Maple Blocks Set is $19.99.", A, B)
+    assert "$24.50" in spoken_for("The Pine Puzzle Box is $24.50.", A, B)
+    assert spoken_for("Both are under $30.", A, B, constraints={"max_price": 30}) == template(A, B, constraints={"max_price": 30})["spoken_summary"]
 
 
 def test_an_empty_or_blank_spoken_summary_is_replaced_by_the_template_one():
@@ -676,7 +676,8 @@ def notes_of(result):
 
 def test_an_unknown_a_repeated_and_a_not_shown_doc_id_each_add_a_numbered_note():
     extra = {"constraints": {"max_price": 20}}                     # m-2 is retrieved but left out of the table
-    result = run(Model(good(("m-1", "Sturdy blocks."), ("zzz-9", "Made up."), ("m-1", "Again."), ("m-2", "Left out."))), A, B, **extra)
+    result = run(Model(good(("m-1", "Sturdy blocks."), ("zzz-9", "Made up."), ("m-1", "Again."), ("m-2", "Left out."),
+                            spoken="My top pick is the Maple Blocks Set. Details are on screen.")), A, B, **extra)
     notes = notes_of(result)
     assert [n.split(".")[0] for n in notes] == ["answerer_note: 1", "answerer_note: 2", "answerer_note: 3"]
     assert "zzz-9" in notes[0] and "not a product of this answer" in notes[0]
@@ -741,9 +742,10 @@ def test_a_price_that_equals_the_row_price_or_a_number_that_is_not_a_price_is_ke
     assert highlight in line(run(Model(good(("t-1", highlight))), sized, PLAIN), "Maple Blocks Set")
 
 
-def test_a_spoken_amount_that_equals_a_table_price_or_the_budget_is_kept_in_the_new_forms():
-    assert spoken_of("The cheapest is only 19.99.", A, B).startswith("The cheapest is only 19.99")
-    assert spoken_of("Both are under USD 30.", A, B, constraints={"max_price": 30}).startswith("Both are under USD 30")
+def test_a_spoken_amount_in_the_new_forms_is_kept_next_to_its_row_and_rejected_as_a_bare_budget():
+    assert spoken_of("The Maple Blocks Set is only 19.99.", A, B).startswith("The Maple Blocks Set is only 19.99")
+    extra = {"constraints": {"max_price": 30}}
+    assert spoken_of("Both are under USD 30.", A, B, **extra) == template(A, B, **extra)["spoken_summary"]
 
 
 # g. the prompt file is read only when the model is going to be called, and a bad prompt file never crashes the turn
@@ -1135,3 +1137,65 @@ def test_a_not_in_stock_statement_is_dropped_when_the_live_result_is_not_out_of_
 def test_an_in_stock_statement_is_still_dropped_when_the_live_result_says_out_of_stock():
     for highlight in ("In stock now.", "Available today."):
         assert "stock" not in run(Model(good(("t-1", highlight))), NONTOXIC, PLAIN, **live_state("out_of_stock")).updates["draft_answer"]["text"].split("Maple Blocks Set:")[1].split("\n")[0]
+
+
+# j. spoken-summary checks: a price next to its own product, counts and ages (review of #98, lines 210, 204, 394)
+def spoken_note(result):
+    return [n for n in notes_of(result) if "spoken summary" in n]
+
+
+@pytest.mark.parametrize("spoken", ["My top pick is the Maple Blocks Set at $24.50.", "My top pick is the Maple Blocks Set at $30.00.",
+                                    "My top pick is the Maple Blocks Set. It costs $19.99.", "I found options under $30.", "The Pine Puzzle Box is a pick at $19.99."])
+def test_a_price_in_the_spoken_summary_must_be_the_price_of_the_row_named_in_the_same_sentence(spoken):
+    assert spoken_of(spoken, A, B, constraints={"max_price": 30.0}) == template(A, B, constraints={"max_price": 30.0})["spoken_summary"]
+
+
+@pytest.mark.parametrize("spoken", ["My top pick is the Maple Blocks Set at $19.99.", "The Pine Puzzle Box is $24.50, and the Maple Blocks Set is $19.99.",
+                                    "I found two options. The Maple Blocks Set is a pick at $19.99. Details are on screen."])
+def test_a_price_equal_to_the_price_of_the_row_named_in_the_same_sentence_is_kept(spoken):
+    assert spoken_of(spoken, A, B, constraints={"max_price": 30.0}) == spoken
+
+
+STACK = toy("s-1", "Stack Master Set", features="A set of 120 pieces for stacking. Measures 24 inches wide.", price=21.0)
+
+
+@pytest.mark.parametrize("spoken", ["I found five options, including a 500-piece set that is a great pick for a nine-year-old.", "I found three options. Details are on screen.",
+                                    "The Stack Master Set has fifty pieces.", "The Stack Master Set comes with 30 blocks."])
+def test_a_count_or_number_in_the_spoken_summary_must_be_the_number_of_rows_or_in_a_shown_product_text(spoken):
+    assert spoken_of(spoken, STACK, B) == template(STACK, B)["spoken_summary"]
+
+
+@pytest.mark.parametrize("spoken", ["I found two options. Details are on screen.", "The Stack Master Set has 120 pieces.", "The Stack Master Set is 24 inches wide.",
+                                    "I found 2 options, and the Stack Master Set is first."])
+def test_a_count_equal_to_the_rows_or_stated_in_a_shown_product_text_is_kept(spoken):
+    assert spoken_of(spoken, STACK, B) == spoken
+
+
+@pytest.mark.parametrize("spoken", ["The Stack Master Set is a good pick for a nine year old.", "A pick for a nine-year-old.", "The Stack Master Set suits 9 year olds.",
+                                    "The Stack Master Set is for ages seven and up.", "A set for a six month old.", "The Stack Master Set suits a two year old."])
+def test_an_age_in_words_or_digits_in_the_spoken_summary_is_rejected(spoken):
+    assert spoken_of(spoken, STACK, B) == template(STACK, B)["spoken_summary"]
+
+
+def test_a_rejected_spoken_summary_adds_a_numbered_note_with_the_reason_after_the_highlight_notes():
+    result = run(Model(good(("m-1", "Sturdy wooden blocks."), ("zzz-9", "Made up."), spoken="My top pick is the Maple Blocks Set at $24.50.")), A, B)
+    notes = notes_of(result)
+    assert [n.split(".")[0] for n in notes] == ["answerer_note: 1", "answerer_note: 2"]
+    assert "zzz-9" in notes[0] and "spoken summary" in notes[1] and "$24.50" in notes[1] and "template" in notes[1]
+    assert result.updates["draft_answer"]["spoken_summary"] == template(A, B)["spoken_summary"]
+
+
+def test_a_used_spoken_summary_adds_no_note_and_the_reason_names_what_failed():
+    assert spoken_note(run(Model(good(("m-1", "Sturdy wooden blocks."), spoken="I found two options. Details are on screen.")), A, B)) == []
+    result = run(Model(good(("m-1", "Sturdy wooden blocks."), spoken="A pick for a nine year old.")), A, B)
+    assert len(spoken_note(result)) == 1 and "age" in spoken_note(result)[0]
+    result = run(Model(good(("m-1", "Sturdy wooden blocks."), spoken="I found nine options.")), A, B)
+    assert "number" in spoken_note(result)[0] and "nine" in spoken_note(result)[0].lower() or "9" in spoken_note(result)[0]
+
+
+def test_through_the_graph_a_spoken_note_reaches_the_trace_errors_without_a_repair_label():
+    products = [{**toy("g-1", "Maple Blocks Toy"), "sub_category": "Building Toys"}, {**toy("g-2", "Pine Toy Box"), "sub_category": "Building Toys"}]
+    reply = good(("g-1", "Wooden blocks."), spoken="I found nine options, a pick for a nine year old.")
+    trace = graph_conversation(Model(reply), products).ask("a blocks toy for my 5 year old")
+    assert any(e.startswith("answerer_note: 1.") and "spoken summary" in e for e in trace["errors"])
+    assert "repaired" not in next(s for s in trace["steps"] if s["node"] == "answerer")["summary"]

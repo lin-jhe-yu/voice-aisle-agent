@@ -44,6 +44,8 @@ SAFETY_WORDS = re.compile(
     r"|(?:tested|certified|approved)\s+(?:as\s+)?safe|non-?\s?toxic|toxin[- ]free|free\s+(?:of|from)\s+(?:toxins?|lead|bpa|phthalates?|small\s+parts?)"
     r"|(?:lead|bpa|phthalates?|latex|pvc)[- ]free|(?:no|without)\s+(?:lead|bpa|phthalates?|small\s+parts?)|bpa|phthalates?|hypoallergenic"
     r"|choking(?:\s+hazards?)?|(?:safety|health)\s+hazards?|small\s+parts?|flame[- ](?:retardant|resistant|proof))\b", re.IGNORECASE)
+NUMBER_WORDS = ("zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|"
+                "twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundred|thousand")
 AUDIENCE = r"(?:babies|baby|infants?|newborns?|toddlers?|preschoolers?|child|children|kids?|boys?|girls?|your|their|anyone|everyone|all\s+ages|ages?|little\s+ones|young|\d)"
 # A suitability or audience statement: who the toy is safe or good for, who plays with it, or a child's age. The age and every caution come
 # from the code, never from the model's words.
@@ -52,7 +54,9 @@ SUITABILITY = re.compile(
     rf"|\b(?:perfect|great|ideal|good|best|fun|right)\s+(?:for|with)\s+(?:\w+\s+){{0,2}}{AUDIENCE}\b"
     r"|\bwith\s+(?:babies|infants|toddlers|newborns|children|kids)\b"
     r"|\b(?:babies|infants|newborns|toddlers?)\b"
-    r"|\b\d+(?:\.\d+)?\s*-?\s*(?:year|yr|month|mo)s?\s*-?\s*(?:olds?)?\b|\bages?\s+\d|\b(?:under|over|above|from)\s+\d+\s*(?:years?|months?)\b",
+    r"|\b\d+(?:\.\d+)?\s*-?\s*(?:year|yr|month|mo)s?\s*-?\s*(?:olds?)?\b|\bages?\s+\d|\b(?:under|over|above|from)\s+\d+\s*(?:years?|months?)\b"
+    rf"|\b(?:{NUMBER_WORDS})(?:[- ]and[- ]a[- ]half)?\s*-?\s*(?:year|yr|month)s?\s*-?\s*(?:olds?)?\b|\bages?\s+(?:{NUMBER_WORDS})\b"
+    rf"|\b(?:under|over|above|from)\s+(?:{NUMBER_WORDS})\s+(?:years?|months?)\b",
     re.IGNORECASE)
 _NUM = r"\d[\d,]*(?:\.\d+)?"
 _UNITS = r"inch(?:es)?|in\b|cm|mm|m\b|ft\b|feet|foot|yards?|oz\b|ounces?|lbs?\b|pounds?|kg\b|g\b|grams?|ml\b|l\b|liters?|litres?|%|pieces?|pcs\b|years?|months?|x\b|-"
@@ -61,8 +65,6 @@ _UNITS = r"inch(?:es)?|in\b|cm|mm|m\b|ft\b|feet|foot|yards?|oz\b|ounces?|lbs?\b|
 # The critic gives a sentence with one of these words to every row of the table; a highlight is about one product, so it may not use them.
 PLURAL_QUANTIFIERS = re.compile(r"\b(?:each|every|all|both|these|those)\b", re.IGNORECASE)
 DOLLARS = re.compile(rf"(?:us\s?\$|usd|\$)\s?({_NUM})|({_NUM})\s*(?:dollars?|bucks?|usd)\b|(?<![\w.,$])(\d+\.\d{{2}})(?!\d)(?!\s*(?:{_UNITS}))", re.IGNORECASE)
-NUMBER_WORDS = ("zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|"
-                "twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundred|thousand")
 SPELLED_DOLLARS = re.compile(rf"\b(?:{NUMBER_WORDS})\b[\w\s-]{{0,30}}?\b(?:dollars?|bucks?|usd)\b", re.IGNORECASE)     # cannot be checked: never allowed
 LINK = re.compile(r"https?://|\bwww\.|\b[\w-]+\.(?:com|org|net|io|co|shop|store)\b", re.IGNORECASE)
 NEGATIVE_STOCK = re.compile(r"\b(?:out of stock|sold out|unavailable|not available|not in stock|back ?ordered)\b", re.IGNORECASE)
@@ -205,22 +207,48 @@ def number_problem(highlight: str, product: dict, row: dict) -> str | None:
     return None
 
 
-def spoken_ok(spoken, rows: list, constraints: dict, others: list | None = None) -> bool:
-    """A model spoken summary is used only when it is short, claim-free, names only products of the table, and every dollar amount in it
-    is a table price or the budget."""
+def _sentences(text: str) -> list[str]:
+    return [part for part in SENTENCE_BREAK.split(text.strip()) if part.strip()]
+
+
+def spoken_problem(spoken, rows: list, constraints: dict, others: list | None = None, products: list | None = None) -> str | None:
+    """Why a model spoken summary may not be used, or None. It must be short, claim-free, name only products of the table, and have no age.
+    A dollar amount passes only in a sentence that names the row it belongs to and equals that row's shown price. A number (digits or words)
+    must be the number of rows shown or stated in a shown product's own title or text. `constraints` is kept for the callers."""
     if not isinstance(spoken, str) or not spoken.strip():
-        return False
+        return "it is empty"
     if names_unlisted_product(spoken, rows, others or []):
-        return False
+        return "it names a product that is not in the table"
     if len(spoken.split()) > MAX_SPOKEN_WORDS:
-        return False
-    if any(pattern.search(spoken) for pattern in CLAIM_PATTERNS) or SAFETY_WORDS.search(spoken) or SUITABILITY.search(spoken):
-        return False
+        return f"it is over {MAX_SPOKEN_WORDS} words"
+    if any(pattern.search(spoken) for pattern in CLAIM_PATTERNS) or SAFETY_WORDS.search(spoken):
+        return "it makes a safety or material claim"
+    if SUITABILITY.search(spoken):
+        return "it states an age or who the toy suits (the age comes from the code)"
     if STOCK_WORDS.search(spoken) or SPELLED_DOLLARS.search(spoken) or LINK.search(spoken):      # no live evidence sits next to the speech
-        return False
-    allowed = [r["price"] for r in rows if _is_number(r.get("price"))]
-    allowed += [constraints[k] for k in ("max_price", "min_price") if _is_number(constraints.get(k))]
-    return all(any(round(found, 2) == round(price, 2) for price in allowed) for found in _amounts(spoken))
+        return "it has stock, shipping, promotion, link or spelled-out price wording"
+    for sentence in _sentences(spoken):
+        amounts = _amounts(sentence)
+        if not amounts:
+            continue
+        named = [r for r in rows if names_product(sentence, r["title"], r.get("brand"))]
+        prices = [r["price"] for r in named if _is_number(r.get("price"))]
+        wrong = [found for found in amounts if not any(round(found, 2) == round(price, 2) for price in prices)]
+        if wrong:
+            return "it has a price that is not the shown price of the product named in the same sentence: " + ", ".join(f"${w:.2f}" for w in wrong[:3])
+    by_id = {p.get("doc_id"): p for p in products or [] if isinstance(p, dict)}
+    stated = {float(len(rows))}
+    for r in rows:
+        product = by_id.get(r["doc_id"]) or {}
+        stated |= _number_values(" ".join(str(v) for v in (product.get("title") or r.get("title"), product.get("features_text")) if v))
+    unknown = sorted(n for n in _number_values(DOLLARS.sub(" ", spoken)) if n not in stated)
+    if unknown:
+        return "it has a number that is neither the number of products shown nor in a shown product's text: " + ", ".join(f"{n:g}" for n in unknown[:3])
+    return None
+
+
+def spoken_ok(spoken, rows: list, constraints: dict, others: list | None = None, products: list | None = None) -> bool:
+    return spoken_problem(spoken, rows, constraints, others, products) is None
 
 
 def _live_availability(state: dict, row: dict) -> str | None:
@@ -407,5 +435,8 @@ def ask_model(state: dict, rows: list, deps) -> ModelOutcome:
     if not highlights:
         return ModelOutcome(llm_calls=[call], prompt=trace_prompt, errors=["answerer: no highlight passed the checks; used the template"] + numbered(notes))
     spoken = parsed["spoken_summary"].strip()
-    return ModelOutcome(highlights=highlights, spoken=spoken if spoken_ok(spoken, rows, state.get("constraints") or {}, _unshown_products(state, rows)) else None,
-                        llm_calls=[call], prompt=trace_prompt, errors=numbered(notes))
+    shown_products = [r["product"] for r in state.get("private_results", []) if isinstance(r, dict) and isinstance(r.get("product"), dict) and r.get("doc_id") in shown]
+    problem = spoken_problem(spoken, rows, state.get("constraints") or {}, _unshown_products(state, rows), shown_products)
+    if problem:
+        notes.append(f"the model's spoken summary was not used ({problem}); the template summary is used")
+    return ModelOutcome(highlights=highlights, spoken=None if problem else spoken, llm_calls=[call], prompt=trace_prompt, errors=numbered(notes))
