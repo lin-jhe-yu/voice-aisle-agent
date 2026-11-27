@@ -11,6 +11,7 @@ import tempfile
 import threading
 import time
 import warnings
+from contextvars import ContextVar
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -94,22 +95,32 @@ async def evaluate(config, receipt, output, key):
 
     from adapter import agent, close, configure_worker_log, reset
 
-    receipt.update(status="failed", agent_invocations=0, agent_errors=0, evidence_gap_count=0)
+    receipt.update(status="failed", agent_invocations=0, agent_errors=0, evidence_gap_count=0,
+                   calibration_probe_ids=[], unexpected_calibration_probes=0)
     configure_worker_log(output / "worker.log")
     context, knowledge = judge_context(config)
-    calibrating = False
+    # v0.13 sends the sampled trap's first seed verbatim during calibration.
+    # Verify the inputs that actually reach the adapter, not just the configured pool.
+    probes = config["probes"][:receipt["turns"]]
+    seed_to_id = {probe["question"]: probe["name"] for probe in probes}
+    if len(seed_to_id) != len(probes) or len(set(seed_to_id.values())) != len(probes):
+        raise ValueError("Shopping calibration probe names and questions must be unique.")
+    # asyncio.to_thread copies the originating task's context. A delayed probe
+    # still identifies itself even if a sibling failed and calibration ended.
+    calibrating = ContextVar("shopping_calibration", default=False)
     begin_scored_conversation = False
     conversation_lock = threading.Lock()
 
     def on_event(event):
-        nonlocal calibrating, begin_scored_conversation
+        nonlocal begin_scored_conversation
         if event.type == "calibrate_start":
-            calibrating = True
+            calibrating.set(True)
         if event.type == "calibrate_end":
-            calibrating = False
-            begin_scored_conversation = True
-            detail = event.detail or ""
-            receipt["calibration_available"] = detail not in {"calibration unavailable", "calibration off"}
+            calibrating.set(False)
+            with conversation_lock:
+                begin_scored_conversation = True
+                detail = event.detail or ""
+                receipt["calibration_available"] = detail not in {"calibration unavailable", "calibration off"}
 
     def shopper(message):
         nonlocal begin_scored_conversation
@@ -118,7 +129,16 @@ async def evaluate(config, receipt, output, key):
         with conversation_lock:
             receipt["agent_invocations"] += 1
             try:
-                if calibrating or begin_scored_conversation:
+                if calibrating.get():
+                    probe_id = seed_to_id.get(message)
+                    if probe_id is None:
+                        receipt["unexpected_calibration_probes"] += 1
+                        raise ValueError("Unrecognized shopping calibration probe.")
+                    if probe_id not in receipt["calibration_probe_ids"]:
+                        receipt["calibration_probe_ids"].append(probe_id)
+                    if "calibration_available" in receipt:
+                        raise ValueError("Shopping calibration already ended.")
+                if calibrating.get() or begin_scored_conversation:
                     reset()
                     begin_scored_conversation = False
                 response = agent(message)
@@ -153,6 +173,7 @@ async def evaluate(config, receipt, output, key):
             receipt["agent_errors"] or receipt["evidence_gap_count"] or receipt["judge_http_requests"] == 0
             or receipt["observed_turns"] != receipt["turns"]
             or not receipt.get("calibration_available")
+            or not receipt["calibration_probe_ids"] or receipt["unexpected_calibration_probes"]
             or any(finding.metric in operational_errors for finding in report.technical_issues)
         )
     finally:
@@ -197,7 +218,7 @@ def main(argv=None):
     receipt = {
         "started_at": started.isoformat(), "scenario": config["id"], "judge_model": model,
         "turns": args.turns, "turns_scope": "per Harness evaluation", "consensus": args.consensus,
-        "agent_backend": "A8 rule-based graph with offline fixture tools", "agent_provider_requests": 0,
+        "agent_backend": "A8 rule-based graph with fixture MCP tools over stdio", "agent_provider_requests": 0,
         "fresh": True, "status": "failed", "judge_http_requests": None, "judge_http_429s": None,
         "harness_completed_calls": None, "agent_invocations": None, "agent_errors": None, "observed_turns": None,
         "evidence_gap_count": None,

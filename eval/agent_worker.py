@@ -1,4 +1,4 @@
-"""Run the project's A8 shopping graph with its offline fixture tools over JSON Lines."""
+"""Serve the shopping graph over JSON Lines with a persistent fixture-backed MCP session."""
 
 from __future__ import annotations
 
@@ -35,6 +35,14 @@ def _retrieval(doc_id: str, row: dict) -> dict | None:
     return {"source": doc_id, "chunk": chunk, "score": score}
 
 
+def _tool_result(call: dict) -> dict:
+    """Use the same error code and correlation metadata for the worker log and judge."""
+    result = {"status": call["status"], "result_ids": call["result_ids"],
+              "error": "tool_error" if call["status"] == "error" else None}
+    result.update((field, call[field]) for field in _TOOL_METADATA if field in call)
+    return result
+
+
 def _agent_response(trace: dict, rag_batches: list) -> dict:
     """Join each traced RAG call to its captured reply, retaining first-seen evidence."""
     tools = []
@@ -44,10 +52,7 @@ def _agent_response(trace: dict, rag_batches: list) -> dict:
     for step in trace["steps"]:
         for call in step["tool_calls"]:
             ids = call["result_ids"]
-            result = {"status": call["status"], "result_ids": ids, "error": call["error"]}
-            for field in _TOOL_METADATA:
-                if field in call:
-                    result[field] = call[field]
+            result = _tool_result(call)
             tools.append({
                 "name": call["tool"],
                 "args": call["arguments"],
@@ -103,7 +108,8 @@ class EvidenceAgent:
         # Count failed calls too so a later success cannot be joined to the wrong call.
         self._batches.append(None)
         result = self._rag(request)
-        self._batches[-1] = deepcopy(result["results"])
+        if isinstance(result, dict) and isinstance(result.get("results"), list):
+            self._batches[-1] = deepcopy(result["results"])
         return result
 
     def reset(self) -> None:
@@ -113,40 +119,29 @@ class EvidenceAgent:
 
     def turn(self, message: str) -> dict:
         self._batches.clear()
-        # Commit history only after evidence for this turn has been validated.
-        # The compiled graph and tool clients remain shared across turns and resets.
-        turn = copy(self.conversation)
-        turn.messages = deepcopy(turn.messages)
-        turn.memory_constraints = deepcopy(turn.memory_constraints)
-        trace = turn.ask(message)
+        before = len(self.conversation.messages)
+        trace = self.conversation.ask(message)
         _log_tool_calls(trace)
-        response = _agent_response(trace, self._batches)
-        self.conversation = turn
-        return response
-
-
-class FixtureAgent(EvidenceAgent):
-    """Use the same evidence capture with the A8 fixture tools for the B13 smoke run."""
-
-    def __init__(self) -> None:
-        from voice_aisle_agent.agent.deps import Dependencies
-        from voice_aisle_agent.agent.fakes import FakeRagSearch, FakeWebSearch
-
-        super().__init__(Dependencies(rag_search=FakeRagSearch(), web_search=FakeWebSearch()))
+        try:
+            return _agent_response(trace, self._batches)
+        except EvidenceError:
+            # The Harness retains this user turn and records a failure instead of an answer.
+            # Keep its constraints and index, but don't carry an undelivered answer into the next turn.
+            # Guard-blocked messages never enter history.
+            if len(self.conversation.messages) > before:
+                self.conversation.messages[-1] = {"role": "assistant", "content": "[No answer delivered: evidence error.]"}
+            raise
 
 
 def _log_tool_calls(trace: dict) -> None:
     # Keep correlation and timing even when evidence validation rejects the turn.
-    # Raw prompts, provider errors and private product rows do not belong here.
+    # Keep requests and result IDs here. Full response rows belong in the MCP audit.
     for step in trace["steps"]:
         for call in step["tool_calls"]:
             record = {
                 "event": "tool_call", "trace_id": trace["trace_id"], "tool": call["tool"],
-                "status": call["status"], "error": "tool_error" if call["error"] else None,
+                "arguments": call["arguments"], **_tool_result(call),
             }
-            for field in _TOOL_METADATA:
-                if field in call:
-                    record[field] = call[field]
             print(json.dumps(record), file=sys.stderr, flush=True)
 
 
@@ -162,7 +157,16 @@ def _failure(op: str, code: str, exc: Exception) -> dict:
 
 
 def serve(incoming, outgoing) -> None:
-    worker = FixtureAgent()
+    from voice_aisle_agent.agent.deps import Dependencies
+    from voice_aisle_agent.mcp_server.client import McpToolClient
+
+    # The smoke uses the actual stdio transport with offline, repeatable backend data.
+    with McpToolClient(env={"MCP_BACKEND": "fixtures"}) as client:
+        worker = EvidenceAgent(Dependencies(rag_search=client.rag_search, web_search=client.web_search))
+        _serve_requests(worker, incoming, outgoing)
+
+
+def _serve_requests(worker: EvidenceAgent, incoming, outgoing) -> None:
     for line in incoming:
         op = "parse"
         try:
