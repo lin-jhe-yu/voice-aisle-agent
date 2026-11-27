@@ -62,20 +62,30 @@ _NAME_END = re.compile(r"[,(\[:|]|\s[-\u2013\u2014]\s")      # the first comma, 
 _AUDIENCE_WORDS = re.compile(
     r"\bages?\s*\d|\b\d+(?:\.\d+)?\s*\+|\b\d+\s*(?:years?|yrs?|months?)\b|\bfor\s+(?:\w+\s+){0,2}?(?:kids?|children|child|toddlers?|babies|infants?|boys|girls)\b"
     r"|\b(?:perfect|great|ideal|suitable|safe)\s+for\b|\b(?:toddlers?|infants?|newborns?)\b", re.IGNORECASE)
-NO_NAME = "the first product"
+_LEADING_BRACKETS = re.compile(r"^\s*(?:\[[^\]]*\]|\([^)]*\))\s*")      # "[Pack of 2] Cups" is "Cups": a leading bracket group is not the name
+_ORDINALS = {1: "first", 2: "second", 3: "third"}
 
 
-def _spoken_name(title) -> str:
+def _position_name(position: int) -> str:
+    """"the third product": how the voice names a row it has no usable name for (the position in the table, never another row's)."""
+    return f"the {_ORDINALS.get(position, f'{position}th')} product"
+
+
+def _spoken_name(title, position: int = 1) -> str:
     """How the voice names a product: the brand and the text up to the first comma, bracket, colon or dash, at most six words, with no
-    audience wording and nothing after it. Amazon titles run to 150 characters or more and are packed with marketing text."""
+    audience wording and nothing after it. Amazon titles run to 150 characters or more and are packed with marketing text. A leading bracket
+    group is skipped; when no usable name is left the row is named by its position in the table."""
     if not isinstance(title, str):
-        return NO_NAME
-    head = _NAME_END.split(title, maxsplit=1)[0]
+        return _position_name(position)
+    rest = title
+    while _LEADING_BRACKETS.match(rest):
+        rest = _LEADING_BRACKETS.sub("", rest, count=1)
+    head = _NAME_END.split(rest, maxsplit=1)[0]
     name = " ".join(head.split()[:SPOKEN_NAME_WORDS])
     audience = _AUDIENCE_WORDS.search(name)
     if audience:
         name = name[:audience.start()]
-    return name.strip(" ,;:-\u2013\u2014") or NO_NAME
+    return name.strip(" ,;:-\u2013\u2014") or _position_name(position)
 
 
 def _spoken(rows: list, budget) -> str:
@@ -118,7 +128,10 @@ def _cheapest(rows: list) -> tuple[str, str] | None:
     tied = [r for r in priced if round(r["price"], 2) == lowest]
     verb = "is the cheapest at" if len(tied) == 1 else "are tied for the cheapest at"
     sentence = f"{CHEAPEST_SCOPE}{_join_names([r['title'] for r in tied])} {verb} ${lowest:.2f}."
-    spoken = f"Of these, {_join_names([_spoken_name(r['title']) for r in tied])} {verb} ${lowest:.2f}. Details are on screen."
+    names = [_spoken_name(r["title"], rows.index(r) + 1) for r in tied]
+    if len(set(names)) != len(names):                 # tied rows that sound the same are told apart by their positions
+        names = [_position_name(rows.index(r) + 1) for r in tied]
+    spoken = f"Of these, {_join_names(names)} {verb} ${lowest:.2f}. Details are on screen."
     return sentence, _strip_claims(spoken)      # a claim word in a title never reaches the voice
 
 
@@ -355,7 +368,25 @@ def _build_rows(state: dict, constraints: dict):
     return rows, unique, left_out
 
 
+def _has_doc_id(result) -> bool:
+    product = result.get("product") if isinstance(result, dict) else None
+    return isinstance(product, dict) and isinstance(product.get("doc_id"), str) and bool(product["doc_id"])
+
+
 def answerer(state: dict, deps) -> StepResult:
+    results = state.get("private_results", [])
+    unusable = sum(1 for r in results if not _has_doc_id(r))
+    if unusable:                                  # a result without a doc_id cannot be cited: it is left out, with a note, and never raises
+        state = {**state, "private_results": [r for r in results if _has_doc_id(r)]}
+    step = _answerer(state, deps)
+    if unusable:
+        number = 1 + sum(1 for e in step.errors if e.startswith("answerer_note: "))
+        step.errors = [*step.errors, f"answerer_note: {number}. {unusable} retrieved result{'s' if unusable != 1 else ''} without a doc_id "
+                                     f"{'were' if unusable != 1 else 'was'} left out (a product without a doc_id cannot be cited)"]
+    return step
+
+
+def _answerer(state: dict, deps) -> StepResult:
     intent = state.get("intent")
     flags = list(state.get("safety_flags", []))
     constraints = state.get("constraints", {})

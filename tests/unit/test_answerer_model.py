@@ -1273,3 +1273,70 @@ def test_a_failure_while_building_the_request_is_not_reported_as_a_model_failure
 def ask_model_for_test(st, rows, deps):
     from voice_aisle_agent.agent.nodes.answerer_model import ask_model
     return ask_model(st, rows, deps)
+
+
+# l. the cheapest name, colon titles and a missing doc_id (review of #98, answerer.py line 121, answerer_model.py line 310)
+from voice_aisle_agent.agent.nodes.answerer import _cheapest, _spoken_name  # noqa: E402
+
+
+def priced(title, price):
+    return {"doc_id": title[:6], "title": title, "price": price}
+
+
+def test_a_leading_bracket_group_is_skipped_in_the_spoken_name():
+    assert _spoken_name("[Pack of 2] Stacking Cups") == "Stacking Cups"
+    assert _spoken_name("(Set of 3) [Bonus] Wooden Rattle, soft grip") == "Wooden Rattle"
+
+
+def test_a_name_that_is_empty_falls_back_to_the_row_position_not_to_the_first_product():
+    assert _spoken_name("[Pack of 2]", 3) == "the third product"
+    assert _spoken_name("Ages 3 and Up", 2) == "the second product"
+    assert _spoken_name(None, 1) == "the first product" and _spoken_name("", 4) == "the 4th product"
+
+
+def test_the_cheapest_sentence_names_the_row_that_is_cheapest_even_when_its_title_starts_with_a_bracket():
+    rows = [priced("Alpha Stacking Cups for Toddlers", 9.99), priced("Beta Bath Toys Set", 7.5), priced("[Pack of 2] Stacking Cups", 5.99)]
+    text, spoken = _cheapest(rows)
+    assert text == "Of the products listed here, [Pack of 2] Stacking Cups is the cheapest at $5.99."
+    assert spoken == "Of these, Stacking Cups is the cheapest at $5.99. Details are on screen."
+    audience = [priced("Alpha Stacking Cups for Toddlers", 9.99), priced("Beta Bath Toys Set", 7.5), priced("[Pack of 2] Toddler Stacking Cups", 5.99)]
+    assert _cheapest(audience)[1] == "Of these, the third product is the cheapest at $5.99. Details are on screen."      # audience wording is never spoken
+    nameless = [priced("Alpha Stacking Cups for Toddlers", 9.99), priced("Beta Bath Toys Set", 7.5), priced("[Pack of 2]", 5.99)]
+    assert _cheapest(nameless)[1] == "Of these, the third product is the cheapest at $5.99. Details are on screen."
+
+
+def test_tied_rows_with_the_same_spoken_name_are_named_by_their_positions():
+    rows = [priced("Alpha Cups", 9.99), priced("[Pack of 2] Cups", 5.99), priced("[Pack of 3] Cups", 5.99)]
+    assert _cheapest(rows)[1] == "Of these, the second product and the third product are tied for the cheapest at $5.99. Details are on screen."
+    distinct = [priced("Alpha Cups", 9.99), priced("Beta Bowls", 5.99), priced("Gamma Plates", 5.99)]
+    assert _cheapest(distinct)[1] == "Of these, Beta Bowls and Gamma Plates are tied for the cheapest at $5.99. Details are on screen."
+
+
+def test_a_title_with_a_colon_from_an_earlier_turn_can_be_named_again_when_it_is_shown_again():
+    colon = toy("c-1", "LEGO Classic: Creative Bricks", price=15.0)
+    history = [{"role": "assistant", "content": "Here are 1 option:\n- LEGO Classic: Creative Bricks: recommended age 4 years and up, $15.00."}]
+    spoken = "I found two options. My top pick is the Maple Blocks Set, and LEGO Classic is another."
+    assert spoken_of(spoken, A, colon, messages=history) == spoken
+    unlisted = "I found one option. My top pick is the Maple Blocks Set, much like LEGO Classic."          # not shown this time: still unlisted
+    assert spoken_of(unlisted, A, messages=history) == template(A)["spoken_summary"]
+
+
+NO_ID = {"score": 0.1, "product": {"title": "No Id Toy", "features_text": "A toy without an id.", "price": 5.0}}
+
+
+@pytest.mark.parametrize("llm", [None, Model(good(("m-1", "Sturdy wooden blocks."))), Model(RuntimeError("boom"))], ids=["no model", "model", "failing model"])
+def test_a_retrieved_result_without_a_doc_id_never_raises_and_is_left_out_with_a_note(llm):
+    st = state(A, B)
+    st["private_results"].append(NO_ID)
+    result = answerer(st, Dependencies(rag_search=None, web_search=None, llm=llm))
+    assert "No Id Toy" not in result.updates["draft_answer"]["text"] and [r["doc_id"] for r in result.updates["draft_answer"]["comparison_table"]] == ["m-1", "m-2"]
+    assert any(n.startswith("answerer_note: ") and "without a doc_id" in n for n in result.errors)
+
+
+def test_a_result_without_a_doc_id_does_not_break_the_name_check_of_the_voice():
+    from voice_aisle_agent.agent.nodes.answerer_model import ask_model
+    st = state(A, B)
+    st["private_results"].append(NO_ID)
+    row = {"doc_id": "m-1", "title": "Maple Blocks Set", "brand": None, "price": 19.99, "price_per_piece": None, "source": "private"}
+    outcome = ask_model(st, [row], Dependencies(rag_search=None, web_search=None, llm=Model(good(("m-1", "Sturdy wooden blocks.")))))
+    assert outcome.highlights == {"m-1": "Sturdy wooden blocks."}

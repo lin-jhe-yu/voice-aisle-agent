@@ -333,7 +333,7 @@ def numbered(notes: list) -> list:
 
 def check_highlights(state: dict, rows: list, highlights: dict) -> tuple[dict, list]:
     """(the highlights that pass, a note for each one that was dropped). A dropped highlight leaves the template line."""
-    by_id = {r["doc_id"]: r["product"] for r in state.get("private_results", []) if isinstance(r, dict) and isinstance(r.get("product"), dict)}
+    by_id = {r.get("doc_id"): r["product"] for r in state.get("private_results", []) if isinstance(r, dict) and isinstance(r.get("product"), dict)}
     by_row = {r["doc_id"]: r for r in rows}
     kept, notes = {}, []
     for doc_id, highlight in highlights.items():
@@ -348,18 +348,18 @@ def check_highlights(state: dict, rows: list, highlights: dict) -> tuple[dict, l
 def _unshown_products(state: dict, rows: list) -> list:
     """Products the voice must not name: retrieved but not in the table, and the ones the assistant listed in earlier turns."""
     shown = {r["doc_id"] for r in rows}
-    others = [{"doc_id": r["doc_id"], "title": r["product"].get("title"), "brand": r["product"].get("brand")}
+    others = [{"doc_id": r.get("doc_id"), "title": r["product"].get("title"), "brand": r["product"].get("brand")}
               for r in state.get("private_results", []) if isinstance(r, dict) and isinstance(r.get("product"), dict) and r.get("doc_id") not in shown]
     for message in state.get("messages") or []:
         if isinstance(message, dict) and message.get("role") == "assistant" and isinstance(message.get("content"), str):
-            others += [{"title": m.group(1)} for m in re.finditer(r"^- (.+?):", message["content"], re.MULTILINE)]
+            others += [{"title": m.group(1)} for m in re.finditer(r"^- (.+?): (?:recommended age|age not stated)\b", message["content"], re.MULTILINE)]      # a title can hold a colon
     return [o for o in others if not any(o.get("title") == r["title"] for r in rows)]
 
 
 def _messages(state: dict, system_text: str, rows: list) -> list:
     memory = state.get("memory_constraints") or {}
     history = [{"role": m["role"], "content": m["content"]} for m in (state.get("messages") or [])[-HISTORY_MESSAGES:]]
-    by_id = {r["doc_id"]: r["product"] for r in state.get("private_results", []) if isinstance(r, dict) and isinstance(r.get("product"), dict)}
+    by_id = {r.get("doc_id"): r["product"] for r in state.get("private_results", []) if isinstance(r, dict) and isinstance(r.get("product"), dict)}
     products = []
     for row in rows:
         product = by_id.get(row["doc_id"], {})
