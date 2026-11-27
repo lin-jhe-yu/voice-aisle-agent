@@ -10,7 +10,7 @@ import pytest
 from voice_aisle_agent.agent.conversation import Conversation
 from voice_aisle_agent.agent.deps import Dependencies
 from voice_aisle_agent.agent.fakes import FakeRagSearch, FakeWebSearch
-from voice_aisle_agent.agent.llm import LLMCallError
+from voice_aisle_agent.agent.llm import LLMCallError, LLMResponse, Usage
 from voice_aisle_agent.agent.nodes.router import router
 
 
@@ -21,8 +21,8 @@ class Reply:
         self.latency_ms = latency_ms
 
     def to_trace(self):
-        return {"provider": "fake", "model_id": "fake-model", "input_tokens": 40, "output_tokens": 12, "thinking_tokens": 0,
-                "latency_ms": 5, "attempts": 1, "finish_reason": "stop"}
+        return LLMResponse(text="", provider="fake", model_id="fake-model", usage=Usage(40, 12, 0), latency_ms=5,
+                           finish_reason="stop").to_trace()
 
 
 class FakeModel:

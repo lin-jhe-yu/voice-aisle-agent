@@ -152,7 +152,7 @@ def test_timed_tool_call_never_raises_and_marks_a_bad_reply_as_an_error(reply):
 
 
 def test_timed_tool_call_reads_ids_without_raising_on_odd_entries():
-    reply = {"results": [{"doc_id": "a"}, {"score": 1}, "x", None, {"doc_id": 7}, {"doc_id": "b"}]}
+    reply = {"request_id": "req-1", "results": [{"doc_id": "a"}, {"score": 1}, "x", None, {"doc_id": 7}, {"doc_id": "b"}]}
     response, record = timed_tool_call("rag.search", returning(reply), {"query": "x"}, "doc_id")
     assert response == reply and record["status"] == "ok" and record["result_ids"] == ["a", "b"]
 
