@@ -27,7 +27,7 @@ Keep Hugging Face online for the initial downloads. Run from the repository root
 | Command | What to expect |
 | --- | --- |
 | `make data` | Reads the Kaggle handle `promptcloud/amazon-product-dataset-2020` from [config/slice.yaml](../config/slice.yaml). KaggleHub downloads the public dataset, copies the CSV to `data/raw/`, and the builder writes `data/processed/products.parquet`. An empty-cache run with no Kaggle account credentials produced **3,765 products**. |
-| `make index` | Downloads `BAAI/bge-small-en-v1.5` from Hugging Face (about 130 MB of weights), embeds the catalog and runs five sample queries. The estimate in [#104](https://github.com/lin-jhe-yu/voice-aisle-agent/issues/104) is about 90 seconds. First-run time varies with download speed and CPU. Look for `products.faiss`, `doc_ids.json` and `manifest.json` in `index/`. |
+| `make index` | Downloads `BAAI/bge-small-en-v1.5` from Hugging Face (about 130 MB of weights), embeds the catalog and runs five sample queries. Allow time for the first build. [#104](https://github.com/lin-jhe-yu/voice-aisle-agent/issues/104) estimates about 90 seconds. Our Linux CPU run took 5 min 19 s including the download and five queries. Look for `products.faiss`, `doc_ids.json` and `manifest.json` in `index/`. |
 | `./scripts/download_voice_models.sh` | Downloads Piper's `en_US-lessac-medium` voice to `~/.cache/voice-aisle-agent/piper/` and Whisper's `base.en` to the Hugging Face cache. The two models total about 210 MB. The script uses `piper-tts` and `faster-whisper` from the package install. Skip this step for a typed-only demo with speech output off. |
 
 If Kaggle is unreachable but you have the dataset, put its extracted CSV under `data/raw/` and rerun `make data`. To check both voice models on the demo machine after downloading, run:
@@ -62,3 +62,5 @@ OMP_NUM_THREADS=1
 4. Turn off **Read typed answers aloud** for a text check. Try **“Find me a science kit under $30.”** Open the steps and sources. Look for a successful `rag.search` and a cited catalog `doc_id`.
 5. To verify where those products came from, match the tool call's `request_id` in `logs/traces/<trace_id>.json` to `response.request_id` in `logs/mcp_tool_calls.jsonl`. The matching record should have `source` equal to `faiss-index`, `status` equal to `ok`, and the cited ID among `response.results[].doc_id`. This check works with a template answer.
 6. For a voice demo, record the same question using the microphone, check the transcript and play the spoken answer. If the tools badge shows fixtures, stop Streamlit, verify `MCP_BACKEND`, the three index files and the model cache, then restart `make demo`. Restart after changing `.env` too.
+
+On 2026-11-27, the science-kit check on the 3,765-product index returned ten candidates. All three catalog IDs cited on screen appeared in the matching FAISS response and the local product table. This check used the rule-based router with Gemini and web search disabled.
