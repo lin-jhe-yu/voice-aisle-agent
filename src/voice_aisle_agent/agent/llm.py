@@ -202,6 +202,32 @@ class LLMResponse:
         }
 
 
+def failed_call(model, exc: BaseException, started: float) -> dict:
+    """The llm_calls entry for a call that failed, in the contract format of trace.schema.json (#83, #91).
+
+    outcome "error", the error type, http_status (null without an HTTP response) and last_http_status (the last provider status seen before a
+    deadline), the REQUESTED provider and model, the latency since `started` (time.perf_counter() before the call), the attempts, and no
+    finish_reason. A StructuredOutputError counts two attempts (the request and one repair). Token counts are added only when the exception
+    carries usage (a response came back): all three or none. The caller records the prompt name and version with it (rule 7).
+    """
+    is_call_error = isinstance(exc, LLMCallError)
+    call = {
+        "provider": str(getattr(model, "provider", "") or "unknown"),
+        "model_id": str(getattr(getattr(model, "settings", None), "model", "") or "unknown"),
+        "latency_ms": max(0, int((time.perf_counter() - started) * 1000)),
+        "attempts": max(1, exc.attempts) if is_call_error else (2 if isinstance(exc, StructuredOutputError) else 1),
+        "outcome": "error",
+        "error_type": type(exc).__name__,
+        "http_status": exc.status if is_call_error else None,
+        "last_http_status": exc.last_status if is_call_error else None,
+    }
+    usage = getattr(exc, "usage", None)
+    counts = [getattr(usage, name, None) for name in ("input_tokens", "output_tokens", "thinking_tokens")]
+    if all(isinstance(n, int) and not isinstance(n, bool) and n >= 0 for n in counts):
+        call.update(input_tokens=counts[0], output_tokens=counts[1], thinking_tokens=counts[2])
+    return call
+
+
 # --------------------------------------------------------------------------------------
 # Call listeners (for logging and token accounting)
 # --------------------------------------------------------------------------------------

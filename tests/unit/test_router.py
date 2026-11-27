@@ -188,14 +188,14 @@ FAILURES = {
 
 
 @pytest.mark.parametrize("name", list(FAILURES))
-def test_a_failed_model_call_uses_the_rules_and_records_the_reason(name):
+def test_a_failed_model_call_uses_the_rules_and_records_the_reason_the_failed_call_and_the_prompt(name):
     result, model = route("a gift for my 18 month old under $20", FAILURES[name])
     assert len(model.calls) == 1                                                  # one call was tried
     assert result.updates["constraints"] == {"max_price": 20.0, "child_age_years": 1.5}
     assert result.updates["safety_flags"] == ["for_child", "child_under_3"]
     assert len(result.errors) == 1 and result.errors[0].startswith("router: model failed:") and result.errors[0].endswith("used rules")
-    # rule 7 of agent_state.md: a step with a prompt needs a model call, so a failed call records neither (contract-change #83)
-    assert result.prompt is None and result.llm_calls == []
+    # rule 7 of agent_state.md and the contract of #91: the failed call is recorded, and the prompt goes with it
+    assert [c["outcome"] for c in result.llm_calls] == ["error"] and result.prompt == {"file": "prompts/router.md", "version": "0.5"}
 
 
 def test_the_error_line_keeps_the_status_and_the_last_status_of_a_failed_call():
@@ -352,9 +352,9 @@ def test_a_second_bad_reply_is_not_repaired_again_and_the_rules_decide():
     assert len(result.llm_calls) == 2 and "after one repair" in result.errors[0] and "needs_live_data is not true or false" in result.errors[0]
 
 
-def test_a_repair_call_that_fails_uses_the_rules_and_records_only_the_call_that_happened():
+def test_a_repair_call_that_fails_uses_the_rules_and_records_the_ok_call_and_the_failed_repair():
     result, model = route("a puzzle under $20", NO_LIVE_FLAG, LLMCallError("gemini call failed with HTTP 503", status=503, attempts=1))
-    assert len(model.calls) == 2 and len(result.llm_calls) == 1 and result.prompt is not None
+    assert len(model.calls) == 2 and [c["outcome"] for c in result.llm_calls] == ["ok", "error"] and result.prompt is not None
     assert result.updates["constraints"] == {"max_price": 20.0, "topic": "puzzle"}
     assert "repair failed" in result.errors[0] and "status=503" in result.errors[0] and "reply has no needs_live_data" in result.errors[0]
 
@@ -766,3 +766,96 @@ def test_the_rules_only_router_sets_the_age_and_the_under_3_flag_for_a_decimal(t
 
 def test_a_number_glued_to_a_word_and_a_dot_is_not_an_age():
     assert _age("a toy for the x3.5 year old") is None        # the 5 after the dot is not a number of its own
+
+
+# ---- a failed model call is recorded in the contract format of #91 (rule 7 of agent_state.md; #83) -------------------
+import types  # noqa: E402
+from pathlib import Path  # noqa: E402
+
+import jsonschema  # noqa: E402
+from referencing import Registry, Resource  # noqa: E402
+
+from voice_aisle_agent.agent.llm import StructuredOutputError  # noqa: E402,F811
+
+_CONTRACTS = {p.name: json.loads(p.read_text(encoding="utf-8")) for p in (Path(__file__).resolve().parents[2] / "docs" / "contracts").glob("*.schema.json")}
+_REGISTRY = Registry().with_resources([(s["$id"], Resource.from_contents(s)) for s in _CONTRACTS.values()])
+TRACE_VALIDATOR = jsonschema.Draft202012Validator({"$ref": _CONTRACTS["trace.schema.json"]["$id"]}, registry=_REGISTRY)
+CALL_VALIDATOR = jsonschema.Draft202012Validator(
+    {"$ref": _CONTRACTS["trace.schema.json"]["$id"] + "#/properties/steps/items/properties/llm_calls/items"}, registry=_REGISTRY)
+ROUTER_PROMPT = {"file": "prompts/router.md", "version": "0.5"}
+
+
+class NamedModel(FakeModel):
+    """A fake model that names its provider and the model it was asked for, as the real LLM classes do."""
+    provider = "fake"
+    settings = types.SimpleNamespace(model="fake-model-1", deadline_s=0)
+
+
+def with_usage(error, usage):
+    error.usage = usage
+    return error
+
+
+RECORDED = {
+    "a 503": (LLMCallError("503 unavailable", status=503, attempts=4), "LLMCallError", 503, None, 4, False),
+    "a 429": (LLMCallError("429 rate limit", status=429, attempts=2), "LLMCallError", 429, None, 2, False),
+    "a deadline": (LLMCallError("the 45s deadline passed", status=None, attempts=2, last_status=503), "LLMCallError", None, 503, 2, False),
+    "a timeout": (TimeoutError("timed out"), "TimeoutError", None, None, 1, False),
+    "bad JSON": (StructuredOutputError("not valid JSON after one repair attempt"), "StructuredOutputError", None, None, 2, False),
+    "bad JSON with usage": (with_usage(StructuredOutputError("not valid JSON"), Usage(120, 30, 0)), "StructuredOutputError", None, None, 2, True),
+    "a generic exception": (RuntimeError("boom"), "RuntimeError", None, None, 1, False),
+}
+
+
+def route_with(model, text="a gift for my 18 month old under $20", **extra):
+    state = {"user_text": text, "memory_constraints": {}, "messages": [], "turn_index": 1, **extra}
+    return router(state, Dependencies(rag_search=None, web_search=None, llm=model))
+
+
+@pytest.mark.parametrize("name", RECORDED)
+def test_a_failed_first_call_is_recorded_in_the_contract_format_with_the_prompt(name):
+    error, error_type, http, last_http, attempts, has_usage = RECORDED[name]
+    result = route_with(NamedModel(error))
+    assert result.updates["constraints"] == {"max_price": 20.0, "child_age_years": 1.5} and result.errors[0].startswith("router: model failed:")      # the rules, as before
+    assert result.prompt == ROUTER_PROMPT and len(result.llm_calls) == 1
+    call = result.llm_calls[0]
+    CALL_VALIDATOR.validate(call)
+    assert call["outcome"] == "error" and call["error_type"] == error_type and call["http_status"] == http and call["last_http_status"] == last_http
+    assert call["provider"] == "fake" and call["model_id"] == "fake-model-1" and call["attempts"] == attempts      # the REQUESTED model
+    assert isinstance(call["latency_ms"], int) and call["latency_ms"] >= 0 and "finish_reason" not in call
+    assert all((k in call) == has_usage for k in ("input_tokens", "output_tokens", "thinking_tokens"))
+    assert not has_usage or (call["input_tokens"], call["output_tokens"], call["thinking_tokens"]) == (120, 30, 0)
+
+
+def test_a_failed_repair_call_gives_the_ok_call_and_then_the_failed_repair_call():
+    result = route_with(NamedModel(NO_LIVE_FLAG, LLMCallError("503 unavailable", status=503, attempts=1)), "a puzzle under $20")
+    assert [c["outcome"] for c in result.llm_calls] == ["ok", "error"] and result.prompt == ROUTER_PROMPT
+    CALL_VALIDATOR.validate(result.llm_calls[1])
+    assert result.llm_calls[1]["http_status"] == 503 and result.llm_calls[1]["model_id"] == "fake-model-1" and "finish_reason" not in result.llm_calls[1]
+    assert "repair failed" in result.errors[0]
+
+
+def test_a_model_factory_that_fails_makes_no_call_record_and_no_prompt_because_no_call_was_made():
+    def factory(role):
+        raise RuntimeError("no key for role router")
+    result = route_with(factory)
+    assert result.llm_calls == [] and result.prompt is None
+    assert len(result.errors) == 1 and result.errors[0].startswith("router: model failed: RuntimeError") and result.errors[0].endswith("used rules")
+    assert result.updates["constraints"] == {"max_price": 20.0, "child_age_years": 1.5}
+
+
+def test_through_the_graph_a_failing_router_model_gives_a_valid_trace_and_the_answer_path_still_works():
+    deps = Dependencies(rag_search=FakeRagSearch(), web_search=FakeWebSearch(),
+                        llm=lambda role: NamedModel(LLMCallError("503 unavailable", status=503, attempts=3)) if role == "router" else None)
+    trace = Conversation(deps).ask("a science kit for my nine year old under thirty dollars")
+    TRACE_VALIDATOR.validate(trace)
+    step = next(s for s in trace["steps"] if s["node"] == "router")
+    assert step["prompt"] == ROUTER_PROMPT and [c["outcome"] for c in step["llm_calls"]] == ["error"] and step["llm_calls"][0]["http_status"] == 503
+    assert trace["answer"]["comparison_table"] and trace["answer"]["safety"]["blocked"] is False
+    assert any(e.startswith("router: model failed:") for e in trace["errors"])
+
+
+def test_a_model_factory_that_returns_no_model_makes_no_call_record_and_no_prompt():
+    result = route_with(lambda role: None)
+    assert result.llm_calls == [] and result.prompt is None
+    assert len(result.errors) == 1 and result.errors[0].startswith("router: model failed:") and "no model" in result.errors[0] and result.errors[0].endswith("used rules")

@@ -11,13 +11,14 @@ import copy
 import json
 import math
 import re
+import time
 from dataclasses import replace
 from functools import lru_cache
 from pathlib import Path
 
 import yaml
 
-from voice_aisle_agent.agent.llm import LLMCallError
+from voice_aisle_agent.agent.llm import LLMCallError, failed_call
 from voice_aisle_agent.agent.prompts import load_prompt
 from voice_aisle_agent.agent.runtime import StepResult
 
@@ -397,11 +398,17 @@ def _ask_model(state: dict, deps):
     messages = _messages(state, prompt.system)
     try:
         model = deps.llm("router")
+    except Exception as exc:                  # no model for this role (missing key, bad settings): no call was made, so no call record and no prompt
+        return None, [], None, [f"router: model failed: {_short(exc)}; used rules"]
+    if model is None:
+        return None, [], None, ["router: model failed: no model is configured for the router; used rules"]
+    trace_prompt = {"file": prompt.file, "version": prompt.version}
+    started = time.perf_counter()
+    try:
         reply = model.generate(messages, response_schema=SCHEMA)
         call = reply.to_trace()
-    except Exception as exc:                  # timeout, rate limit, provider error: no call is recorded
-        return None, [], None, [f"router: model failed: {_short(exc)}; used rules"]
-    trace_prompt = {"file": prompt.file, "version": prompt.version}
+    except Exception as exc:                  # timeout, rate limit, deadline, provider error, unusable JSON: the failed call is recorded (#91 format)
+        return None, [failed_call(model, exc, started)], trace_prompt, [f"router: model failed: {_short(exc)}; used rules"]
     parsed, not_json = _parse(reply)
     if not_json:
         return None, [call], trace_prompt, [f"router: model failed: {not_json}; used rules"]
@@ -413,11 +420,12 @@ def _ask_model(state: dict, deps):
         return None, [call], trace_prompt, [f"router: model failed: {problem}; the deadline was used up, no repair; used rules"]
     repair_messages = [*messages, {"role": "assistant", "content": (reply.text or "")[:2000]},
                        {"role": "user", "content": REPAIR_REQUEST.format(problem=problem)}]
+    started = time.perf_counter()
     try:
         second = repair_model.generate(repair_messages, response_schema=SCHEMA)
         second_call = second.to_trace()
-    except Exception as exc:
-        return None, [call], trace_prompt, [f"router: model failed: {problem}; repair failed: {_short(exc)}; used rules"]
+    except Exception as exc:                  # the first call is recorded as it was (ok); the failed repair call is recorded too
+        return None, [call, failed_call(repair_model, exc, started)], trace_prompt, [f"router: model failed: {problem}; repair failed: {_short(exc)}; used rules"]
     calls = [call, second_call]
     parsed, not_json = _parse(second)
     second_problem = not_json or _problem(parsed)

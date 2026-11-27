@@ -56,9 +56,9 @@ def run_router(text, llm=None, memory=None, messages=None, turn_index=0):
 
 
 # ---- A: model errors in the router ---------------------------------------------------------------
-def test_item_a_a_model_that_raises_falls_back_to_the_rules_and_records_neither_call_nor_prompt():
+def test_item_a_a_model_that_raises_falls_back_to_the_rules_and_records_the_failed_call_and_the_prompt():
     result = run_router("a puzzle under $20", llm=ScriptedModel(TimeoutError("provider timed out")))
-    assert result.llm_calls == [] and result.prompt is None
+    assert [c["outcome"] for c in result.llm_calls] == ["error"] and result.prompt == {"file": "prompts/router.md", "version": "0.5"}
     assert len(result.errors) == 1 and result.errors[0].startswith("router: model failed: ") and result.errors[0].endswith("; used rules")
     assert "TimeoutError" in result.errors[0]
     assert result.output["constraints"] == {"max_price": 20.0, "topic": "puzzle"}
