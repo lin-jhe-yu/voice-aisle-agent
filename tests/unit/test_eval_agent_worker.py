@@ -9,13 +9,17 @@ from pathlib import Path
 
 import pytest
 
-from eval.agent_worker import EvidenceAgent, EvidenceError, FixtureAgent, _agent_response, serve
+from eval.agent_worker import EvidenceAgent, EvidenceError, _agent_response, serve
 from voice_aisle_agent.agent.deps import Dependencies
 from voice_aisle_agent.agent.fakes import FakeRagSearch, FakeWebSearch
 
 
-def test_fixture_conversation_reset_and_inherited_evidence():
-    agent = FixtureAgent()
+@pytest.fixture
+def agent():
+    return EvidenceAgent(Dependencies(rag_search=FakeRagSearch(), web_search=FakeWebSearch()))
+
+
+def test_fixture_conversation_reset_and_inherited_evidence(agent):
     first = agent.turn("Is a science kit under $30 for a 9-year-old in stock today?")
     rag, web = first["tools_called"]
     assert [rag["name"], web["name"]] == ["rag.search", "web.search"]
@@ -47,30 +51,54 @@ def test_fixture_conversation_reset_and_inherited_evidence():
     assert after["tools_called"] == after["retrievals"] == []
 
 
-def test_evidence_failure_does_not_commit_rejected_turn_constraints(monkeypatch):
+def test_rejected_evidence_keeps_user_turn_constraints_and_index(agent, monkeypatch):
     from eval import agent_worker
 
-    agent = FixtureAgent()
-    agent.turn("Is a science kit under $30 for a 9-year-old in stock today?")
-    first = agent.conversation
-    compiled_graph = first.graph
+    agent.turn("Find me a science kit.")
+    conversation = agent.conversation
+    compiled_graph = conversation.graph
+    change = "I need a science kit under $30 for a 9-year-old."
 
     def reject(trace, batches):
+        assert trace["turn_index"] == 1
+        assert trace["answer"]["text"]
         raise EvidenceError("Unable to pair a fixture reply")
 
     with monkeypatch.context() as fault:
         fault.setattr(agent_worker, "_agent_response", reject)
         with pytest.raises(EvidenceError):
-            agent.turn("Change my budget to $10.")
+            agent.turn(change)
+
+    assert conversation.messages[-2] == {"role": "user", "content": change}
+    assert conversation.messages[-1] == {"role": "assistant", "content": "[No answer delivered: evidence error.]"}
+    assert conversation.memory_turn == 1
+    assert conversation.turn_index == 2
 
     followup = agent.turn("Which of those is the cheapest?")
-    first_call = followup["tools_called"][0]
-    assert first_call["args"]["filters"]["max_price"] == 30
-    assert agent.conversation.conversation_id == first.conversation_id
-    assert agent.conversation.turn_index == 2
-    assert len(agent.conversation.messages) == 4
+    assert followup["tools_called"][0]["args"]["filters"] == {"max_price": 30, "child_age_years": 9}
+    assert conversation.turn_index == 3
+    assert len(conversation.messages) == 6
+
     agent.reset()
     assert agent.conversation.graph is compiled_graph
+    assert agent.conversation.conversation_id != conversation.conversation_id
+    assert agent.conversation.turn_index == 0
+    assert agent.conversation.messages == [] and agent.conversation.memory_constraints == {}
+
+
+@pytest.mark.parametrize("invalid", [None, {}, {"results": None}, {"results": {}}])
+def test_malformed_rag_reply_reaches_graph_validation_unchanged(invalid):
+    from voice_aisle_agent.agent.runtime import timed_tool_call
+
+    def rag(request):
+        return invalid
+
+    shopper = EvidenceAgent(Dependencies(rag_search=rag, web_search=FakeWebSearch()))
+    _, direct = timed_tool_call("rag.search", rag, {}, "doc_id")
+    _, wrapped = timed_tool_call("rag.search", shopper._capture_rag, {}, "doc_id")
+    assert wrapped["status"] == direct["status"] == "error"
+    assert wrapped["error"] == direct["error"]
+    assert shopper._batches == [None]
 
 
 def test_injected_tools_capture_the_original_reply_and_isolate_a_new_blocked_scenario():
@@ -131,7 +159,8 @@ def test_multiple_calls_keep_actual_first_observation_and_record_errors():
     assert [item["source"] for item in response["retrievals"]] == ["a", "b"]
     assert json.loads(response["retrievals"][0]["chunk"])["title"] == "first"
     assert response["retrievals"][0]["score"] == 0.75
-    assert response["tools_called"][1]["result"]["error"] == "fixture timeout"
+    assert response["tools_called"][1]["result"]["error"] == "tool_error"
+    assert "fixture timeout" not in json.dumps(response)
 
 
 def test_duplicate_rows_use_first_valid_product_in_the_same_call():
@@ -189,11 +218,31 @@ def test_worker_protocol_returns_one_reply_per_request_and_stops_on_close():
     assert turn["response"]["text"]
     assert turn["response"]["tools_called"] == turn["response"]["retrievals"] == []
 
+
+@pytest.mark.parametrize("tool", ["rag.search", "web.search"])
+def test_tool_exception_details_stay_out_of_agent_response_and_worker_log(tool, capsys):
+    def fail(request):
+        raise RuntimeError("mock provider confidential detail")
+
+    shopper = EvidenceAgent(Dependencies(
+        rag_search=fail if tool == "rag.search" else FakeRagSearch(),
+        web_search=fail if tool == "web.search" else FakeWebSearch(),
+    ))
+    response = shopper.turn("Is a science kit under $30 for a 9-year-old in stock today?")
+    failed, = [call for call in response["tools_called"] if call["name"] == tool]
+    assert failed["result"]["status"] == "error" and failed["result"]["error"] == "tool_error"
+    diagnostics = capsys.readouterr().err
+    assert "mock provider confidential detail" not in json.dumps(response) + diagnostics
+    record, = [json.loads(line) for line in diagnostics.splitlines() if json.loads(line)["tool"] == tool]
+    assert record["error"] == "tool_error"
+    assert record["arguments"] == failed["args"] and record["result_ids"] == []
+
+
 def test_turn_error_reports_sanitized_diagnostic(monkeypatch, capfd):
     def fail(self, message):
         raise RuntimeError("private exception detail")
 
-    monkeypatch.setattr(FixtureAgent, "turn", fail)
+    monkeypatch.setattr(EvidenceAgent, "turn", fail)
     output = StringIO()
     serve(StringIO('{"op":"turn","message":"private shopper message"}\n{"op":"close"}\n'), output)
     error, closed = map(json.loads, output.getvalue().splitlines())
