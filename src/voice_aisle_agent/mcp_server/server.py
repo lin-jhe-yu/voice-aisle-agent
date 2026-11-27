@@ -55,14 +55,13 @@ def fixture_backends() -> dict[str, Backend]:
 
 
 def real_backends() -> dict[str, Backend]:
-    """rag.search on the real index (B1). web.search stays on fixtures until B2 lands."""
+    """rag.search on the real index (B1) and web.search on the search API (B2)."""
     from .tools.rag_search import RagSearch
+    from .tools.web_search import WebSearch
 
-    backends = fixture_backends()
     rag = RagSearch()
-    backends["rag.search"] = Backend(rag.source, rag)
-    logger.warning("web.search has no real backend yet (issue B2); serving fixtures")
-    return backends
+    web = WebSearch()
+    return {"rag.search": Backend(rag.source, rag), "web.search": Backend(web.source, web)}
 
 
 BACKEND_FACTORIES: dict[str, Callable[[], dict[str, Backend]]] = {
