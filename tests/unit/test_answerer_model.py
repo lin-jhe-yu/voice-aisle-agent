@@ -101,7 +101,7 @@ def test_a_good_reply_puts_each_highlight_on_its_products_line_and_keeps_every_c
 def test_a_good_reply_is_one_llm_call_with_the_prompt_recorded():
     result = run(Model(good(("m-1", "Sturdy wooden blocks."))), A, B)
     assert len(result.llm_calls) == 1 and result.llm_calls[0]["provider"] == "fake" and result.llm_calls[0]["input_tokens"] == 300
-    assert result.prompt == {"file": "prompts/answerer_critic.md", "version": "0.3"}
+    assert result.prompt == {"file": "prompts/answerer_critic.md", "version": "0.4"}
 
 
 def test_the_model_is_asked_for_the_answerer_role_with_the_schema_and_gets_the_history_and_the_products():
@@ -213,7 +213,7 @@ def test_fallback_an_unusable_reply_gives_the_template_and_records_the_call_that
     summary = [e for e in result.errors if not e.startswith("answerer_note:")]          # the notes about single items come after it
     assert len(summary) == 1 and summary[0].startswith("answerer: model reply unusable") and summary[0].endswith("used the template")
     assert result.errors[0] == summary[0]
-    assert len(result.llm_calls) == 1 and result.prompt == {"file": "prompts/answerer_critic.md", "version": "0.3"}   # a reply came back
+    assert len(result.llm_calls) == 1 and result.prompt == {"file": "prompts/answerer_critic.md", "version": "0.4"}   # a reply came back
 
 
 def test_one_bad_item_among_good_ones_is_dropped_and_the_good_ones_stay():
@@ -318,7 +318,7 @@ def prompt_examples():
 
 def test_the_prompt_loads_with_its_version_and_has_the_key_rules():
     prompt = load_prompt("answerer_critic")
-    assert prompt.file == "prompts/answerer_critic.md" and prompt.version == "0.3"
+    assert prompt.file == "prompts/answerer_critic.md" and prompt.version == "0.4"
     system = prompt.system
     for rule in ("ONE JSON object", "spoken_summary", "items", "doc_id", "highlight", "at most 40 words", "Use only the products you are given",
                  "Never add a product", "Never write a price", "stock, delivery, or availability", "Never write a safety claim", "Never name another product",
@@ -329,7 +329,7 @@ def test_the_prompt_loads_with_its_version_and_has_the_key_rules():
 
 def test_the_readme_has_one_row_for_the_prompt_mapped_to_the_answerer_node():
     rows = [l for l in PROMPTS_README.read_text(encoding="utf-8").splitlines() if l.startswith("| `answerer_critic.md`")]
-    assert len(rows) == 1 and "0.3" in rows[0] and "answerer node" in rows[0] and "B6" in rows[0]
+    assert len(rows) == 1 and "0.4" in rows[0] and "answerer node" in rows[0] and "B6" in rows[0]
 
 
 def test_the_prompt_has_two_or_three_examples():
@@ -384,11 +384,10 @@ def line(result, title):
     return line_of(result.updates["draft_answer"], title)
 
 
-def test_a_claim_about_the_wrong_product_is_dropped_and_the_right_product_keeps_its_claim():
+def test_a_safety_claim_is_dropped_on_every_product_even_when_its_own_text_makes_it():
     result = run(Model(good(("t-1", "Wooden blocks with non-toxic paint."), ("t-2", "A non-toxic box of blocks."))), NONTOXIC, PLAIN)
-    assert "non-toxic" in line(result, "Maple Blocks Set") and "non-toxic" not in line(result, "Pine Blocks Box").lower()
-    assert len(drops(result)) == 1 and "t-2" in drops(result)[0]
-    assert line(result, "Pine Blocks Box") == line_of(template(NONTOXIC, PLAIN), "Pine Blocks Box")      # the neutral line is the template line
+    assert "non-toxic" not in result.updates["draft_answer"]["text"].lower() and len(drops(result)) == 2      # the model states no safety claim at all
+    assert result.updates["draft_answer"] == template(NONTOXIC, PLAIN)
 
 
 def test_a_claim_the_product_text_does_not_make_is_dropped_even_for_the_only_product():
@@ -492,13 +491,13 @@ def graph_conversation(model, products):
     return Conversation(deps)
 
 
-def test_through_the_graph_a_dropped_wrong_product_claim_never_reaches_the_user():
+def test_through_the_graph_a_dropped_safety_claim_never_reaches_the_user():
     products = [{**toy("g-1", "Maple Blocks Toy", features="Wooden blocks toy. Non-toxic paint."), "sub_category": "Building Toys"},
                 {**toy("g-2", "Pine Toy Box", features="A toy box for blocks."), "sub_category": "Building Toys"}]
     model = Model(good(("g-1", "Wooden blocks with non-toxic paint."), ("g-2", "A non-toxic toy box.")))
     trace = graph_conversation(model, products).ask("a blocks toy for my 5 year old")
     text = trace["answer"]["text"]
-    assert text.lower().count("non-toxic") == 1 and trace["answer"]["safety"]["flags"].count("ungrounded_after_revision") == 0
+    assert text.lower().count("non-toxic") == 0 and trace["answer"]["safety"]["flags"].count("ungrounded_after_revision") == 0
     answerer_step = next(s for s in trace["steps"] if s["node"] == "answerer")
     assert len(answerer_step["llm_calls"]) == 1 and answerer_step["prompt"]["file"] == "prompts/answerer_critic.md"
     assert any("dropped a highlight" in e for e in trace["errors"])
@@ -569,11 +568,10 @@ def test_a_spoken_summary_without_a_suitability_statement_is_kept():
     assert spoken_of("I found one set of blocks. The details are on screen.", OLD).startswith("I found one set of blocks.")
 
 
-def test_a_claim_the_product_text_supports_still_goes_through_the_claim_check():
-    kept = run(Model(good(("t-1", "Wooden blocks with non-toxic paint."))), NONTOXIC)
-    assert "non-toxic paint" in line(kept, "Maple Blocks Set")
-    dropped = run(Model(good(("t-2", "Wooden blocks with non-toxic paint."))), PLAIN)
-    assert dropped.updates["draft_answer"] == template(PLAIN)
+def test_a_claim_the_product_text_supports_is_dropped_too_the_model_states_no_safety_claim():
+    for product in (NONTOXIC, PLAIN):
+        dropped = run(Model(good((product["doc_id"], "Wooden blocks with non-toxic paint."))), product)
+        assert dropped.updates["draft_answer"] == template(product)
 
 
 # c. a short product name or a brand phrase of another retrieved product is enough to drop a highlight
@@ -804,8 +802,8 @@ def test_a_highlight_with_a_plural_quantifier_is_dropped_for_its_one_product(hig
     assert any("p-1" in n and "dropped a highlight" in n for n in notes_of(result))
 
 
-def test_a_plural_free_claim_the_text_supports_is_kept():
-    assert "Wooden blocks with non-toxic paint." in line(run(Model(good(("p-1", "Wooden blocks with non-toxic paint."))), SUPPORTED, P2, P3), "Maple Blocks Set")
+def test_a_plural_free_claim_the_text_supports_is_dropped_too():
+    assert "non-toxic" not in run(Model(good(("p-1", "Wooden blocks with non-toxic paint."))), SUPPORTED, P2, P3).updates["draft_answer"]["text"]
 
 
 def test_the_critic_has_no_issue_with_the_answer_after_the_plural_highlight_was_dropped():
@@ -1080,3 +1078,60 @@ def test_a_claim_word_in_the_title_never_reaches_the_spoken_cheapest_sentence():
     claimed = toy("c-12", "BPA-free Maple Blocks Set", price=5.0, features="BPA-free wooden blocks.")
     spoken = asked(CA, claimed).updates["draft_answer"]["spoken_summary"]
     assert "BPA" not in spoken and spoken.endswith("is the cheapest at $5.00. Details are on screen.")
+
+
+# i. phrase lists: shipping and safety PHRASES are dropped, ordinary toy words stay (review of #98, lines 65, 40, 278, 269)
+PIRATE = toy("p-1", "Harbor Pirate Playset", features="A pirate playset with two ships and six figures. A delivery truck with a working lift. A pretend bake sale set.", price=30.0)
+FLAME = toy("f-1", "Flame Racer Toy Car", features="A red toy car with flame decals.", price=9.99)
+
+
+@pytest.mark.parametrize("highlight", ["A pirate playset with two ships and six figures.", "A delivery truck with a working lift.", "A pretend bake sale set.",
+                                       "Players take turns to deal the cards.", "A shipping container that opens on one side."])
+def test_ordinary_toy_words_are_kept_in_a_highlight(highlight):
+    product = toy("p-2", "Harbor Play Set", features=f"{highlight} Wooden pieces.", price=30.0)
+    result = run(Model(good(("p-2", highlight))), product, PLAIN)
+    assert highlight in line(result, "Harbor Play Set") and drops(result) == []
+
+
+@pytest.mark.parametrize("highlight", ["Free shipping on this one.", "It ships free.", "It ships in two days.", "Ships tomorrow.", "Free delivery over a minimum.", "Two-day delivery.",
+                                       "Fast delivery.", "Delivered to your door.", "Now on sale.", "20% off today.", "Comes with a discount.", "A limited time offer.",
+                                       "A great deal today.", "Special promotion this week.", "Pre-order now."])
+def test_a_shipping_or_promotion_phrase_is_still_dropped(highlight):
+    assert run(Model(good(("t-1", highlight))), NONTOXIC, PLAIN).updates["draft_answer"] == template(NONTOXIC, PLAIN)
+
+
+def test_a_toy_word_in_the_spoken_summary_is_kept_but_a_shipping_phrase_is_not():
+    model_words = "I found two options. My top pick is the Flame Racer Toy Car. Details are on screen."
+    assert spoken_of(model_words, FLAME, PLAIN) == model_words                    # the model's own words are used, not the template's
+    assert spoken_of("The Flame Racer Toy Car ships free. Details are on screen.", FLAME, PLAIN) == template(FLAME, PLAIN)["spoken_summary"]
+
+
+@pytest.mark.parametrize("highlight", ["A wooden rattle made without BPA or lead, free of small parts and choking hazards.", "Made without BPA.", "Non-toxic paint.",
+                                       "Free of small parts.", "A choking hazard warning applies.", "Flame retardant fabric.", "Lead free paint.", "Safe for toddlers.",
+                                       "Phthalate free plastic."])
+def test_a_safety_phrase_in_a_highlight_is_dropped_even_when_the_product_text_has_it(highlight):
+    rattle = toy("r-1", "Wooden Rattle", features=f"A wooden rattle. {highlight}", price=8.0)
+    result = run(Model(good(("r-1", highlight))), rattle, PLAIN)
+    assert result.updates["draft_answer"] == template(rattle, PLAIN) and len(drops(result)) == 1
+
+
+def test_a_safety_phrase_in_the_spoken_summary_is_still_replaced():
+    assert spoken_of("The Maple Blocks Set has non-toxic paint.", A, B) == template(A, B)["spoken_summary"]
+    assert spoken_of("The Maple Blocks Set is free of small parts.", A, B) == template(A, B)["spoken_summary"]
+
+
+@pytest.mark.parametrize("highlight", ["Not in stock right now.", "Out of stock at the shop.", "Currently unavailable.", "Not available at the moment."])
+def test_a_correct_out_of_stock_statement_is_kept_when_the_live_result_says_out_of_stock(highlight):
+    result = run(Model(good(("t-1", highlight))), NONTOXIC, PLAIN, **live_state("out_of_stock"))
+    assert highlight in line(result, "Maple Blocks Set") and drops(result) == []
+
+
+@pytest.mark.parametrize("availability", ["in_stock", "unknown", None])
+def test_a_not_in_stock_statement_is_dropped_when_the_live_result_is_not_out_of_stock(availability):
+    result = run(Model(good(("t-1", "Not in stock right now."))), NONTOXIC, PLAIN, **live_state(availability))
+    assert result.updates["draft_answer"] == template(NONTOXIC, PLAIN, **live_state(availability))
+
+
+def test_an_in_stock_statement_is_still_dropped_when_the_live_result_says_out_of_stock():
+    for highlight in ("In stock now.", "Available today."):
+        assert "stock" not in run(Model(good(("t-1", highlight))), NONTOXIC, PLAIN, **live_state("out_of_stock")).updates["draft_answer"]["text"].split("Maple Blocks Set:")[1].split("\n")[0]

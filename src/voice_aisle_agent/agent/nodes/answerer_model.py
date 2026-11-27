@@ -37,7 +37,13 @@ SCHEMA = {
     },
 }
 
-SAFETY_WORDS = re.compile(r"\b(?:safe|safety|choking|hazards?|small\s+parts?|toxic|bpa|phthalates?|hypoallergenic|flame)\b", re.IGNORECASE)
+# Safety PHRASES, not bare words: "Flame Racer" and "Safe Cracker" are toys, "flame retardant" and "safe for" are claims. The model states no
+# safety claim at all, in a highlight or in the spoken summary; the cautions come from the code (age and small-parts rules).
+SAFETY_WORDS = re.compile(
+    r"\b(?:(?:child|kid|baby|toddler|infant)[- ]safe|safe\s+(?:for|to|and|when|around|with|enough)|(?:is|are|very|really|totally|perfectly|completely|a|an)\s+safe\b(?![- ]?crack)|safety[- ](?:tested|certified|approved|rated|standards?)"
+    r"|(?:tested|certified|approved)\s+(?:as\s+)?safe|non-?\s?toxic|toxin[- ]free|free\s+(?:of|from)\s+(?:toxins?|lead|bpa|phthalates?|small\s+parts?)"
+    r"|(?:lead|bpa|phthalates?|latex|pvc)[- ]free|(?:no|without)\s+(?:lead|bpa|phthalates?|small\s+parts?)|bpa|phthalates?|hypoallergenic"
+    r"|choking(?:\s+hazards?)?|(?:safety|health)\s+hazards?|small\s+parts?|flame[- ](?:retardant|resistant|proof))\b", re.IGNORECASE)
 AUDIENCE = r"(?:babies|baby|infants?|newborns?|toddlers?|preschoolers?|child|children|kids?|boys?|girls?|your|their|anyone|everyone|all\s+ages|ages?|little\s+ones|young|\d)"
 # A suitability or audience statement: who the toy is safe or good for, who plays with it, or a child's age. The age and every caution come
 # from the code, never from the model's words.
@@ -61,8 +67,15 @@ SPELLED_DOLLARS = re.compile(rf"\b(?:{NUMBER_WORDS})\b[\w\s-]{{0,30}}?\b(?:dolla
 LINK = re.compile(r"https?://|\bwww\.|\b[\w-]+\.(?:com|org|net|io|co|shop|store)\b", re.IGNORECASE)
 NEGATIVE_STOCK = re.compile(r"\b(?:out of stock|sold out|unavailable|not available|not in stock|back ?ordered)\b", re.IGNORECASE)
 POSITIVE_STOCK = re.compile(r"\b(?:in[- ]stock|available)\b", re.IGNORECASE)
-# Nothing in the data or in a live result supports these, even when the availability is known: never allowed.
-SHIPPING_WORDS = re.compile(r"\b(?:ships?|shipped|shipping|deliver(?:y|ies|s|ed)?|pre-?order|sales?|discount(?:s|ed)?|deals?|promo(?:tion|s)?|coupons?)\b", re.IGNORECASE)
+# Nothing in the data or in a live result supports these, even when the availability is known: never allowed. They are PHRASES about buying
+# ("free shipping", "ships free", "on sale"); a toy word such as a pirate ship, a delivery truck, a bake sale set or a deal of cards is fine.
+_SPEED = r"(?:fast|quick|express|rush|standard|same[- ]day|next[- ]day|(?:one|two|three|four|five|\d+)[- ]day)"
+SHIPPING_WORDS = re.compile(
+    rf"\b(?:free\s+(?:shipping|delivery)|{_SPEED}\s+(?:shipping|delivery)|shipping\s+(?:is\s+)?(?:included|cost|costs|fees?|available|calculated|options?|rates?)"
+    r"|(?:ships?|shipped)\s+(?:free|for\s+free|in|within|today|tomorrow|fast|soon|next|from|to|directly)"
+    r"|deliver(?:ed|s)?\s+(?:to|by|in|within|today|tomorrow|free|straight|right)|deliver(?:y|ies)\s+(?:in|within|by|times?|dates?|fees?|options?|available)"
+    r"|pre-?orders?|on\s+sale|for\s+sale|sale\s+(?:price|ends?|today|now)|\d+\s*%\s*off|discount(?:s|ed)?|limited[- ]time|special\s+(?:offer|promotion|deal)"
+    r"|promo(?:tion|tional)?\s+(?:code|price|offer|this)|promo\s+code|coupons?|(?:a\s+)?(?:great|good|hot|best|big)\s+deals?)\b", re.IGNORECASE)
 STOCK_WORDS = re.compile(rf"{NEGATIVE_STOCK.pattern}|{POSITIVE_STOCK.pattern}|{SHIPPING_WORDS.pattern}|\bavailability\b", re.IGNORECASE)
 SENTENCE_BREAK = re.compile(r"(?<=[.!?])\s+(?=[A-Z0-9\"'])")
 
@@ -261,12 +274,15 @@ def highlight_problem(state: dict, row: dict, highlight: str, rows: list, produc
         return "it has a price the table does not show"
     if SHIPPING_WORDS.search(highlight):
         return "it has shipping, delivery or promotion wording"
+    if SAFETY_WORDS.search(highlight):
+        return "it makes a safety claim (the cautions come from the age and small-parts rules, not from the model)"
     if STOCK_WORDS.search(highlight):
         availability = _live_availability(state, row)
-        negative, positive = bool(NEGATIVE_STOCK.search(highlight)), bool(POSITIVE_STOCK.search(highlight))
+        negative = bool(NEGATIVE_STOCK.search(highlight))
+        positive = bool(POSITIVE_STOCK.search(NEGATIVE_STOCK.sub(" ", highlight)))      # "not in stock" is a negative statement only
         if availability is None:
             return "it has a stock word and no live result says so"
-        if (negative and availability != "out_of_stock") or (positive and not negative and availability == "out_of_stock") or (positive and negative):
+        if (negative and availability != "out_of_stock") or (positive and availability == "out_of_stock") or (positive and negative):
             return "its stock word contradicts the live result"
     unknown_number = number_problem(highlight, product, row)
     if unknown_number:
