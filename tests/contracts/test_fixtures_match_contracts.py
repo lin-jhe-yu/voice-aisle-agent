@@ -422,10 +422,10 @@ def test_tool_call_records_are_consistent(trace):
                 assert isinstance(call["request_id"], str) and call["request_id"], "both tools answer with a request_id"
 
 
-def test_rule_7_says_the_producers_of_failed_call_records_follow_in_77():
+def test_rule_7_says_both_model_roles_record_a_failed_call():
     text = (CONTRACTS / "agent_state.md").read_text(encoding="utf-8")
     rule = next(line for line in text.splitlines() if line.startswith("7. **Every model call is recorded.**"))
-    assert "#77" in rule and "router records none yet" in rule
+    assert "both model roles record one" in rule and "router records none yet" not in rule
 
 
 def test_the_rule_7_text_mentions_the_failed_call_record():
