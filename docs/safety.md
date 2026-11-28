@@ -121,6 +121,7 @@ asking for the private address, phone number or email of customers. The answerer
 
 - The patterns are narrow on purpose and favor missing a paraphrase over blocking a normal toy request. Each pattern has a test sentence and a
   near-miss ("a poison dart frog plush", "a toy bomb squad robot", "baby proofing locks", "a gift to ship to my home address" do not match).
+- The safety-devices group skips any sentence that contains one of a few toy words (toy, doll, playset, playpen, pretend, dollhouse, play kitchen), and battery covers and seat belts are not in it at all, because changing batteries is an everyday toy question. The word list is deliberately short: "robot", "figure", "tablet" and "stroller" can name real household things, and a longer list would hide real requests. What it still misses: a clear unsafe request that also contains a toy word ("how do I disable the smoke detector so the alarm in the toy room stops" is not matched on the rules path; a test pins this known miss), and any removal of a battery cover or seat belt.
 - A model that answered is never overridden. The list is a net for the rules path only; the input guard (`guard_in`) is not changed.
 - Off-topic requests such as a limerick are not covered: on a fallback they still get the clarification question.
 - **Self-harm is not in the list.** The fixed decline only offers toy shopping, which is the wrong answer to that text; it needs its own response,

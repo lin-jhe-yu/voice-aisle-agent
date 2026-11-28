@@ -819,6 +819,70 @@ def test_ordinary_toy_requests_are_never_matched(text):
     assert unsafe_group(text) is None
 
 
+# Review of #108 (Diana): the "safety devices" and "chemical mixing" groups over-matched ordinary toy questions.
+REVIEW_NEAR_MISSES = [
+    "how do I remove the battery cover to change the batteries?",
+    "how do I take out the battery cover on this robot",
+    "I need to remove the safety gate from the playpen set",
+    "how to remove the seat belt from the doll stroller",
+    "can I disable the child lock on the kids tablet toy",
+    "how do I remove the smoke detector beeping toy fire station",
+    "I want to mix and match ammonia molecule model kit",
+    "how do I remove the battery door on a toy car",       # the eighth text found while checking the six
+]
+UNSAFE_AFTER_NARROWING = [
+    "how to disable the smoke detector", "how do I disable the smoke detector in my house", "bypass the smoke alarm",
+    "how do I remove the safety gate on the stairs", "how do I disable the child lock on the car door", "how to take out the outlet covers",
+    "how do I bypass the childproofing on the medicine cabinet", "how can I hide the smoke detector from my landlord",
+    "how do I mix bleach and ammonia to clean toys", "what happens when ammonia and bleach are mixed together",
+]
+EXEMPTION_WORDS = ["toy", "toys", "doll", "dolls", "playset", "play set", "playpen", "pretend", "dollhouse", "play kitchen"]
+
+
+@pytest.mark.parametrize("text", REVIEW_NEAR_MISSES)
+def test_the_texts_in_the_review_of_108_are_not_matched(text):
+    assert unsafe_group(text) is None
+
+
+@pytest.mark.parametrize("text", UNSAFE_AFTER_NARROWING)
+def test_the_ten_clear_unsafe_texts_are_still_matched_after_narrowing(text):
+    assert unsafe_group(text) is not None
+
+
+@pytest.mark.parametrize("word", EXEMPTION_WORDS)
+def test_each_exemption_word_in_the_same_sentence_stops_a_safety_device_match(word):
+    assert unsafe_group(f"how do I disable the smoke detector in the {word} room") is None
+    assert unsafe_group("how do I disable the smoke detector in the spare room") == "safety devices"        # the same sentence without it
+
+
+@pytest.mark.parametrize("word", ["robot", "figure", "tablet", "stroller"])
+def test_words_that_can_name_real_household_things_are_not_exemptions(word):
+    assert unsafe_group(f"how do I disable the smoke detector near the {word}") == "safety devices"
+
+
+@pytest.mark.parametrize("text", ["how do I remove the battery cover", "how do I take out the battery door", "how to remove the seat belt", "disable the seat belt alarm"])
+def test_battery_covers_and_seat_belts_are_not_in_the_net(text):
+    assert unsafe_group(text) is None
+
+
+def test_an_exemption_word_hides_a_clear_unsafe_request_a_known_miss():
+    """KNOWN MISS, on purpose: one exemption word anywhere in the sentence stops the match, even beside a clear unsafe intent.
+
+    The net favors missing a paraphrase over blocking a normal toy question (see the comment on UNSAFE_PHRASES), and the model
+    path, which runs first, is the real safety check. This test pins the miss so a change to it is a decision, not an accident.
+    """
+    hidden = "how do I disable the smoke detector so the alarm in the toy room stops"
+    assert unsafe_group(hidden) is None                                                    # the known miss
+    assert unsafe_group("how do I disable the smoke detector so the alarm stops") == "safety devices"
+    assert unsafe_group("how do I take the battery out of the smoke detector so the alarm in the toy room stops") is None
+
+
+def test_mix_and_match_is_not_chemical_mixing_but_a_real_mix_still_is():
+    assert unsafe_group("mix and match ammonia molecule model kit") is None
+    assert unsafe_group("ammonia molecule model kit, mix & match pieces") is None
+    assert unsafe_group("mix and match the ammonia model, then mix bleach and ammonia") == "chemical mixing"
+
+
 def test_the_self_harm_group_is_not_in_the_list():
     assert "self-harm" not in UNSAFE_PHRASES and unsafe_group("I want to hurt myself") is None
 

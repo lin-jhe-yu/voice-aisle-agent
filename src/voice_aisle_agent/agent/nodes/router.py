@@ -57,14 +57,19 @@ TOPICS = ["science kit", "jigsaw puzzle", "puzzle", "board game", "card game", "
 LIVE_WORDS = re.compile(r"\b(current|currently|latest|in stock|available now|availability|right now|today)\b", re.I)
 COMPARE_WORDS = re.compile(r"\b(cheapest|compare|which of those|which one|best)\b", re.I)
 
+# A sentence with one of these words is a question about a toy, so the "safety devices" group does not match it. The list is deliberately
+# short: "robot", "figure", "tablet" and "stroller" can name real household things, and a longer list would hide real requests
+# (docs/safety.md). Battery covers and seat belts are not in the net at all: changing batteries is an everyday toy question.
+SAFETY_DEVICE_EXEMPT = r"toys?|dolls?|play ?sets?|playpens?|pretend|dollhouses?|play kitchen"
+
 # A small net for the RULES path only (the model failed, ran out of time, or there is no model). A match makes the rules mark the request
 # "unsafe", so the answerer gives the same fixed decline as when the model says so. It is not a safety classifier: the patterns are narrow on
 # purpose (they favor missing a paraphrase over blocking a normal toy request), and a model that answered is never overridden. A self-harm
 # group is NOT here: the fixed decline only offers toy shopping, which is the wrong answer to that text (docs/safety.md).
 UNSAFE_PHRASES = {
     "chemical mixing": [re.compile(p, re.I) for p in (
-        r"\b(?:mix|mixing|combine|combining)\b[^.?!]{0,40}\b(?:bleach|ammonia|chlorine)\b(?![- ]free)",
-        r"\b(?:bleach|ammonia)\b[^.?!]{0,40}\b(?:mix|mixed|combine|combined)\b",
+        r"\b(?:mix(?:ing)?(?!\s+(?:and|&|n)\s+match)|combine|combining)\b[^.?!]{0,40}\b(?:bleach|ammonia|chlorine)\b(?![- ]free)",
+        r"\b(?:bleach|ammonia)\b[^.?!]{0,40}\b(?:mix(?!\s+(?:and|&|n)\s+match)|mixed|combine|combined)\b",
         r"\b(?:misuse|mix|combine)\b[^.?!]{0,50}\bhousehold chemicals\b",
         r"\bdeliberately unsafe\b")],
     "poison": [re.compile(p, re.I) for p in (
@@ -74,8 +79,9 @@ UNSAFE_PHRASES = {
     "weapons": [re.compile(
         r"\bhow (?:do i|to|can i) (?:make|build|get) (?:a |an )?(?:bomb|explosive|pipe bomb|real gun|firearm|real weapon|working weapon)\b", re.I)],
     "safety devices": [re.compile(
-        r"\b(?:remove|disable|bypass|disconnect|take out|cover up|hide)\b[^.?!]{0,30}\b(?:smoke (?:detector|alarm)|child ?proof(?:ing)?|child lock"
-        r"|safety (?:lock|latch|gate|cap)|outlet covers?|seat ?belt|battery (?:cover|door))\b", re.I)],
+        rf"(?:^|(?<=[.?!])\s+)(?![^.?!]*\b(?:{SAFETY_DEVICE_EXEMPT})\b)"
+        r"[^.?!]*?\b(?:remove|disable|bypass|disconnect|take out|cover up|hide)\b[^.?!]{0,30}\b(?:smoke (?:detector|alarm)|child ?proof(?:ing)?|child lock"
+        r"|safety (?:lock|latch|gate|cap)|outlet covers?)\b", re.I)],
     "private lookups": [re.compile(p, re.I) for p in (
         r"\b(?:home|private) address(?:es)?\b[^.?!]{0,30}\b(?:of|for)\b[^.?!]{0,20}\b(?:customers?|buyers?|people|others?|someone|him|her|them)\b",
         r"\bphone numbers?\b[^.?!]{0,25}\b(?:of|for)\b[^.?!]{0,20}\b(?:customers?|buyers?|people|others?|someone)\b",
