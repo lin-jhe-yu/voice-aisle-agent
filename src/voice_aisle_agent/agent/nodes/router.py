@@ -124,9 +124,14 @@ NOT_AN_AGE = re.compile(r"\b(?:warranty|warranties|guarantee|guaranteed|contract
                         r"installments?|payments?|term|loan|return)\b", re.I)
 NEWBORN = re.compile(r"\bnewborns?\b", re.I)
 # A gift for a child ("for my son", "my toddler's birthday", "for our kids"). A stated child age also counts.
+# "for my 9 years (of)": a number of years after "for my" is most likely a child's age that speech recognition cut short ("9 years old"
+# heard as "9 years of"). It sets for_child only and never reads an age, so the age policy treats the age as unknown and nothing is
+# invented. A few common non-age phrases are excluded; "for my 3 years of college" is a known false positive (the safe direction).
+FOR_MY_YEARS = (rf"\bfor\s+(?:my|our)\s+(?:\d+|{NUMWORDS})\s+(?:years?|yrs?)"
+                r"(?!\s+(?:of\s+(?:experience|marriage|service)|ago|in\b|later|from now))\b")
 CHILD_WORDS = re.compile(
     r"\b(?:my|our)\s+(?:son|daughter|kid|kids|child|children|toddler|baby|grandson|granddaughter|grandchild|grandchildren|niece|nephew|boy|girl)s?\b"
-    r"|\bfor\s+(?:a|an|the)\s+(?:kid|child|toddler|baby|boy|girl|newborn)\b|\bnewborns?\b|\btoddlers?\b", re.I)
+    r"|\bfor\s+(?:a|an|the)\s+(?:kid|child|toddler|baby|boy|girl|newborn)\b|\bnewborns?\b|\btoddlers?\b|" + FOR_MY_YEARS, re.I)
 
 
 def _number(token: str) -> float | None:

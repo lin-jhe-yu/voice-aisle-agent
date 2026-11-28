@@ -42,6 +42,10 @@ Thresholds (constants at the top of the module): `UNDER_3 = 3`, `COLLECTOR_AGE =
 An *age conflict* means both ages exist and the text age is at least 2 years above the specification age, or the
 specification age is under 1 year while the text says 3 or more.
 
+## A child request with no readable age
+
+A request that is clearly about a child but gives no age the rules can read is treated as a request for a child of unknown age: the router sets `for_child`, the age policy runs, and it adds the unknown-age cautions. Besides "my son", "a kid" and the like, the router now reads "for my 9 years (of)" this way, the form speech recognition gives when it cuts "9 years old" short (issue #77); the number is never read as an age. Two forms still read no age: "my 9 years of age" (no `for_child` either) and "for my kid who is 9" (`for_child` is set, the age is not read). "for my 3 years of college" also sets `for_child`, the safe direction.
+
 ## Small-parts rule
 
 A product has a small-parts warning if its title or features text contains "small parts", "choking hazard",

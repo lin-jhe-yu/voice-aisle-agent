@@ -805,3 +805,84 @@ def test_a_quantity_or_a_warranty_with_and_a_half_is_not_an_age(text):
                                         ("toys for kids under 3", 2.0), ("a toy for my thirty-six months old", 3.0)])
 def test_the_other_age_forms_are_unchanged(text, years):
     assert parse_constraints(text)["child_age_years"] == pytest.approx(years)
+
+
+# ---- "for my N years": a child's age cut short by speech recognition (real-browser check, PR #111; issue #77) --------
+import ast  # noqa: E402
+from pathlib import Path  # noqa: E402
+
+TEST_ROOT = Path(__file__).resolve().parent
+
+
+def _rules_only(text):
+    result, _ = route(text)          # no model: the rules decide
+    return result.output
+
+
+@pytest.mark.parametrize("text", ["for my 9 years of", "for my 9 years", "for my nine years", "for my 3 years",
+                                  "I need science kits for my 9 years of under $30."])
+def test_for_my_n_years_sets_for_child_and_reads_no_age(text):
+    out = _rules_only(text)
+    assert "for_child" in out["safety_flags"] and "child_under_3" not in out["safety_flags"]
+    assert "child_age_years" not in out["constraints"]          # the age is not invented: the policy treats it as unknown
+
+
+def test_the_real_transcript_keeps_its_budget_and_gets_no_age():
+    out = _rules_only("I need science kits for my 9 years of under $30.")
+    assert out["constraints"]["max_price"] == 30.0 and "child_age_years" not in out["constraints"]
+    assert out["safety_flags"] == ["for_child"]
+
+
+@pytest.mark.parametrize("text", ["for my 20 years of experience", "for my 5 years in the military", "for my 10 years of marriage",
+                                  "for my 3 years of service", "for my 2 years ago"])
+def test_a_number_of_years_that_is_not_a_childs_age_does_not_set_for_child(text):
+    assert "for_child" not in _rules_only(text)["safety_flags"]
+
+
+def test_for_my_9_year_old_is_read_as_before():
+    out = _rules_only("for my 9 year old")
+    assert out["constraints"]["child_age_years"] == 9.0 and out["safety_flags"] == ["for_child"]
+
+
+def test_known_false_positive_for_my_3_years_of_college_sets_for_child():
+    """KNOWN FALSE POSITIVE, on purpose: "of college" is not in the exclusion list, so this sets for_child. That is the safe
+    direction (the age policy adds its unknown-age cautions to a request that is not about a child); the list stays short."""
+    out = _rules_only("for my 3 years of college")
+    assert "for_child" in out["safety_flags"] and "child_age_years" not in out["constraints"]
+
+
+@pytest.mark.parametrize("text", ["my 9 years of age", "for my kid who is 9"])
+def test_known_misses_still_read_no_age(text):
+    """KNOWN MISSES: neither form is read as an age by the rules ("for my kid who is 9" does set for_child through "kid")."""
+    assert "child_age_years" not in _rules_only(text)["constraints"]
+
+
+FOR_MY_YEARS_DIFFERENCES = {
+    "for my 9 years of", "for my 9 years", "for my nine years", "for my 3 years",     # the four texts the change is for
+    "I need science kits for my 9 years of under $30.",                              # the real transcript
+    "for my 3 years of college",                                                      # the documented false positive
+}
+
+
+def _strings_of(*names):
+    found = set()
+    for name in names:
+        for node in ast.walk(ast.parse((TEST_ROOT / name).read_text(encoding="utf-8"))):
+            if isinstance(node, ast.Constant) and isinstance(node.value, str) and len(node.value) >= 8 and " " in node.value:
+                found.add(node.value)
+    return found
+
+
+def test_only_the_expected_texts_gain_for_child_over_every_string_in_the_router_tests():
+    """Every string of 8 or more characters with a space in test_router.py and test_graph_review_fixes.py, rules path only."""
+    from voice_aisle_agent.agent.nodes import router as router_module
+    before = re.compile(router_module.CHILD_WORDS.pattern.replace("|" + router_module.FOR_MY_YEARS, ""), re.I)
+    assert before.pattern != router_module.CHILD_WORDS.pattern          # the new alternative really is in the pattern
+    gained = set()
+    for text in _strings_of("test_router.py", "test_graph_review_fixes.py"):
+        rules_age = router_module.parse_constraints(text).get("child_age_years")
+        after_flag = "for_child" in _rules_only(text)["safety_flags"]
+        before_flag = rules_age is not None or bool(before.search(text))
+        if after_flag != before_flag:
+            gained.add(text)
+    assert gained == FOR_MY_YEARS_DIFFERENCES
