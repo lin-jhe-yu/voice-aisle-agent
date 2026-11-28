@@ -29,6 +29,7 @@ import json
 import math
 import os
 import random
+import threading
 import time
 from dataclasses import dataclass, field
 from typing import Any, Callable, Mapping, Sequence
@@ -266,23 +267,43 @@ def classify_error(exc: BaseException) -> tuple[bool, float | None, int | None]:
 class _Throttle:
     """Keeps calls at least 60 / rpm seconds apart. rpm=0 means no throttling.
 
-    The caller decides whether it can afford the wait: delay() says how long the next call must wait,
-    claim() books the slot once the call is going ahead.
+    The throttle is shared by every role and every thread (see _shared_throttle), so the read of the next free slot and the
+    booking of it happen together under one lock: reserve() says how long the caller must wait and books the slot in the
+    same step. The caller sleeps outside the lock, so a waiting call never blocks another role's reserve() or delay().
+    delay() and claim() are the same two halves for callers that want them apart.
     """
 
     def __init__(self, rpm: int, clock: Callable[[], float]):
         self.interval = 60.0 / rpm if rpm > 0 else 0.0
         self.clock = clock
         self._next_allowed = 0.0
+        self._lock = threading.Lock()
 
-    def delay(self) -> float:
+    def _delay(self) -> float:
         if not self.interval:
             return 0.0
         return max(0.0, self._next_allowed - self.clock())
 
-    def claim(self) -> None:
+    def _claim(self) -> None:
         if self.interval:
             self._next_allowed = max(self.clock(), self._next_allowed) + self.interval
+
+    def delay(self) -> float:
+        with self._lock:
+            return self._delay()
+
+    def claim(self) -> None:
+        with self._lock:
+            self._claim()
+
+    def reserve(self, max_wait: float | None = None) -> float | None:
+        """Book the next slot and return the seconds to wait before using it; None (nothing booked) when the wait is max_wait or more."""
+        with self._lock:
+            wait = self._delay()
+            if max_wait is not None and wait >= max_wait:
+                return None
+            self._claim()
+            return wait
 
 
 # One throttle per provider, credential and rate, shared by every model built with them: each role (and each live turn) builds its own
@@ -384,16 +405,15 @@ class ChatModel:
         last_error: BaseException | None = None
         last_status: int | None = None
         while True:
-            wait = self._throttle.delay()
             remaining = self._remaining(deadline)
-            if remaining is not None and wait >= remaining:
+            wait = self._throttle.reserve(remaining)  # reads and books the slot under the throttle's lock; None: no time for it
+            if wait is None:
                 raise self._deadline_error("leaves no time for the next request", attempt, last_error, last_status)
             if wait > 0:
                 self._sleep(wait)
                 remaining = self._remaining(deadline)
                 if remaining is not None and remaining <= 0:  # the sleep woke up late: no time left to send anything
                     raise self._deadline_error("passed while waiting for the rate limit", attempt, last_error, last_status)
-            self._throttle.claim()
             timeout = self.settings.timeout_s if remaining is None else min(self.settings.timeout_s, remaining)
             try:
                 reply = self._call_once(messages, tools, schema, timeout_s=timeout)
