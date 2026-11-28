@@ -67,13 +67,13 @@ def test_a_live_title_matches_when_it_contains_every_word_of_the_private_title()
 
 
 def test_reconcile_flags_a_price_conflict_and_a_price_agreement():
-    live = [{"title": "Acme Volcano Science Kit - shop", "url": "https://e.example/1", "price": 22.5}]
+    live = [{"title": "Acme Volcano Science Kit - shop", "url": "https://e.example/1", "snippet": "Acme Volcano Science Kit", "price": 22.5}]
     assert reconcile(PRIVATE, live)[0]["conflict"] is True
-    same = [{"title": "Acme Volcano Science Kit - shop", "url": "https://e.example/1", "price": 20.0}]
+    same = [{"title": "Acme Volcano Science Kit - shop", "url": "https://e.example/1", "snippet": "Acme Volcano Science Kit", "price": 20.0}]
     assert reconcile(PRIVATE, same)[0]["conflict"] is False
-    unknown = [{"title": "Acme Volcano Science Kit - shop", "url": "https://e.example/1", "price": None}]
+    unknown = [{"title": "Acme Volcano Science Kit - shop", "url": "https://e.example/1", "snippet": "Acme Volcano Science Kit", "price": None}]
     assert reconcile(PRIVATE, unknown)[0]["conflict"] is False
-    assert reconcile(PRIVATE, [{"title": "Other", "url": "https://e.example/2", "price": 1.0}]) == []
+    assert reconcile(PRIVATE, [{"title": "Other", "url": "https://e.example/2", "snippet": "Other", "price": 1.0}]) == []
 
 
 # ---- critic --------------------------------------------------------------------------------

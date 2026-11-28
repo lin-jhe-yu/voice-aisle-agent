@@ -51,8 +51,18 @@ Issue: [B5]   Owner: Diana (dianachen1013)   Date: 2026-11-25   Status: final
 - No real `web.search` titles: no live Serper call has been made from this branch. The title shapes follow the allowed domains in the #64 README and common Google result titles.
 - The misheard brands are our spellings, not recorded ASR output. C1 (real microphone) should repeat the brand table with real recordings.
 
+## Real web.search titles (added 2026-11-28)
+
+The first real titles came from the Gate 2 run (#99, `docs/findings/2026-11-26-text-e2e-gate.md`, six hits) and Matteo's smoke run on #20 (three queries). They are too few to re-measure the 0.6 bar, but they showed two cases the built titles did not cover:
+
+- An Amazon video page with an empty snippet matched the private volcano kit at 0.8 (Gate 2 row 9a), so the live link pointed at a video page. Raising the bar would not have stopped it and would drop real store matches between 0.6 and 0.8.
+- A Walmart brand page (`/c/brand/...`) carried a price that belongs to another product of the brand; title matching already rejected it.
+- Store product pages matched as expected: the PlayGo walker at 1.0 (Amazon `/dp/`) and the Old Time Christmas Angels game at 0.667 (Walmart `/ip/`), both with an explicit `out_of_stock` that the answer did not show.
+
+So `reconcile` now skips live results that cannot be one product's page (empty snippet, video, brand, category, collection, search, or home page) and carries `availability` and `live_domain` in each reconciled entry. The bar stays at 0.6.
+
 ## Decision or next step
 
 - Keep the brand in the query and move the brand's products to the front (`rank_by_brand`), before the age policy's survivors are cut to three. The matched doc_ids are in the retriever step output under `brand_hint`.
 - Reconcile with `title_score` at 0.6, or 0.8 when the known brand is missing from the live title; each live result is matched to at most one product, and `reconciled[].match_score` records the score.
-- When the first real `web.search` results are recorded (B2, C1), check the title table against them and adjust `TITLE_MATCH_MIN` if needed.
+- When more real `web.search` results are recorded (C1, rehearsals), check the title table against them and adjust `TITLE_MATCH_MIN` if needed.

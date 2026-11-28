@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import difflib
 import re
+from urllib.parse import urlparse
 
 from voice_aisle_agent.agent.guardrails.age_safety import UNDER_3, apply_age_policy
 from voice_aisle_agent.agent.runtime import StepResult, timed_tool_call
@@ -114,11 +115,41 @@ def titles_match(private_title, live_title, *, private_brand=None, live_domain=N
     return score >= (TITLE_MATCH_MIN if brand_seen else TITLE_MATCH_NO_BRAND)
 
 
+# Live results that cannot be one product's page are never matched (Gate 2, #20): a video page with an empty snippet scored 0.8
+# against the volcano kit, and a Walmart brand page carried another product's price. They stay in live_results; reconcile only
+# skips them and lists them, with the reason, in the step output.
+_NON_PRODUCT_PATHS = (
+    ("/live/video/", "a video page"), ("/vdp/", "a video page"), ("/video/", "a video page"), ("/videos/", "a video page"),
+    ("/c/", "a brand or category page"), ("/cp/", "a brand or category page"), ("/browse/", "a brand or category page"),
+    ("/brand/", "a brand or category page"), ("/brands/", "a brand or category page"), ("/category/", "a brand or category page"),
+    ("/b/", "a brand or category page"), ("/stores/", "a brand or category page"),
+    ("/search", "a search page"), ("/s/", "a search page"),
+)
+
+
+def live_page_problem(live: dict) -> str | None:
+    """Why a live result cannot be one product's page, or None. Checked on the URL path and the snippet only."""
+    if not _is_text(live.get("snippet")):
+        return "empty snippet"
+    parsed = urlparse(str(live.get("url") or ""))
+    path = (parsed.path or "/").lower()
+    if not path.endswith("/"):
+        path += "/"
+    for marker, reason in _NON_PRODUCT_PATHS:
+        if marker in path:
+            return reason
+    if "/collections/" in path and "/products/" not in path:            # a shop's collection page, not /collections/x/products/y
+        return "a brand or category page"
+    if path == "/" or (parsed.path in ("", "/s") and parsed.query):   # a home page, or Amazon's /s?k= search
+        return "a search page" if parsed.query else "a home page"
+    return None
+
+
 def _best_live(product: dict, live_results: list, used: set) -> tuple[dict | None, float]:
     """The unused live result that matches this product best, and its score."""
     best, best_score = None, 0.0
     for number, live in enumerate(live_results):
-        if number in used:
+        if number in used or live_page_problem(live):
             continue
         kwargs = {"private_brand": product.get("brand"), "live_domain": live.get("source_domain")}
         if titles_match(product["title"], live["title"], **kwargs):
@@ -128,10 +159,15 @@ def _best_live(product: dict, live_results: list, used: set) -> tuple[dict | Non
     return best, best_score
 
 
+EXPLICIT_AVAILABILITY = ("in_stock", "out_of_stock")   # anything else is reported as "unknown" (Lawrence's note on #64)
+
+
 def reconcile(private_results: list, live_results: list) -> list:
-    """For each private product with a live match: the two prices, and whether they differ.
+    """For each private product with a live match: the two prices, whether they differ, and the live availability.
 
     Each live result is matched to at most one product: the best-scoring one, products taken in the retriever's order.
+    A live result that is not a product page (`live_page_problem`) is never matched. `availability` is the live result's
+    own value when it is explicit (in_stock or out_of_stock), otherwise "unknown"; `live_domain` names the site.
     """
     out, used = [], set()
     for result in private_results:
@@ -154,6 +190,8 @@ def reconcile(private_results: list, live_results: list) -> list:
         out.append({
             "doc_id": product["doc_id"], "private_price": private_price, "live_price": live_price,
             "live_url": live["url"], "conflict": bool(conflict), "resolution": resolution, "match_score": score,
+            "availability": live.get("availability") if live.get("availability") in EXPLICIT_AVAILABILITY else "unknown",
+            "live_domain": live.get("source_domain"),
         })
     return out
 
@@ -362,5 +400,6 @@ def retriever(state: dict, deps) -> StepResult:
         summary=summary, tool_calls=tool_calls, errors=errors,
         output={"reconciled": reconciled, "query": request["query"], "top_k": TOOL_TOP_K, "brand_dropped": brand_dropped,
                 "brand_hint": {"brand": brand, "matched_doc_ids": brand_matched},
-                "age_policy": age_report, "plan_coverage": _coverage(state.get("plan"), private, live)},
+                "age_policy": age_report, "plan_coverage": _coverage(state.get("plan"), private, live),
+                "live_skipped": [{"url": r.get("url"), "reason": live_page_problem(r)} for r in live if live_page_problem(r)]},
     )
