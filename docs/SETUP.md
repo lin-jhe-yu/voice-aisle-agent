@@ -17,8 +17,7 @@ cp .env.example .env            # fresh clone only
 ```
 
 Activate `.venv` again when opening a new terminal. `make setup` installs the development and voice dependencies. The editable install above also installs the Google Gen AI SDK. If you previously ran only `make setup`, run the editable install in the same environment. You can check the SDK with `python -c "from google import genai"` before supplying a key.
-
-If your checkout pins `av==18.1.0`, pip can warn that this exact release was yanked. The warning appeared during the verified install. The dependency update is tracked in [#102](https://github.com/lin-jhe-yu/voice-aisle-agent/issues/102).
+The project pins `av==18.1.1` for audio decoding. If your installed environment still uses the yanked `18.1.0` release, rerun the installation command above from the updated checkout.
 
 ## 2. Download the catalog and models
 
