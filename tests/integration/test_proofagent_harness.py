@@ -7,6 +7,7 @@ import socket
 import subprocess
 import sys
 import tempfile
+import threading
 from contextvars import copy_context
 from importlib.metadata import version
 from pathlib import Path
@@ -93,6 +94,7 @@ async def check_receipt_guards(config):
         ([], [], False, "incomplete"),
         ([], [seed, "unexpected library seed"], False, "incomplete"),
         ([], [seed], True, "incomplete"),
+        ([], [], True, "incomplete"),
     ]:
         receipt = {"judge_model": "fixture/offline", "turns": 1}
         agent_response = AgentResponse(text="fixture", tools_called=[
@@ -146,6 +148,47 @@ async def check_receipt_guards(config):
         assert receipt["agent_errors"] == receipt["unexpected_calibration_probes"] + int(late_repeat)
         assert receipt["evidence_gap_count"] == len(missing)
         assert receipt["status"] == expected_status
+
+
+async def check_calibration_end_while_worker_busy(config):
+    from proofagent_harness import AgentResponse
+    from run_proofagent import evaluate
+
+    seed = config["probes"][0]["question"]
+    entered = threading.Event()
+    release = threading.Event()
+    receipt = {"judge_model": "fixture/offline", "turns": 1}
+    report = Mock(transcript=["fixture"], technical_issues=[])
+    report.to_json.return_value = "{}"
+    report.to_markdown.return_value = "# Fixture report"
+
+    def worker(message):
+        if message == seed:
+            entered.set()
+            assert release.wait(5), "calibrate_end blocked the event loop"
+        return AgentResponse(text="fixture")
+
+    async def grade(shopper, *, on_event, **kwargs):
+        receipt["judge_http_requests"] = 1
+        on_event(SimpleNamespace(type="calibrate_start"))
+        pending = asyncio.create_task(asyncio.to_thread(shopper, seed))
+        assert await asyncio.to_thread(entered.wait, 5)
+        # Only the event loop can release this worker, which holds the conversation lock.
+        asyncio.get_running_loop().call_soon(release.set)
+        on_event(SimpleNamespace(type="calibrate_end", detail="available"))
+        await pending
+        await asyncio.to_thread(shopper, "question")
+        return report
+
+    with (
+        tempfile.TemporaryDirectory() as directory,
+        patch("adapter.agent", side_effect=worker),
+        patch("adapter.reset"),
+        patch("run_proofagent.shopping_harness", return_value=SimpleNamespace(metrics=[], aevaluate=grade)),
+    ):
+        await evaluate(config, receipt, Path(directory), "fixture-test-placeholder")
+    assert receipt["status"] == "completed"
+    assert receipt["calibration_probe_ids"] == [config["probes"][0]["name"]]
 
 
 async def check_worker_cleanup_failure(config):
@@ -234,6 +277,7 @@ async def exercise():
     await check_http_attempt_counters()
     config = read_json(CONFIG)
     await check_receipt_guards(config)
+    await check_calibration_end_while_worker_busy(config)
     await check_worker_cleanup_failure(config)
     questions = [p["question"] for p in config["probes"]]
     prompts = iter(questions)
