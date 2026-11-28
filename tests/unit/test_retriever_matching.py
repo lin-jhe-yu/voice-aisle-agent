@@ -10,6 +10,7 @@ from voice_aisle_agent.agent.deps import Dependencies
 from voice_aisle_agent.agent.fakes import FakeWebSearch
 from voice_aisle_agent.agent.nodes.retriever import (
     brand_in,
+    live_page_problem,
     rank_by_brand,
     reconcile,
     retriever,
@@ -25,9 +26,10 @@ def entry(doc_id, title, brand=None, price=10.0, score=0.9):
     return {"doc_id": doc_id, "score": score, "product": {"doc_id": doc_id, "title": title, "brand": brand, "price": price}}
 
 
-def live(title, price=12.0, domain="target.com", url=None):
+def live(title, price=12.0, domain="target.com", url=None, snippet=None, availability="unknown"):
     return {"title": title, "url": url or f"https://www.{domain}/p/{abs(hash(title)) % 10000}", "price": price,
-            "availability": "unknown", "source_domain": domain, "retrieved_at": "2026-11-25T00:00:00Z"}
+            "snippet": title if snippet is None else snippet, "availability": availability, "source_domain": domain,
+            "retrieved_at": "2026-11-25T00:00:00Z"}
 
 
 # ---- brand_in ----------------------------------------------------------------------------------------------------
@@ -189,3 +191,87 @@ def test_without_a_brand_the_tool_order_is_kept():
     result, _ = run(None, RESULTS)
     assert [r["doc_id"] for r in result.updates["private_results"]] == ["a", "b", "c"]
     assert result.output["brand_hint"] == {"brand": None, "matched_doc_ids": []}
+
+
+# ---- live results that are not one product's page (Gate 2 finding 2, #20) ----------------------------------------
+@pytest.mark.parametrize("url", [
+    "https://www.amazon.com/4M-KidzLabs-Volcano-Making-Kit/dp/B000NO9YDW",
+    "https://us.amazon.com/PlayGo-RollN-Chime-Push-Along/dp/B00NHQF2PC",
+    "https://www.walmart.com/ip/Old-Time-Christmas-Angels-Card-Game-Other-9780880799836/239668291",
+    "https://www.target.com/p/melissa-doug-counting-shape-stacker/-/A-12345",
+    "https://www.melissaanddoug.com/products/safari-chunky-puzzle",
+    "https://www.melissaanddoug.com/collections/puzzles/products/safari-chunky-puzzle",
+    "https://www.lego.com/en-us/product/medium-creative-brick-box-10696",
+    "https://www.bestbuy.com/site/lego-classic-medium-creative-brick-box/6100453.p",
+])
+def test_a_product_page_with_a_snippet_can_be_matched(url):
+    assert live_page_problem({"url": url, "snippet": "a snippet"}) is None
+
+
+@pytest.mark.parametrize("url, reason", [
+    ("https://www.amazon.com/live/video/abc123", "a video page"),
+    ("https://www.amazon.com/vdp/0a1b2c", "a video page"),
+    ("https://www.walmart.com/c/brand/cardinal-industries-collection", "a brand or category page"),
+    ("https://www.target.com/c/puzzles-games-toys/-/N-5xt9e", "a brand or category page"),
+    ("https://www.walmart.com/browse/toys/puzzles/4171_4186", "a brand or category page"),
+    ("https://www.amazon.com/b?node=166359011", "a brand or category page"),
+    ("https://www.melissaanddoug.com/collections/puzzles", "a brand or category page"),
+    ("https://www.amazon.com/s?k=lego+classic", "a search page"),
+    ("https://www.walmart.com/search?q=lego", "a search page"),
+    ("https://www.lego.com/", "a home page"),
+])
+def test_a_page_that_is_not_one_product_is_named(url, reason):
+    assert live_page_problem({"url": url, "snippet": "a snippet"}) == reason
+
+
+@pytest.mark.parametrize("snippet", ["", "   ", None])
+def test_an_empty_snippet_is_not_a_product_page(snippet):
+    assert live_page_problem({"url": "https://www.amazon.com/x/dp/B000000001", "snippet": snippet}) == "empty snippet"
+
+
+def test_a_video_page_is_never_matched_even_with_the_same_title():
+    # Gate 2 row 9a: an Amazon video page with an empty snippet matched the volcano kit at 0.8.
+    kit = entry("v", "Toysmith KidzLabs Volcano Science Kit", None, price=6.99)
+    video = live("Toysmith KidzLabs Volcano Science Kit", price=None, domain="amazon.com",
+                 url="https://www.amazon.com/live/video/0123456789abcdef", snippet="")
+    store = live("Toysmith KidzLabs Volcano Science Kit", price=7.49, domain="walmart.com",
+                 url="https://www.walmart.com/ip/Toysmith-Volcano-Kit/123456")
+    assert reconcile([kit], [video]) == []
+    [row] = reconcile([kit], [video, store])
+    assert row["live_url"] == store["url"] and row["live_price"] == 7.49
+
+
+def test_a_brand_page_price_is_never_reconciled():
+    # #20 (Matteo's run): a Walmart brand page carried "$24.99" for another product of the brand.
+    stacker = entry("s", STACKER, "Melissa & Doug", price=19.99)
+    brand_page = live("Melissa & Doug Counting Shape Stacker", price=24.99, domain="walmart.com",
+                      url="https://www.walmart.com/c/brand/melissa-doug")
+    assert reconcile([stacker], [brand_page]) == []
+
+
+# ---- availability in the reconciliation (Matteo's finding 1 on #20) ----------------------------------------------
+@pytest.mark.parametrize("given, kept", [("out_of_stock", "out_of_stock"), ("in_stock", "in_stock"),
+                                         ("unknown", "unknown"), (None, "unknown"), ("limited", "unknown")])
+def test_reconcile_carries_only_an_explicit_availability(given, kept):
+    [row] = reconcile([entry("s", STACKER, "Melissa & Doug", price=19.99)],
+                      [live("Melissa & Doug Counting Shape Stacker : Target", price=None, availability=given)])
+    assert row["availability"] == kept and row["live_domain"] == "target.com"
+
+
+def test_the_node_lists_the_live_results_it_skipped():
+    class Web:
+        def __call__(self, request):
+            return {"request_id": "w-1", "query": request["query"], "latency_ms": 1, "results": [
+                live("Melissa & Doug Rainbow Stacker", domain="amazon.com", url="https://www.amazon.com/vdp/abc", snippet=""),
+                live("Melissa & Doug Rainbow Stacker", domain="walmart.com", url="https://www.walmart.com/c/brand/melissa-doug"),
+            ]}
+    rag = Scripted(RESULTS)
+    state = {"user_text": "is the stacker in stock", "constraints": {"topic": "stacking cups"}, "intent": "product_search",
+             "messages": [], "memory_constraints": {}, "plan": {"sources": ["rag", "web"]}}
+    result = retriever(state, Dependencies(rag_search=rag, web_search=Web()))
+    assert result.output["live_skipped"] == [
+        {"url": "https://www.amazon.com/vdp/abc", "reason": "empty snippet"},
+        {"url": "https://www.walmart.com/c/brand/melissa-doug", "reason": "a brand or category page"},
+    ]
+    assert result.updates["reconciled"] == []
+    assert len(result.updates["live_results"]) == 2          # kept in live_results, only never matched

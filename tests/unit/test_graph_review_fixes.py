@@ -242,7 +242,7 @@ def result(prod, score=1.0):
 
 
 def live(title="Acme Kit | Shop", url="https://shop.example/acme", price=35.0):
-    return {"title": title, "url": url, "price": price, "retrieved_at": "2026-11-20T12:00:00Z", "availability": "in_stock"}
+    return {"title": title, "url": url, "snippet": title, "price": price, "retrieved_at": "2026-11-20T12:00:00Z", "availability": "in_stock"}
 
 
 def draft(private, live_results, constraints=None, intent="product_search", **state):
