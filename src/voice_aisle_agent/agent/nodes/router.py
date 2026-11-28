@@ -80,7 +80,16 @@ BUDGET_BEFORE = re.compile(rf"(?P<amt>\$\s*{NUMBER}|{NUMBER}[ -]?{MONEY_UNIT})[ 
 _AGE_NUM = rf"(?<![\w.])(?P<n>\d+(?:\.\d+)?|{NUMWORDS})"
 AGE_IN_MONTHS = re.compile(rf"{_AGE_NUM}[ -]months?[ -]olds?\b", re.I)
 # "10 year old", "10-yr-old", "10yo", "10 y/o": a child's age in years.
-AGE_IN_YEARS = re.compile(rf"{_AGE_NUM}(?:[ -]?(?:years?|yrs?)[ -]?olds?\b|[ -]?y/?o\b|\s?y\.o\.)", re.I)
+_YEARS_OLD = r"(?:[ -]?(?:years?|yrs?)[ -]?olds?\b|[ -]?y/?o\b|\s?y\.o\.)"
+AGE_IN_YEARS = re.compile(rf"{_AGE_NUM}{_YEARS_OLD}", re.I)
+# "N and a half": "two and a half year old", "2 and a half years old", "two-and-a-half-year-old", "six and a half months old" and
+# "a year and a half old". Speech recognition gives these as words (docs/findings, #97 review), so the rules read them too: a model
+# that fails or runs out of time leaves the rules as the only reader, and without an age the under-3 rule would be skipped. The word
+# "old" is required, so "a year and a half warranty", "two and a half inches" and "three and a half dollars" are never ages.
+_AND_A_HALF = r"[ -]and[ -]a[ -]half"
+AGE_HALF_IN_YEARS = re.compile(rf"{_AGE_NUM}{_AND_A_HALF}{_YEARS_OLD}", re.I)
+AGE_HALF_IN_MONTHS = re.compile(rf"{_AGE_NUM}{_AND_A_HALF}[ -]?months?[ -]olds?\b", re.I)
+AGE_YEAR_AND_A_HALF = re.compile(r"(?<![\w.])(?:(?:a|one)[ -])?year[ -]and[ -]a[ -]half(?:[ -]olds?\b|[ -]?y/?o\b)", re.I)
 # "kids under 3", "toddlers under 36 months", "a toy for under 3": the child is younger than N. The number is atomic
 # (a group that cannot give characters back), so "twenty five" never backs off to "twenty" and "3.50" never to "3".
 # A decimal is an age only after a word that is clearly about a child ("kids under 2.5"), never after a bare "for".
@@ -217,6 +226,14 @@ def _parse_age(text: str) -> float | None:
     in_a_range = _age_range(text)
     if in_a_range is not None:
         return in_a_range
+    match = AGE_HALF_IN_YEARS.search(text)
+    if match and _number(match["n"]) is not None:
+        return _number(match["n"]) + 0.5
+    match = AGE_HALF_IN_MONTHS.search(text)
+    if match and _number(match["n"]) is not None and not _about_a_contract(text, match):
+        return (_number(match["n"]) + 0.5) / 12
+    if AGE_YEAR_AND_A_HALF.search(text):
+        return 1.5
     for pattern, divisor in ((AGE_IN_MONTHS, 12), (AGE_IN_YEARS, 1)):
         match = pattern.search(text)
         if match:
