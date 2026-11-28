@@ -383,3 +383,52 @@ def test_the_page_functions_accept_a_turn_whose_steps_have_no_model_or_tool_call
 def test_the_failed_turn_rows_show_which_calls_failed(model_failed):
     cells = [row["LLM tokens"] for row in app.step_rows(model_failed)]
     assert "failed" in cells and any(cell.endswith("(failed)") for cell in cells)
+
+
+# --- ages in the table and the cards (issue #112): no raw float, and the same rule as the answer text -----------------
+import re  # noqa: E402
+
+AGE_CASES = [(1 / 12, "1+ month", "Ages 1 month+"), (1 / 6, "2+ months", "Ages 2 months+"), (0.5, "6+ months", "Ages 6 months+"),
+             (13 / 12, "13+ months", "Ages 13 months+"), (1.5, "1.5+ years", "Ages 1.5+"), (2, "2+ years", "Ages 2+"), (3, "3+ years", "Ages 3+"),
+             (2.0, "2+ years", "Ages 2+"), (0.16666666666666666, "2+ months", "Ages 2 months+")]
+
+
+@pytest.mark.parametrize("age, cell, card_line", AGE_CASES)
+def test_the_table_cell_and_the_card_line_use_whole_months_and_years(trace, age, cell, card_line):
+    assert app.format_age(age) == cell
+    item = dict(trace["answer"]["comparison_table"][0], min_age_years=age)
+    assert app.product_cards({"answer": {"comparison_table": [item]}})[0]["age"] == card_line
+
+
+def test_an_unknown_age_still_says_unknown(trace):
+    assert app.format_age(None) == app.UNKNOWN
+    item = dict(trace["answer"]["comparison_table"][0], min_age_years=None)
+    assert app.product_cards({"answer": {"comparison_table": [item]}})[0]["age"] == "Age unknown"
+
+
+def test_a_two_month_product_shows_no_long_decimal_in_the_table_or_the_card(trace):
+    """The Gate 2 turn with the Peg Puzzles set: min_age_years 0.16666666666666666 was printed as it was."""
+    rows = trace["answer"]["comparison_table"]
+    rows[0] = dict(rows[0], min_age_years=0.16666666666666666)
+    assert app.comparison_rows(trace)[0]["Recommended age"] == "2+ months"
+    card = app.product_cards(trace)[0]["age"]
+    assert card == "Ages 2 months+"
+    shown = json.dumps(app.comparison_rows(trace)) + json.dumps(app.product_cards(trace)) + app.timeline_html(trace)
+    assert not re.search(r"\d\.\d{4,}", shown)
+
+
+DRIFT_AGES = [0, 1 / 12, 0.25, 0.5, 7 / 12, 1, 1.5, 2, 3, 13 / 12, 7]
+
+
+@pytest.mark.parametrize("age", DRIFT_AGES)
+def test_the_ui_rule_matches_the_answer_texts_rule(age):
+    """The UI cannot import agent code, so it carries a copy of answerer._age_text; this test keeps the two from diverging."""
+    from voice_aisle_agent.agent.nodes.answerer import _age_text
+    number, unit = _age_text(age).split()
+    ui_number, ui_unit = app.age_parts(age)
+    assert (ui_number, ui_unit.rstrip("s")) == (number, unit.rstrip("s"))
+
+
+def test_the_ui_still_imports_only_the_standard_library_at_the_top():
+    top = [line for line in APP_FILE.read_text(encoding="utf-8").splitlines() if line.startswith(("import ", "from "))]
+    assert not any("voice_aisle_agent" in line for line in top), top

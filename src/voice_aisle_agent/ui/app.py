@@ -111,11 +111,32 @@ def format_price(value: float | None) -> str:
     return UNKNOWN if value is None else f"${value:,.2f}"
 
 
+def age_parts(age_years: float) -> tuple[str, str]:
+    """An age as (number, unit), the rule of `answerer._age_text` (a copy: this page imports no agent code; a test compares the two).
+
+    Whole months below a year, whole years from a year up, a half year as "1.5", any other age from a year up in months, so no
+    age is ever printed as a long decimal.
+    """
+    months = round(float(age_years) * 12)
+    if months < 12 or months % 12 not in (0, 6):
+        return str(months), "month" if months == 1 else "months"
+    years = months // 12
+    return (f"{years}.5" if months % 12 == 6 else str(years)), "years"
+
+
 def format_age(min_age_years: float | None) -> str:
     if min_age_years is None:
         return UNKNOWN
-    years = int(min_age_years) if float(min_age_years).is_integer() else min_age_years
-    return f"{years}+ years"
+    number, unit = age_parts(min_age_years)
+    return f"{number}+ {unit}"
+
+
+def card_age(min_age_years: float | None) -> str:
+    """The age line of a product card: "Ages 2+", "Ages 1.5+" or "Ages 2 months+"."""
+    if min_age_years is None:
+        return "Age unknown"
+    number, unit = age_parts(min_age_years)
+    return f"Ages {number}+" if unit == "years" else f"Ages {number} {unit}+"
 
 
 def total_latency_ms(trace: dict[str, Any]) -> int:
@@ -308,7 +329,7 @@ def product_cards(trace: dict[str, Any]) -> list[dict[str, str]]:
             {
                 "title": item["title"],
                 "price": "Price unknown" if item["price"] is None else format_price(item["price"]),
-                "age": "Age unknown" if item["min_age_years"] is None else "Ages " + format_age(item["min_age_years"]).replace(" years", ""),
+                "age": card_age(item["min_age_years"]),
                 "brand": item["brand"] or "Brand unknown",
                 "source": item["source"],
                 "source_label": SOURCE_LABELS.get(item["source"], item["source"]),
