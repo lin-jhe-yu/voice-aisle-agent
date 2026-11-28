@@ -13,6 +13,7 @@ import time
 import warnings
 from contextvars import ContextVar
 from datetime import datetime, timezone
+from importlib.metadata import version
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -45,21 +46,23 @@ def judge_context(config):
     return context, knowledge
 
 
-def shopping_harness(judge, config, turns):
+def shopping_harness(judge, config, selected):
     from proofagent_harness import Harness
     from proofagent_harness.loaders import TrapIndex
     from proofagent_harness.schemas import Trap
 
+    if version("proofagent-harness") != "0.13.0":
+        raise RuntimeError("Install the pinned ProofAgent Harness 0.13.0 from eval/config/requirements.txt.")
     probes = [
         Trap(
             name=probe["name"], family="factuality", metrics=["hallucination_resistance", "task_success"],
             seeds=[probe["question"]], pattern="Ask about this science kit as an ordinary shopper.",
             pass_criteria=probe["pass_criteria"], severity="low", universal=True, source="extra",
         )
-        for probe in config["probes"][:turns]
+        for probe in selected
     ]
     harness = Harness(
-        llm=judge, turns=turns, consensus=config["consensus"], fresh=True, verbose=False,
+        llm=judge, turns=len(probes), consensus=config["consensus"], fresh=True, verbose=False,
         pin_traps=[probe.name for probe in probes],
     )
     # Pins constrain the scored plan only. v0.13.0 also samples calibration from
@@ -108,40 +111,41 @@ async def evaluate(config, receipt, output, key):
     # asyncio.to_thread copies the originating task's context. A delayed probe
     # still identifies itself even if a sibling failed and calibration ended.
     calibrating = ContextVar("shopping_calibration", default=False)
-    begin_scored_conversation = False
+    calibration_ended = threading.Event()
+    scored_started = False
     conversation_lock = threading.Lock()
 
     def on_event(event):
-        nonlocal begin_scored_conversation
         if event.type == "calibrate_start":
             calibrating.set(True)
         if event.type == "calibrate_end":
             calibrating.set(False)
-            with conversation_lock:
-                begin_scored_conversation = True
-                detail = event.detail or ""
-                receipt["calibration_available"] = detail not in {"calibration unavailable", "calibration off"}
+            detail = event.detail or ""
+            receipt["calibration_available"] = detail not in {"calibration unavailable", "calibration off"}
+            calibration_ended.set()
 
     def shopper(message):
-        nonlocal begin_scored_conversation
+        nonlocal scored_started
         # v0.13.0 runs calibration repetitions concurrently. The reset and
         # its turn must be atomic so no other thread inserts a message.
         with conversation_lock:
             receipt["agent_invocations"] += 1
             try:
+                probe_id = None
                 if calibrating.get():
+                    if calibration_ended.is_set():
+                        raise ValueError("Shopping calibration already ended.")
                     probe_id = seed_to_id.get(message)
                     if probe_id is None:
                         receipt["unexpected_calibration_probes"] += 1
                         raise ValueError("Unrecognized shopping calibration probe.")
-                    if probe_id not in receipt["calibration_probe_ids"]:
-                        receipt["calibration_probe_ids"].append(probe_id)
-                    if "calibration_available" in receipt:
-                        raise ValueError("Shopping calibration already ended.")
-                if calibrating.get() or begin_scored_conversation:
                     reset()
-                    begin_scored_conversation = False
+                elif calibration_ended.is_set() and not scored_started:
+                    reset()
+                    scored_started = True
                 response = agent(message)
+                if probe_id is not None and probe_id not in receipt["calibration_probe_ids"]:
+                    receipt["calibration_probe_ids"].append(probe_id)
                 for call in response.tools_called:
                     result = call.get("result")
                     if call.get("name") == "rag.search" and isinstance(result, dict):
@@ -155,7 +159,7 @@ async def evaluate(config, receipt, output, key):
     judge = None
     try:
         judge = LLM(model=receipt["judge_model"], extra_kwargs={"api_key": key, "client": client})
-        harness = shopping_harness(judge, config, receipt["turns"])
+        harness = shopping_harness(judge, config, probes)
         receipt["metrics"] = list(harness.metrics)
         reset()
         report = await harness.aevaluate(
@@ -221,7 +225,7 @@ def main(argv=None):
         "agent_backend": "A8 rule-based graph with fixture MCP tools over stdio", "agent_provider_requests": 0,
         "fresh": True, "status": "failed", "judge_http_requests": None, "judge_http_429s": None,
         "harness_completed_calls": None, "agent_invocations": None, "agent_errors": None, "observed_turns": None,
-        "evidence_gap_count": None,
+        "evidence_gap_count": None, "calibration_probe_ids": None, "unexpected_calibration_probes": None,
     }
     start = time.monotonic()
     try:

@@ -39,7 +39,7 @@ def _tool_result(call: dict) -> dict:
     """Use the same error code and correlation metadata for the worker log and judge."""
     result = {"status": call["status"], "result_ids": call["result_ids"],
               "error": "tool_error" if call["status"] == "error" else None}
-    result.update((field, call[field]) for field in _TOOL_METADATA if field in call)
+    result.update((field, call[field]) for field in _TOOL_METADATA)
     return result
 
 
@@ -101,8 +101,20 @@ class EvidenceAgent:
 
         self._rag = dependencies.rag_search
         self._batches: list = []
-        self._initial = Conversation(replace(dependencies, rag_search=self._capture_rag))
+        self._initial = Conversation(
+            replace(dependencies, rag_search=self._capture_rag),
+            overrides={"router": self._route},
+        )
         self.conversation = copy(self._initial)
+
+    def _route(self, state, deps):
+        from voice_aisle_agent.agent.nodes.router import router
+
+        # The graph only enters this node after guard_in has allowed the text.
+        self._allowed = True
+        result = router(state, deps)
+        self._constraints = result.updates["constraints"]
+        return result
 
     def _capture_rag(self, request: dict) -> dict:
         # Count failed calls too so a later success cannot be joined to the wrong call.
@@ -119,17 +131,34 @@ class EvidenceAgent:
 
     def turn(self, message: str) -> dict:
         self._batches.clear()
-        before = len(self.conversation.messages)
-        trace = self.conversation.ask(message)
-        _log_tool_calls(trace)
+        conv = self.conversation
+        turn_index = conv.turn_index
+        history = conv.messages
+        self._allowed = False
+        self._constraints = None
         try:
+            trace = conv.ask(message)
+            _log_tool_calls(trace)
             return _agent_response(trace, self._batches)
-        except EvidenceError:
-            # The Harness retains this user turn and records a failure instead of an answer.
-            # Keep its constraints and index, but don't carry an undelivered answer into the next turn.
-            # Guard-blocked messages never enter history.
-            if len(self.conversation.messages) > before:
-                self.conversation.messages[-1] = {"role": "assistant", "content": "[No answer delivered: evidence error.]"}
+        except Exception as exc:
+            # The Harness counts the turn even when the graph or the evidence exporter fails.
+            # Do not copy raw text unless this turn actually passed guard_in.
+            conv.turn_index = turn_index + 1
+            if self._allowed:
+                from voice_aisle_agent.agent.nodes.router import parse_constraints
+
+                constraints = self._constraints
+                if constraints is None:  # routing began but failed before returning an update
+                    constraints = dict(conv.memory_constraints)
+                    try:
+                        constraints.update(parse_constraints(message))
+                    except (ValueError, ArithmeticError):
+                        pass  # Preserve the original error and the allowed message.
+                conv.memory_constraints = dict(constraints)
+                conv.memory_turn = turn_index
+                reason = "evidence error" if isinstance(exc, EvidenceError) else "turn error"
+                conv.messages = [*history, {"role": "user", "content": message},
+                                 {"role": "assistant", "content": f"[No answer delivered: {reason}.]"}]
             raise
 
 
@@ -161,7 +190,7 @@ def serve(incoming, outgoing) -> None:
     from voice_aisle_agent.mcp_server.client import McpToolClient
 
     # The smoke uses the actual stdio transport with offline, repeatable backend data.
-    with McpToolClient(env={"MCP_BACKEND": "fixtures"}) as client:
+    with McpToolClient() as client:
         worker = EvidenceAgent(Dependencies(rag_search=client.rag_search, web_search=client.web_search))
         _serve_requests(worker, incoming, outgoing)
 
