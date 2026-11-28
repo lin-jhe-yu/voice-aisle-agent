@@ -24,6 +24,7 @@ Design rules:
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import math
 import os
@@ -284,6 +285,22 @@ class _Throttle:
             self._next_allowed = max(self.clock(), self._next_allowed) + self.interval
 
 
+# One throttle per provider, credential and rate, shared by every model built with them: each role (and each live turn) builds its own
+# model, so a throttle inside the model would never space two calls. The key holds a short hash of the credential, never its text.
+_throttles: dict[tuple, _Throttle] = {}
+
+
+def _shared_throttle(settings: LLMSettings, clock: Callable[[], float]) -> _Throttle:
+    credential = hashlib.sha256(settings.api_key.encode()).hexdigest()[:12] if settings.api_key else ""
+    key = (settings.provider, credential, settings.requests_per_minute, id(clock))        # a model on its own clock never shares with another
+    return _throttles.setdefault(key, _Throttle(settings.requests_per_minute, clock))
+
+
+def reset_throttles() -> None:
+    """Forget every shared throttle (tests call this before and after each test)."""
+    _throttles.clear()
+
+
 # --------------------------------------------------------------------------------------
 # Base model
 # --------------------------------------------------------------------------------------
@@ -304,7 +321,7 @@ class ChatModel:
         self.settings = settings
         self.role = role
         self._sleep, self._clock, self._rand = sleep, clock, rand
-        self._throttle = _Throttle(settings.requests_per_minute, clock)
+        self._throttle = _shared_throttle(settings, clock)
 
     # -- to be implemented by providers ------------------------------------------------
     def _call_once(
