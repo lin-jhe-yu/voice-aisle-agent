@@ -1372,3 +1372,32 @@ def test_a_result_without_a_doc_id_does_not_break_the_name_check_of_the_voice():
     row = {"doc_id": "m-1", "title": "Maple Blocks Set", "brand": None, "price": 19.99, "price_per_piece": None, "source": "private"}
     outcome = ask_model(st, [row], Dependencies(rag_search=None, web_search=None, llm=Model(good(("m-1", "Sturdy wooden blocks.")))))
     assert outcome.highlights == {"m-1": "Sturdy wooden blocks."}
+
+
+# ---- review of #98 (answerer_model.py:140): a left-out product that shares the brand ---------------------------------------
+from voice_aisle_agent.agent.nodes.answerer_model import names_unlisted_product, spoken_problem  # noqa: E402
+
+SHOWN_MD = [{"doc_id": "d1", "title": "Melissa & Doug Wooden Puzzle", "brand": "Melissa & Doug"}]
+LEFT_OUT_MD = [{"doc_id": "d9", "title": "Melissa & Doug Pound-A-Peg Bench", "brand": "Melissa & Doug"}]
+
+
+def test_a_summary_that_names_a_shown_product_is_not_rejected_because_a_left_out_product_shares_its_brand():
+    assert not names_unlisted_product("My top pick is the Melissa & Doug wooden puzzle. Details are on screen.", SHOWN_MD, LEFT_OUT_MD)
+    assert not names_unlisted_product("Melissa & Doug makes the top pick. Details are on screen.", SHOWN_MD, LEFT_OUT_MD)
+
+
+def test_a_summary_that_names_the_left_out_product_by_its_own_words_is_still_rejected_even_with_a_shared_brand():
+    assert names_unlisted_product("The Melissa & Doug Pound-A-Peg Bench is a good fit.", SHOWN_MD, LEFT_OUT_MD)
+    assert names_unlisted_product("The pound a peg bench is a good fit.", SHOWN_MD, LEFT_OUT_MD)
+
+
+def test_a_left_out_product_of_another_brand_is_still_rejected_when_named_by_brand_or_title():
+    other = [{"doc_id": "d8", "title": "Hape Pound and Tap Bench", "brand": "Hape"}]
+    assert names_unlisted_product("The Hape bench is a good fit.", SHOWN_MD, other)
+    assert names_unlisted_product("My top pick is the Hape Pound and Tap Bench.", SHOWN_MD, other)
+    assert not names_unlisted_product("My top pick is the Melissa & Doug wooden puzzle.", SHOWN_MD, other)
+
+
+def test_a_valid_summary_passes_the_whole_spoken_check_when_a_same_brand_product_was_left_out():
+    spoken = "I found one option. My top pick is the Melissa & Doug wooden puzzle. Details are on screen."
+    assert spoken_problem(spoken, [{**SHOWN_MD[0], "price": 12.0, "price_per_piece": None}], {}, LEFT_OUT_MD) is None

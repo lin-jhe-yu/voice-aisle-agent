@@ -134,10 +134,12 @@ def _amounts(text: str) -> list[float]:
 def names_unlisted_product(spoken: str, rows: list, others: list) -> bool:
     """True when the spoken summary names a product that is not a row of the table: a retrieved product left out of it, a product of an
     earlier turn, or a capitalized name that no row's title or brand contains. The voice may name only what the table and its citations show."""
+    shown_titles = " ".join(str(r.get("title") or "") for r in rows)       # the words of the shown rows are never evidence of another product,
+    shown_brands = " ".join(str(r.get("brand") or "") for r in rows)       # so a brand or a word that a shown row also has is not a match
     for other in others:
         if re.search(rf"\b{re.escape(str(other.get('doc_id', '')).lower())}\b", spoken.lower()) and other.get("doc_id"):
             return True
-        if other.get("title") and names_product(spoken, other["title"], other.get("brand")):
+        if other.get("title") and names_product(spoken, other["title"], other.get("brand"), own_title=shown_titles, own_brand=shown_brands):
             return True
     row_words = {w for r in rows for w in _words(r["title"]) + _words(r.get("brand"))}
     for sentence in SENTENCE_BREAK.split(spoken):
