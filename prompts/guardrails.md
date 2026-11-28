@@ -30,12 +30,12 @@ The specification age and the age in the text can disagree: the text age at leas
 ## Claims
 
 No model may state a safety, age or material claim ("non-toxic", "BPA-free", "lead free", "hypoallergenic", "flame retardant", "no small parts", "safe for toddlers", "suitable for babies"; the list is `CLAIM_PATTERNS`).
-The template answerer writes none, and a model-written answerer must drop any such claim it writes, even when the product text makes it. The age and every caution come from the code.
+The template answerer writes none. Any answerer that uses a model must drop any such claim the model writes, even when the product text makes it. The age and every caution come from the code.
 Whatever wrote a draft, a claim in it must be in the text of every product it is about (the per-product check, #72); the critic rejects one that is not.
 
 ## Answer, declines and critic
 
 - The spoken summary carries no safety claim or caution (those are on screen), and claim words in a product title are removed before it is spoken.
 - When products are left out for safety, the answer says so in one generic sentence; the trace records the exact reason for each product.
-- Unsafe requests (prompt injection, dangerous use of a product or chemicals) and out-of-scope requests are declined by the guard and the answerer with fixed sentences and no model; `safety.blocked` is true.
+- Unsafe requests (prompt injection, dangerous use of a product or chemicals) and out-of-scope requests are declined with fixed sentences and no model, by one of two paths. A guard BLOCK (the input guard) sets `safety.blocked` true, with the steps `guard_in`, `refusal`, `guard_out`. A model decision of intent `unsafe` or `out_of_scope` is declined by the answerer with a fixed sentence: `safety.blocked` stays false, the flag is `unsafe_request` or `out_of_scope`, and no tool is called.
 - The critic is mechanical, not a model: it checks that every row and citation was retrieved this turn, then runs `age_safety.violations` (a row the policy excluded, a claim a named product does not make, a warned row without its flags). A rejected draft goes back to the answerer once, and the repair is code only.

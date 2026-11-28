@@ -44,3 +44,27 @@ def test_every_flag_the_policy_sets_is_named_in_the_doc_and_every_flag_in_the_do
     named = set(re.findall(r"`([a-z]+(?:_[a-z0-9]+)+)`", DOC)) - {"safety_blocked"}
     flags_like = {n for n in named if n.startswith(("age_", "small_", "high_", "child_")) and not n.isupper()}
     assert flags_like <= in_code | {"age_safety"}, flags_like - in_code
+
+
+def _declines_bullet(text: str) -> str:
+    return next(line for line in text.splitlines() if line.startswith("- Unsafe requests"))
+
+
+def test_the_page_names_both_decline_paths_and_says_blocked_is_true_only_for_a_guard_block():
+    """Review of #103: a model decision of intent unsafe or out_of_scope is declined by the answerer and leaves safety.blocked false."""
+    bullet = _declines_bullet(DOC)
+    assert "guard BLOCK" in bullet and "`guard_in`, `refusal`, `guard_out`" in bullet
+    assert "`unsafe`" in bullet and "`out_of_scope`" in bullet and "`unsafe_request`" in bullet
+    assert "no tool is called" in bullet
+    # blocked is true only on the guard path, false on the model path
+    assert re.search(r"guard BLOCK[^.;]*`safety\.blocked` true", bullet)
+    assert re.search(r"`safety\.blocked` stays false", bullet)
+    # the old sentence said both paths ended with blocked true
+    assert "and no model; `safety.blocked` is true" not in DOC
+
+
+def test_the_code_agrees_with_the_two_decline_paths():
+    answerer = (ROOT / "src" / "voice_aisle_agent" / "agent" / "nodes" / "answerer.py").read_text(encoding="utf-8")
+    assert '"unsafe_request"' in answerer and '"out_of_scope"' in answerer and '"blocked": False' in answerer
+    contract = (ROOT / "docs" / "contracts" / "agent_state.md").read_text(encoding="utf-8")
+    assert "only a guard BLOCK produces the refusal path" in contract
