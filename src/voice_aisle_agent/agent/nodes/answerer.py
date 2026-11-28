@@ -102,7 +102,9 @@ def _spoken(rows: list, budget) -> str:
 CHEAPEST_QUESTION = re.compile(r"\b(?:cheapest|lowest[- ]priced?|lowest[- ]cost|least\s+expensive|most\s+affordable)\b", re.IGNORECASE)
 CHEAPEST_SCOPE = "Of the products listed here, "
 ONE_PRICE = "Only one product here lists a price, so I can't compare prices."
-_CHEAPEST_LINE = re.compile(rf"^(?:{re.escape(CHEAPEST_SCOPE)}.+ (?:is the cheapest at|are tied for the cheapest at) \$[\d,]+\.\d{{2}}\.|{re.escape(ONE_PRICE)})$")
+NO_PRICE = "None of the products listed here shows a price, so I can't say which is cheapest."
+NO_PRICE_SPOKEN = "None of these shows a price, so I can't say which is cheapest. Details are on screen."
+_CHEAPEST_LINE = re.compile(rf"^(?:{re.escape(CHEAPEST_SCOPE)}.+ (?:is the cheapest at|are tied for the cheapest at) \$[\d,]+\.\d{{2}}\.|{re.escape(ONE_PRICE)}|{re.escape(NO_PRICE)})$")
 
 
 def _known_price(value) -> bool:
@@ -114,14 +116,14 @@ def _join_names(names: list) -> str:
 
 
 def _cheapest(rows: list) -> tuple[str, str] | None:
-    """(the sentence for the text, the spoken summary) about the cheapest shown product, or None when no row has a price.
+    """(the sentence for the text, the spoken summary) about the cheapest shown product; with no priced row, or none shown, the NO_PRICE wording.
 
     Only the given rows are compared, with the price each row shows; a price that is not a finite number above zero is unknown. Ties
     name every tied product. The wording never says it is the cheapest overall.
     """
     priced = [r for r in rows if _known_price(r.get("price"))]
     if not priced:
-        return None
+        return NO_PRICE, NO_PRICE_SPOKEN
     if len(priced) < 2:
         return ONE_PRICE, f"{ONE_PRICE} Details are on screen."
     lowest = min(round(r["price"], 2) for r in priced)
@@ -144,8 +146,6 @@ def _with_cheapest(answer: dict, asked: bool) -> dict:
     if _CHEAPEST_LINE.match(lines[0]):
         lines = lines[1:]
     found = _cheapest(rows)
-    if found is None:
-        return {**answer, "text": "\n".join(lines)}
     return {**answer, "text": "\n".join([found[0], *lines]), "spoken_summary": found[1]}
 
 

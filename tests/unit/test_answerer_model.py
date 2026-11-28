@@ -10,6 +10,7 @@ import pytest
 
 from voice_aisle_agent.agent.deps import Dependencies
 from voice_aisle_agent.agent.fakes import FakeRagSearch
+from voice_aisle_agent.agent.guardrails.age_safety import CLAIM_PATTERNS
 from voice_aisle_agent.agent.llm import LLMCallError, LLMResponse, StructuredOutputError, Usage
 from voice_aisle_agent.agent.nodes.answerer import answerer
 from voice_aisle_agent.agent.nodes.answerer_model import SCHEMA
@@ -1007,13 +1008,44 @@ def test_only_a_finite_price_above_zero_counts(bad):
     assert sentence == f"{SCOPE}Maple Blocks Set is the cheapest at $19.99." and "Odd Rattle" not in sentence
 
 
-def test_one_priced_product_cannot_be_compared_and_none_priced_adds_nothing():
+def test_one_priced_product_cannot_be_compared():
     one = asked(CA, toy("c-8", "Plain Rattle", price=None))
     assert first_line(one) == "Only one product here lists a price, so I can't compare prices."
     assert one.updates["draft_answer"]["spoken_summary"] == "Only one product here lists a price, so I can't compare prices. Details are on screen."
     assert first_line(asked(CA)) == "Only one product here lists a price, so I can't compare prices."
-    none = asked(toy("c-9", "Plain Rattle", price=None), toy("c-10", "Odd Rattle", price=0))
-    assert none.updates["draft_answer"] == template(toy("c-9", "Plain Rattle", price=None), toy("c-10", "Odd Rattle", price=0), user_text=ASK)
+
+
+NO_PRICE_TEXT = "None of the products listed here shows a price, so I can't say which is cheapest."
+
+
+def test_no_priced_row_answers_a_cheapest_question_with_its_own_sentence_and_spoken_line():
+    nameless = (toy("c-9", "Plain Rattle", price=None), toy("c-10", "Odd Rattle", price=0))
+    result = asked(*nameless)
+    answer = result.updates["draft_answer"]
+    assert first_line(result) == NO_PRICE_TEXT and answer["spoken_summary"] == "None of these shows a price, so I can't say which is cheapest. Details are on screen."
+    assert answer["text"].split("\n", 1)[1] == template(*nameless)["text"]              # the table text is unchanged
+    assert "cheapest at" not in answer["text"] and "Only one product" not in answer["text"]
+
+
+def test_the_no_price_wording_has_no_claim_the_voice_check_and_the_critic_accept_it():
+    nameless = (toy("c-9", "Plain Rattle", price=None), toy("c-10", "Odd Rattle", price=None))
+    answer = asked(*nameless).updates["draft_answer"]
+    assert not any(pattern.search(NO_PRICE_TEXT + " " + answer["spoken_summary"]) for pattern in CLAIM_PATTERNS)
+    assert spoken_ok(answer["spoken_summary"], answer["comparison_table"], {})
+    st = state(*nameless, user_text=ASK)
+    st.update(answerer(st, Dependencies(rag_search=None, web_search=None)).updates)
+    assert critic(st, Dependencies(rag_search=None, web_search=None)).updates["critic_report"] == {"grounded": True, "issues": []}
+
+
+def test_a_repair_keeps_the_no_price_sentence_and_a_question_without_the_word_adds_nothing():
+    nameless = (toy("c-9", "Plain Rattle", price=None), toy("c-10", "Odd Rattle", price=None))
+    answer = asked(*nameless).updates["draft_answer"]
+    ghost = {**answer["comparison_table"][1], "doc_id": "not-retrieved"}
+    retrieved = [{"doc_id": "c-9", "score": 0.9, "product": nameless[0]}]
+    fixed = _drop_unverified({**answer, "comparison_table": [answer["comparison_table"][0], ghost]}, retrieved, [], max_price=None)
+    assert fixed["text"].split("\n")[0] == NO_PRICE_TEXT
+    plain = asked(*nameless, user_text="show me puzzles")
+    assert plain.updates["draft_answer"] == template(*nameless, user_text="show me puzzles")
 
 
 def test_the_price_that_is_compared_is_the_price_the_table_shows_after_the_live_price_rule():
