@@ -41,6 +41,9 @@ Four turns each, the same four requests.
 | defaults (90 s deadline, 4 retries) | 40 s | 49.2 s | the template answered |
 | `LLM_DEADLINE_S_ANSWERER=20`, `LLM_MAX_RETRIES_ANSWERER=1` | 20 s | 21.0 s | the template answered |
 
+- The two rows are a comparison of two configurations on a refused connection. Two settings changed between them: the router deadline (40 s to 20 s) and the answerer (90 s and 4 retries to 20 s and 1 retry). The effect of each change is not measured.
+- The outage latency with the recommended settings (router 40 s, answerer 20 s, 1 retry) was not measured.
+
 - Recommended answerer settings: `LLM_DEADLINE_S_ANSWERER=20` and `LLM_MAX_RETRIES_ANSWERER=1`. They live in the demo launcher outside the repository. Whether they are applied is not recorded in the repository.
 
 ### D. The answerer (pull request 98, merged)
@@ -61,11 +64,12 @@ Four turns each, the same four requests.
 | Failure | Status |
 |---|---|
 | "9 years of" dropped the child age | open, pull request 113 |
-| The same injection, one word apart, passed the guard | open, pull request 108 |
+| The same injection, one word apart, passed the guard | open, tracked on issue 77 (item z: an ASR "problem" for "prompt" moved a prompt injection from the input guard to the model path); the input guard is unchanged by pull request 108 |
+| The rules-router fallback does not recognise unsafe phrases | open, pull request 108 changes the rules-router fallback (`router.py`) and leaves the input guard (`rule_guard` in `deps.py`) unchanged |
 | The spoken summary was cut at 15 s | pull request 98 merged; the seconds were not measured again |
 | The age text on the card | pull request 114 merged; issue 119 is open |
 | A failed router model call is not recorded in the trace | open, pull request 101 and issue 83; the error text in the trace is cut at 120 characters and the full message is stored nowhere |
-| Round 1 cases 07 and 08 | the planner adds `web.search` when the router sets `needs_live_data` or the text has a live word (`planner.py`, lines 81 to 83); a router flag is the probable trigger; this is inferred and not confirmed; details are in pull request 117, a draft |
+| Round 1 cases 07 and 08 | the planner adds `web.search` when the router sets `needs_live_data` or the text has a live word (`planner.py`, lines 81 to 83); both scenario texts are on main at 1500d24 (`eval/scenarios/b12-07-no-match.json` and `eval/scenarios/b12-08-budget-limit.json`) and neither input matches the planner's live-word pattern; the C2 handoff does not contain the router's actual `needs_live_data` value, so a router flag stays an inference and is not confirmed; details are in pull request 117, a draft |
 
 ## Not fixed before the demo
 - The router deadline in code (issue 123). It is for after the demo.
@@ -78,7 +82,7 @@ Four turns each, the same four requests.
 - A real network, other machines, a hung or slow connection.
 - The cause of the replaced "ten dollars" summary.
 - The two unexplained waits in B.
-- That the texts of cases 07 and 08 have no live word. Those texts are not on main.
+- The router's actual `needs_live_data` value in cases 07 and 08: the C2 handoff does not contain it.
 - The two-call reproduction in A: the numbers come from the console output of that run, which was not saved as a record.
 
 ## Decision or next step
