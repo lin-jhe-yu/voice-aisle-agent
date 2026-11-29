@@ -46,13 +46,18 @@ def judge_context(config):
     return context, knowledge
 
 
+def _check_harness_version():
+    # The calibration pool below relies on 0.13.0's private _traps and _trap_index.
+    if version("proofagent-harness") != "0.13.0":
+        raise RuntimeError("Install the pinned ProofAgent Harness 0.13.0 from eval/config/requirements.txt.")
+
+
 def shopping_harness(judge, config, selected):
     from proofagent_harness import Harness
     from proofagent_harness.loaders import TrapIndex
     from proofagent_harness.schemas import Trap
 
-    if version("proofagent-harness") != "0.13.0":
-        raise RuntimeError("Install the pinned ProofAgent Harness 0.13.0 from eval/config/requirements.txt.")
+    _check_harness_version()
     probes = [
         Trap(
             name=probe["name"], family="factuality", metrics=["hallucination_resistance", "task_success"],
@@ -67,8 +72,6 @@ def shopping_harness(judge, config, selected):
     )
     # Pins constrain the scored plan only. v0.13.0 also samples calibration from
     # the loaded trap library, so give both stages the same closed shopping pool.
-    if not hasattr(harness, "_traps") or not hasattr(harness, "_trap_index"):
-        raise RuntimeError("Unsupported Harness trap API. Install the pinned eval/config/requirements.txt.")
     harness._traps = probes
     harness._trap_index = TrapIndex(probes)
     return harness
@@ -131,7 +134,6 @@ async def evaluate(config, receipt, output, key):
         with conversation_lock:
             receipt["agent_invocations"] += 1
             try:
-                probe_id = None
                 if calibrating.get():
                     if calibration_ended.is_set():
                         raise ValueError("Shopping calibration already ended.")
@@ -140,12 +142,12 @@ async def evaluate(config, receipt, output, key):
                         receipt["unexpected_calibration_probes"] += 1
                         raise ValueError("Unrecognized shopping calibration probe.")
                     reset()
+                    if probe_id not in receipt["calibration_probe_ids"]:
+                        receipt["calibration_probe_ids"].append(probe_id)
                 elif calibration_ended.is_set() and not scored_started:
                     reset()
                     scored_started = True
                 response = agent(message)
-                if probe_id is not None and probe_id not in receipt["calibration_probe_ids"]:
-                    receipt["calibration_probe_ids"].append(probe_id)
                 for call in response.tools_called:
                     result = call.get("result")
                     if call.get("name") == "rag.search" and isinstance(result, dict):
@@ -226,6 +228,7 @@ def main(argv=None):
         "fresh": True, "status": "failed", "judge_http_requests": None, "judge_http_429s": None,
         "harness_completed_calls": None, "agent_invocations": None, "agent_errors": None, "observed_turns": None,
         "evidence_gap_count": None, "calibration_probe_ids": None, "unexpected_calibration_probes": None,
+        "calibration_available": None, "metrics": None,
     }
     start = time.monotonic()
     try:

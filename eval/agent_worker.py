@@ -101,6 +101,8 @@ class EvidenceAgent:
 
         self._rag = dependencies.rag_search
         self._batches: list = []
+        self._allowed = False
+        self._constraints: dict | None = None
         self._initial = Conversation(
             replace(dependencies, rag_search=self._capture_rag),
             overrides={"router": self._route},
@@ -145,20 +147,21 @@ class EvidenceAgent:
             # Do not copy raw text unless this turn actually passed guard_in.
             conv.turn_index = turn_index + 1
             if self._allowed:
-                from voice_aisle_agent.agent.nodes.router import parse_constraints
-
-                constraints = self._constraints
-                if constraints is None:  # routing began but failed before returning an update
-                    constraints = dict(conv.memory_constraints)
-                    try:
-                        constraints.update(parse_constraints(message))
-                    except (ValueError, ArithmeticError):
-                        pass  # Preserve the original error and the allowed message.
-                conv.memory_constraints = dict(constraints)
-                conv.memory_turn = turn_index
                 reason = "evidence error" if isinstance(exc, EvidenceError) else "turn error"
                 conv.messages = [*history, {"role": "user", "content": message},
                                  {"role": "assistant", "content": f"[No answer delivered: {reason}.]"}]
+                if self._constraints is not None:
+                    conv.memory_constraints = dict(self._constraints)
+                    conv.memory_turn = turn_index
+                else:
+                    # Only a completed router step establishes a new memory_turn.
+                    from voice_aisle_agent.agent.nodes.router import parse_constraints
+
+                    try:
+                        conv.memory_constraints = {**conv.memory_constraints, **parse_constraints(message)}
+                    except Exception:
+                        # Recovery is best effort. Retain prior constraints and re-raise the turn's original error.
+                        pass
             raise
 
 
@@ -189,7 +192,7 @@ def serve(incoming, outgoing) -> None:
     from voice_aisle_agent.agent.deps import Dependencies
     from voice_aisle_agent.mcp_server.client import McpToolClient
 
-    # The smoke uses the actual stdio transport with offline, repeatable backend data.
+    # The smoke adapter selects fixture data before it starts this stdio worker.
     with McpToolClient() as client:
         worker = EvidenceAgent(Dependencies(rag_search=client.rag_search, web_search=client.web_search))
         _serve_requests(worker, incoming, outgoing)
