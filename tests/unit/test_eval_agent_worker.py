@@ -161,7 +161,8 @@ def test_failed_turn_keeps_allowed_user_and_followup_filters(agent, monkeypatch,
         with pytest.raises(RuntimeError, match="fixture fault"):
             agent.turn(changed)
 
-    assert conv.turn_index == 2 and conv.memory_turn == 1
+    assert conv.turn_index == 2
+    assert conv.memory_turn == (0 if failure == "router" else 1)
     assert conv.messages[-2:] == [
         {"role": "user", "content": changed},
         {"role": "assistant", "content": "[No answer delivered: turn error.]"},
@@ -169,6 +170,38 @@ def test_failed_turn_keeps_allowed_user_and_followup_filters(agent, monkeypatch,
     followup = agent.turn("Which of those is the cheapest?")
     assert followup["tools_called"][0]["args"]["filters"] == {"max_price": 30, "child_age_years": 9}
     assert len(conv.messages) == 6 and conv.turn_index == 3
+
+
+def test_constraint_recovery_error_preserves_history_and_original_error(agent, monkeypatch):
+    from voice_aisle_agent.agent.nodes import router as router_module
+
+    agent.turn("A science kit under $50 for a 12-year-old.")
+    conv = agent.conversation
+    original_constraints = dict(conv.memory_constraints)
+    original_history = list(conv.messages)
+    change = "A science kit under $30 for a 9-year-old."
+
+    def fail_routing(*args, **kwargs):
+        raise RuntimeError("original router failure")
+
+    def fail_recovery(message):
+        raise KeyError("unexpected parser failure")
+
+    with monkeypatch.context() as fault:
+        fault.setattr(router_module, "router", fail_routing)
+        fault.setattr(router_module, "parse_constraints", fail_recovery)
+        with pytest.raises(RuntimeError, match="original router failure"):
+            agent.turn(change)
+
+    assert conv.messages == original_history + [
+        {"role": "user", "content": change},
+        {"role": "assistant", "content": "[No answer delivered: turn error.]"},
+    ]
+    assert conv.turn_index == 2 and conv.memory_turn == 0
+    assert conv.memory_constraints == original_constraints
+    followup = agent.turn("Which of those is the cheapest?")
+    assert followup["tools_called"][0]["args"]["filters"] == {"max_price": 50, "child_age_years": 12}
+    assert conv.turn_index == 3 and len(conv.messages) == 6
 
 
 def test_failed_blocked_turn_keeps_prior_history_and_skips_its_index(agent, monkeypatch):
