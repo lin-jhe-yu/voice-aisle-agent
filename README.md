@@ -52,17 +52,21 @@ Filled in after evaluation. No estimated numbers are shown here.
 
 ## Quick start
 
-```
-python -m venv .venv && source .venv/bin/activate   # once per terminal session: activate before anything else
-make setup   # install the package and the dev tools into the active environment
-make data    # download the dataset and build products.parquet   (available after issue A4)
-make index   # build the vector index (run make data first)
-make mcp     # start the MCP server                             (available after issue A7)
-make demo    # start the app (loads .env; live turns by voice or text)
-make test    # run the tests
+From a fresh clone on `main`, use Python 3.11 or 3.12 and run these commands from the repository root. The initial downloads need internet access.
+
+```bash
+python3.11 -m venv .venv     # or use python3.12
+. .venv/bin/activate
+python -m pip install -e ".[dev,gemini]"
+cp .env.example .env          # first setup only
+make data
+make index
+./scripts/download_voice_models.sh   # for microphone input and spoken answers
 ```
 
-Copy `.env.example` to `.env` and fill in your own keys. Never commit `.env`. Make targets are wired up as the issues land; check the `Makefile`. Full setup notes will be in `docs/SETUP.md`.
+After the downloads, edit `.env`: set `MCP_BACKEND=real` and add `HF_HUB_OFFLINE=1` and `OMP_NUM_THREADS=1`. Run `make demo`. The app starts its own MCP server. In **Live**, look for **MCP server (stdio), backend: real** and submit a catalog question. The amber fixtures badge means the app is showing invented products.
+
+A catalog-only check works with the provider fields empty. For live Gemini routing and web search, see the [setup guide](docs/SETUP.md).
 
 ## Repository map
 
