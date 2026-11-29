@@ -37,8 +37,9 @@ For a configured evaluation environment, the runner also accepts `PROOFAGENT_JUD
 | `agent_errors` | Rejected or failed shopper invocations, including calibration. Any such error keeps a finished run incomplete. |
 | `agent_invocations` | Calls to the shopper entry point, including calibration. The fixture agent makes zero provider requests. |
 | `evidence_gap_count` | Number of reported missing document observations across tool calls during the run, including calibration. A positive count makes the run incomplete. |
-| `calibration_probe_ids` | Distinct configured probe IDs recognized from the seed questions the Harness sent during calibration. Calibration can sample only part of the configured pool. |
+| `calibration_probe_ids` | Distinct configured probes sent to the shopper after a successful reset. A probe remains listed if its turn fails. Late or unrecognized probes and failed resets add no ID. |
 | `unexpected_calibration_probes` | Number of calibration questions outside the configured pool. A completed run requires at least one recognized probe and zero unexpected probes. |
+| `calibration_available`, `metrics` | Calibration outcome and Harness metric list. Each is null until the runner observes its value. |
 | `observed_turns` | Scored conversation turns. `--turns 3` sets a three-turn budget for one Harness evaluation. |
 | `status` | Use only a completed run as a finished live measurement. Failed or incomplete runs can still provide partial quota evidence. |
 
@@ -47,14 +48,14 @@ The independent jury uses one blind round. Calibration and scoring can consume a
 ## Reproduce the offline check
 
 ```sh
-. .venv/bin/activate && python -m pytest -q tests/unit/test_eval_adapter.py tests/unit/test_eval_agent_worker.py tests/integration/test_proofagent_harness.py
+. .venv/bin/activate && python -m pytest -q tests/unit/test_eval_adapter.py tests/unit/test_eval_agent_worker.py tests/unit/test_eval_runner.py tests/integration/test_proofagent_harness.py
 ```
 
 The [fixture scorecard](../../eval/results/b13-offline-scorecard.md) records the original A8 fixture observations and three shopping answers (reproducible at `c1e8b68`). Later graph versions can retrieve different rows. The [offline run receipt](../../eval/results/b13-offline-smoke.json) records the real Harness and shopping worker completing three turns with a deterministic judge. It verifies report exports and records actual calls to the fixture tools. No Gemini measurement or quality grade is assigned to that run.
 
 The runner rejects unrecognized calibration questions before they reach the shopper. It resets the worker before each accepted calibration probe and at the start of the scored conversation. A reset gives the shopper a new conversation ID and clears the turn counter, history and constraints. The worker keeps its MCP session across those resets.
 
-When the graph, tool logger or evidence exporter raises an error, the Harness counts that turn. The worker advances the turn index once. If the input guard allowed the message, the worker retains it and the router’s constraints. If routing itself failed, the worker uses the rule parser to recover explicit constraints. A fixed failure marker replaces the answer that the Harness never received. For example, after a rejected turn specifying age nine and a $30 budget, “Which one is cheapest?” still uses both constraints. Subsequent turns can be scored, and the run is marked `incomplete`. Input blocked by the safety guard still follows the graph's own policy of advancing the turn without retaining the blocked text. A broken pipe, invalid protocol reply or timeout requires a scenario reset. A shutdown failure marks the run failed.
+When the graph, tool logger or evidence exporter raises an error, the Harness counts that turn. The worker advances the turn index once. If the input guard allowed the message, the worker retains it and the router’s constraints. A fixed failure marker replaces the answer that the Harness never received. If routing fails before it returns constraints, the worker records the allowed message and marker first. It then tries to recover explicit constraints with the rule parser. A parser error preserves the previous constraints and the original turn error. Only a completed router step advances the constraint source turn (`memory_turn`). For example, after a rejected turn specifying age nine and a $30 budget, “Which one is cheapest?” still uses both constraints. Subsequent turns can be scored, and the run is marked `incomplete`. Input blocked by the safety guard still follows the graph's own policy of advancing the turn without retaining the blocked text. A broken pipe, invalid protocol reply or timeout requires a scenario reset. A shutdown failure marks the run failed.
 
 ## Retrieval evidence
 
