@@ -50,7 +50,10 @@ The answerer has no repair message of its own: a reply that is not valid JSON ge
 
 ## Few-shot examples
 
-`prompts/router.md` holds eight input and output pairs, lines 23 to 45 (inputs at 23, 26, 29, 32, 35, 38, 41 and 44, each followed by its output), under "Examples (the output has the same four fields every time):" at line 21. `prompts/answerer_critic.md` holds three pairs, lines 25 to 35 (inputs at 25, 29 and 33, each followed by a Products line and an output), under "Examples (the output has the same two fields every time):" at line 23.
+Two prompt files hold example pairs (an input and its output). Counts and lines were read on main at 1500d24; the files can grow, and no test pins them.
+
+- `prompts/router.md`: eight example pairs. Input lines: 23, 26, 29, 32, 35, 38, 41 and 44, each followed by its output. The heading is "Examples (the output has the same four fields every time):" at line 21.
+- `prompts/answerer_critic.md`: three example pairs. Input lines: 25, 29 and 33, each followed by a Products line and an output. The heading is "Examples (the output has the same two fields every time):" at line 23.
 
 ## MCP tool descriptions and schemas
 
