@@ -4,13 +4,14 @@ The fake model below returns what a provider returns, including None values, wro
 network, no keys. Test names say the case. Run one group alone with: pytest tests/unit/test_router.py -k brand
 """
 import json
+import types
 
 import pytest
 
 from voice_aisle_agent.agent.conversation import Conversation
 from voice_aisle_agent.agent.deps import Dependencies
 from voice_aisle_agent.agent.fakes import FakeRagSearch, FakeWebSearch
-from voice_aisle_agent.agent.llm import LLMCallError, LLMResponse, Usage
+from voice_aisle_agent.agent.llm import LLMCallError, LLMResponse, StructuredOutputError, Usage
 from voice_aisle_agent.agent.nodes.router import router
 from voice_aisle_agent.agent.prompts import load_prompt
 
@@ -174,7 +175,6 @@ def test_a_constraint_key_outside_the_contract_is_dropped():
 
 
 # ---- a failed model call never crashes the turn ----------------------------------------------------------
-from voice_aisle_agent.agent.llm import StructuredOutputError  # noqa: E402
 
 FAILURES = {
     "provider error": LLMCallError("gemini call failed with HTTP 503", status=503, attempts=3),
@@ -768,19 +768,12 @@ def test_a_number_glued_to_a_word_and_a_dot_is_not_an_age():
 
 
 # ---- a failed model call is recorded in the contract format of #91 (rule 7 of agent_state.md; #83) -------------------
-import types  # noqa: E402
-from pathlib import Path  # noqa: E402
+def call_validator(contract_validator):
+    """One entry of steps[].llm_calls, checked with the shared contract validator (registry and format checks of tests/conftest.py)."""
+    trace = contract_validator("trace.schema.json")
+    return trace.evolve(schema={"$ref": trace.schema["$ref"] + "#/properties/steps/items/properties/llm_calls/items"})
 
-import jsonschema  # noqa: E402
-from referencing import Registry, Resource  # noqa: E402
 
-from voice_aisle_agent.agent.llm import StructuredOutputError  # noqa: E402,F811
-
-_CONTRACTS = {p.name: json.loads(p.read_text(encoding="utf-8")) for p in (Path(__file__).resolve().parents[2] / "docs" / "contracts").glob("*.schema.json")}
-_REGISTRY = Registry().with_resources([(s["$id"], Resource.from_contents(s)) for s in _CONTRACTS.values()])
-TRACE_VALIDATOR = jsonschema.Draft202012Validator({"$ref": _CONTRACTS["trace.schema.json"]["$id"]}, registry=_REGISTRY)
-CALL_VALIDATOR = jsonschema.Draft202012Validator(
-    {"$ref": _CONTRACTS["trace.schema.json"]["$id"] + "#/properties/steps/items/properties/llm_calls/items"}, registry=_REGISTRY)
 ROUTER_PROMPT = {"file": "prompts/router.md", "version": load_prompt("router").version}
 
 
@@ -812,13 +805,13 @@ def route_with(model, text="a gift for my 18 month old under $20", **extra):
 
 
 @pytest.mark.parametrize("name", RECORDED)
-def test_a_failed_first_call_is_recorded_in_the_contract_format_with_the_prompt(name):
+def test_a_failed_first_call_is_recorded_in_the_contract_format_with_the_prompt(name, contract_validator):
     error, error_type, http, last_http, attempts, has_usage = RECORDED[name]
     result = route_with(NamedModel(error))
     assert result.updates["constraints"] == {"max_price": 20.0, "child_age_years": 1.5} and result.errors[0].startswith("router: model failed:")      # the rules, as before
     assert result.prompt == ROUTER_PROMPT and len(result.llm_calls) == 1
     call = result.llm_calls[0]
-    CALL_VALIDATOR.validate(call)
+    call_validator(contract_validator).validate(call)
     assert call["outcome"] == "error" and call["error_type"] == error_type and call["http_status"] == http and call["last_http_status"] == last_http
     assert call["provider"] == "fake" and call["model_id"] == "fake-model-1" and call["attempts"] == attempts      # the REQUESTED model
     assert isinstance(call["latency_ms"], int) and call["latency_ms"] >= 0 and "finish_reason" not in call
@@ -826,10 +819,10 @@ def test_a_failed_first_call_is_recorded_in_the_contract_format_with_the_prompt(
     assert not has_usage or (call["input_tokens"], call["output_tokens"], call["thinking_tokens"]) == (120, 30, 0)
 
 
-def test_a_failed_repair_call_gives_the_ok_call_and_then_the_failed_repair_call():
+def test_a_failed_repair_call_gives_the_ok_call_and_then_the_failed_repair_call(contract_validator):
     result = route_with(NamedModel(NO_LIVE_FLAG, LLMCallError("503 unavailable", status=503, attempts=1)), "a puzzle under $20")
     assert [c["outcome"] for c in result.llm_calls] == ["ok", "error"] and result.prompt == ROUTER_PROMPT
-    CALL_VALIDATOR.validate(result.llm_calls[1])
+    call_validator(contract_validator).validate(result.llm_calls[1])
     assert result.llm_calls[1]["http_status"] == 503 and result.llm_calls[1]["model_id"] == "fake-model-1" and "finish_reason" not in result.llm_calls[1]
     assert "repair failed" in result.errors[0]
 
@@ -843,11 +836,11 @@ def test_a_model_factory_that_fails_makes_no_call_record_and_no_prompt_because_n
     assert result.updates["constraints"] == {"max_price": 20.0, "child_age_years": 1.5}
 
 
-def test_through_the_graph_a_failing_router_model_gives_a_valid_trace_and_the_answer_path_still_works():
+def test_through_the_graph_a_failing_router_model_gives_a_valid_trace_and_the_answer_path_still_works(contract_validator):
     deps = Dependencies(rag_search=FakeRagSearch(), web_search=FakeWebSearch(),
                         llm=lambda role: NamedModel(LLMCallError("503 unavailable", status=503, attempts=3)) if role == "router" else None)
     trace = Conversation(deps).ask("a science kit for my nine year old under thirty dollars")
-    TRACE_VALIDATOR.validate(trace)
+    contract_validator("trace.schema.json").validate(trace)
     step = next(s for s in trace["steps"] if s["node"] == "router")
     assert step["prompt"] == ROUTER_PROMPT and [c["outcome"] for c in step["llm_calls"]] == ["error"] and step["llm_calls"][0]["http_status"] == 503
     assert trace["answer"]["comparison_table"] and trace["answer"]["safety"]["blocked"] is False
