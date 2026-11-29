@@ -4,6 +4,7 @@ The current page is ui/app.py and stays the default; this file changes nothing i
 functions for the length of one run (and puts them back), then calls the page's own `main()`:
 
 - `_render_products`: one comparison table instead of the cards and the data frame.
+- `_render_conversation`: a copy of the page's function with only the spoken block changed (one bar and a small chip).
 
 Like app.py, the top-level imports are standard library only: Streamlit and the agent code are imported inside functions, so the
 helpers can be tested without Streamlit. Every trace value that goes into HTML goes through `app._e` first.
@@ -74,7 +75,50 @@ def render_products(st, trace: dict) -> None:
     st.html(comparison_table_html(trace))
 
 
-PATCHED = {"_render_products": render_products}
+SHORTENED_CHIP = "Shortened to fit 15 s"
+
+
+def render_conversation(st, trace: dict, *, autoplay: bool = False) -> None:
+    """A copy of app._render_conversation. Only the spoken block differs: one bar with the spoken sentence and, only when the speech
+    layer shortened it, a small chip; the italic box and the yellow note are gone. The audio element, its caption and the muted note
+    for a missing file are as on the current page."""
+    from voice_aisle_agent.ui import app
+
+    view = app.transcript_view(trace)
+    st.html(app.section_html("You said" if view["modality"] == "audio" else "You typed"))
+    st.html(app.bubble_html(view))
+    if view["segments"]:
+        with st.expander("Transcript segments"):
+            st.text("\n".join(view["segments"]))
+
+    answer = trace["answer"]
+    st.html(app.section_html("Answer"))
+    if answer["safety"]["blocked"]:
+        st.html(app.note_html("This request was blocked by the safety check.", "danger"))
+        for reason in app.block_reasons(trace):
+            st.html(app.note_html(reason, "danger"))
+    for flag in answer["safety"]["flags"]:
+        st.html(app.note_html(f"Safety: {flag}", "warn"))
+    st.html(f'<div class="va-answer">{app._e(answer["text"])}</div>')
+    for error in trace["errors"]:
+        st.html(app.note_html(error, "warn"))
+    if answer["missing_info"]:
+        st.html(app.note_html("Not in the data: " + ", ".join(answer["missing_info"])))
+
+    st.html(app.section_html("Spoken summary"))
+    spoken = app.spoken_view(trace)
+    chip = f'<span class="v3-chip">{SHORTENED_CHIP}</span>' if spoken["shortened"] else ""
+    st.html(f'<div class="v3-spoken-bar">{chip}<span class="v3-spoken-text">&ldquo;{app._e(spoken["text"])}&rdquo;</span></div>')
+    audio_path, reason = app.resolve_audio(trace)
+    if audio_path:
+        st.audio(str(audio_path), autoplay=autoplay)
+        # The player shows the file's real length; the trace's duration_s could disagree with it.
+        st.caption(f"Synthesized in {trace['tts']['latency_ms']} ms")
+    else:
+        st.html(app.note_html(reason))
+
+
+PATCHED = {"_render_products": render_products, "_render_conversation": render_conversation}
 
 
 def main() -> None:

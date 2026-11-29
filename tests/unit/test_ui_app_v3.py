@@ -5,7 +5,9 @@ agent code are imported inside functions, so the helpers can be tested without S
 """
 import ast
 import copy
+import json
 import sys
+import wave
 from pathlib import Path
 
 import pytest
@@ -29,10 +31,12 @@ def _offline(monkeypatch, tmp_path):
 
 
 def _render(page_file, trace_name):
+    """Replay one trace: a fixture name, or the path of a saved trace."""
     testing = pytest.importorskip("streamlit.testing.v1")
     at = testing.AppTest.from_file(str(page_file), default_timeout=30).run()
     at.radio[0].set_value(app.MODE_REPLAY).run()
-    at.selectbox[0].select(ROOT / "fixtures" / trace_name).run()
+    path = trace_name if isinstance(trace_name, Path) else ROOT / "fixtures" / trace_name
+    at.selectbox[0].select(path).run()
     assert not at.exception, at.exception
     return at, "".join(element.proto.body for element in at.get("html"))
 
@@ -139,3 +143,67 @@ def test_app_v3_imports_only_the_standard_library_at_the_top():
         elif isinstance(node, ast.ImportFrom) and node.level == 0:
             modules.append((node.module or "").split(".")[0])
     assert [m for m in modules if m not in sys.stdlib_module_names] == []
+
+
+def _saved(tmp_path, change, name="trace-v3test.json", base="agent_trace.json"):
+    """Write a changed copy of a fixture where the replay picker lists saved traces (the test's own LOG_DIR)."""
+    trace = _trace(base)
+    change(trace)
+    folder = tmp_path / "logs" / "traces"
+    folder.mkdir(parents=True, exist_ok=True)
+    path = folder / name
+    path.write_text(json.dumps(trace), encoding="utf-8")
+    return path
+
+
+def _wav(tmp_path):
+    path = tmp_path / "spoken.wav"
+    with wave.open(str(path), "wb") as out:
+        out.setnchannels(1)
+        out.setsampwidth(2)
+        out.setframerate(8000)
+        out.writeframes(b"\x00\x00" * 800)
+    return path
+
+
+def _shorten(trace, audio=None):
+    trace["tts"]["spoken_text"] = "I found three science kits."
+    if audio:
+        trace["tts"]["audio_path"] = str(audio)
+
+
+def test_the_spoken_bar_shows_the_chip_only_when_the_speech_was_shortened(monkeypatch, tmp_path):
+    _offline(monkeypatch, tmp_path)
+    short = _render(APP_V3_FILE, _saved(tmp_path, _shorten))[1]
+    full = _render(APP_V3_FILE, "agent_trace.json")[1]
+    assert "Shortened to fit 15 s" in short and "Shortened to fit 15 s" not in full
+    assert "I found three science kits." in short
+
+
+def test_the_spoken_bar_replaces_the_italic_box_and_the_yellow_note(monkeypatch, tmp_path):
+    _offline(monkeypatch, tmp_path)
+    html = _render(APP_V3_FILE, _saved(tmp_path, _shorten))[1]
+    assert 'class="va-spoken"' not in html and "Shortened for speech" not in html
+    assert html.count('class="v3-spoken-bar"') == 1
+
+
+def test_the_audio_element_and_its_caption_are_kept_and_a_missing_file_gets_the_muted_note(monkeypatch, tmp_path):
+    _offline(monkeypatch, tmp_path)
+    audio = _wav(tmp_path)
+    at, html = _render(APP_V3_FILE, _saved(tmp_path, lambda t: _shorten(t, audio)))
+    assert len(at.get("audio")) == 1
+    assert f"Synthesized in {_trace()['tts']['latency_ms']} ms" in "".join(c.proto.body for c in at.caption)
+    at, html = _render(APP_V3_FILE, "agent_trace.json")                              # the fixture's audio file does not exist
+    assert len(at.get("audio")) == 0 and "not found" in html
+
+
+def test_the_answer_the_transcript_and_the_safety_notes_still_render_as_on_the_current_page(monkeypatch, tmp_path):
+    _offline(monkeypatch, tmp_path)
+    trace = _trace()
+    _, html = _render(APP_V3_FILE, "agent_trace.json")
+    assert app._e(trace["answer"]["text"]) in html and app._e(trace["input"]["text"]) in html
+    assert '<div class="va-section">Answer</div>' in html and '<div class="va-section">Spoken summary</div>' in html
+    blocked = _render(APP_V3_FILE, "agent_trace_blocked.json")[1]
+    assert "This request was blocked by the safety check." in blocked
+    for flag in _trace("agent_trace_followup.json")["answer"]["safety"]["flags"]:
+        assert f"Safety: {flag}" in _render(APP_V3_FILE, "agent_trace_followup.json")[1]
