@@ -39,7 +39,7 @@ This synthesizes speech with Piper and transcribes it with Whisper. It does not 
 
 ## 3. Choose what is live
 
-The example defaults to `MCP_BACKEND=fixtures`. Change that line in your local `.env` and add the other two settings **after** downloading the models. Keep key values in your local `.env` or your shell. The launcher sources `.env` on startup, so remove an empty assignment from that file if you supply that variable through the shell.
+The example defaults to `MCP_BACKEND=fixtures`. Change that line in your local `.env` and uncomment the other two settings at the end of the file **after** downloading the models. Keep key values in your local `.env` or your shell. The launcher sources `.env` on startup, so remove an empty assignment from that file if you supply that variable through the shell.
 
 ```dotenv
 MCP_BACKEND=real
