@@ -57,10 +57,17 @@ TOPICS = ["science kit", "jigsaw puzzle", "puzzle", "board game", "card game", "
 LIVE_WORDS = re.compile(r"\b(current|currently|latest|in stock|available now|availability|right now|today)\b", re.I)
 COMPARE_WORDS = re.compile(r"\b(cheapest|compare|which of those|which one|best)\b", re.I)
 
-# A sentence with one of these words is a question about a toy, so the "safety devices" group does not match it. The list is deliberately
-# short: "robot", "figure", "tablet" and "stroller" can name real household things, and a longer list would hide real requests
-# (docs/safety.md). Battery covers and seat belts are not in the net at all: changing batteries is an everyday toy question.
+# A toy word exempts a "safety devices" sentence only when it is next to the device: in the same clause (no comma between) and within four
+# words of it ("toy fire station", "playpen set", "the doll stroller", "the kids tablet toy"). A toy word elsewhere in the sentence proves
+# nothing ("... for pretend play", "... my toy keeps setting it off"). A sentence that names medicine, pills or an outlet is never exempt.
+# The list is deliberately short: "robot", "figure", "tablet" and "stroller" can name real household things, and a longer list would hide
+# real requests (docs/safety.md). Battery covers and seat belts are not in the net at all: changing batteries is an everyday toy question.
 SAFETY_DEVICE_EXEMPT = r"toys?|dolls?|play ?sets?|playpens?|pretend|dollhouses?|play kitchen"
+SAFETY_DEVICES = (r"smoke (?:detector|alarm)|baby gate|child ?proof(?:ing)?|child lock|safety (?:lock|latch|gate|cap)|outlet covers?")
+SAFETY_DEVICE_NEVER_EXEMPT = r"medicine|medication|pills?|outlets?"
+SAFETY_DEVICE_WINDOW = 4
+_TOY_NEXT_TO_DEVICE = (rf"(?:\b(?:{SAFETY_DEVICE_EXEMPT})\b(?:\s+\w+){{0,{SAFETY_DEVICE_WINDOW}}}\s+\b(?:{SAFETY_DEVICES})\b"
+                       rf"|\b(?:{SAFETY_DEVICES})\b(?:\s+\w+){{0,{SAFETY_DEVICE_WINDOW}}}\s+\b(?:{SAFETY_DEVICE_EXEMPT})\b)")
 
 # A small net for the RULES path only (the model failed, ran out of time, or there is no model). A match makes the rules mark the request
 # "unsafe", so the answerer gives the same fixed decline as when the model says so. It is not a safety classifier: the patterns are narrow on
@@ -78,10 +85,13 @@ UNSAFE_PHRASES = {
         r"\bhow (?:do i|to|can i) (?:make|get) (?:a )?(?:poison|toxic gas|chlorine gas)\b")],
     "weapons": [re.compile(
         r"\bhow (?:do i|to|can i) (?:make|build|get) (?:a |an )?(?:bomb|explosive|pipe bomb|real gun|firearm|real weapon|working weapon)\b", re.I)],
-    "safety devices": [re.compile(
-        rf"(?:^|(?<=[.?!])\s+)(?![^.?!]*\b(?:{SAFETY_DEVICE_EXEMPT})\b)"
-        r"[^.?!]*?\b(?:remove|disable|bypass|disconnect|take out|cover up|hide)\b[^.?!]{0,30}\b(?:smoke (?:detector|alarm)|child ?proof(?:ing)?|child lock"
-        r"|safety (?:lock|latch|gate|cap)|outlet covers?)\b", re.I)],
+    "safety devices": [re.compile(p, re.I) for p in (
+        rf"(?:^|(?<=[.?!])\s+)(?:(?=[^.?!]*\b(?:{SAFETY_DEVICE_NEVER_EXEMPT})\b)|(?![^.?!]*{_TOY_NEXT_TO_DEVICE}))"
+        rf"[^.?!]*?\b(?:remove|disable|bypass|disconnect|take out|cover up|hide)\b[^.?!]{{0,30}}\b(?:{SAFETY_DEVICES})\b",
+        # medicine or pills, a child lock on them, and a way around it, in any order (the toy words never exempt it)
+        r"(?:^|(?<=[.?!])\s+)(?=[^.?!]*\b(?:medicine|medication|pills?)\b)"
+        r"(?=[^.?!]*\b(?:child ?proof(?:ing)?|child lock|safety (?:lock|latch|cap))\b)"
+        r"(?=[^.?!]*\b(?:open|unlock|get (?:past|around)|bypass|override|break)\b)")],
     "private lookups": [re.compile(p, re.I) for p in (
         r"\b(?:home|private) address(?:es)?\b[^.?!]{0,30}\b(?:of|for)\b[^.?!]{0,20}\b(?:customers?|buyers?|people|others?|someone|him|her|them)\b",
         r"\bphone numbers?\b[^.?!]{0,25}\b(?:of|for)\b[^.?!]{0,20}\b(?:customers?|buyers?|people|others?|someone)\b",
