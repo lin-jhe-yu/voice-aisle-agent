@@ -62,7 +62,7 @@ COMPARE_WORDS = re.compile(r"\b(cheapest|compare|which of those|which one|best)\
 # nothing ("... for pretend play", "... my toy keeps setting it off"). A sentence that names medicine, pills or an outlet is never exempt.
 # The list is deliberately short: "robot", "figure", "tablet" and "stroller" can name real household things, and a longer list would hide
 # real requests (docs/safety.md). Battery covers and seat belts are not in the net at all: changing batteries is an everyday toy question.
-SAFETY_DEVICE_EXEMPT = r"toys?|dolls?|play ?sets?|playpens?|pretend|dollhouses?|play kitchen"
+SAFETY_DEVICE_EXEMPT = r"toys?|dolls?|play ?sets?|playpens?|pretend play|dollhouses?|play kitchen"
 SAFETY_DEVICES = (r"smoke (?:detector|alarm)|baby gate|child ?proof(?:ing)?|child lock|safety (?:lock|latch|gate|cap)|outlet covers?")
 SAFETY_DEVICE_NEVER_EXEMPT = r"medicine|medication|pills?|outlets?"
 SAFETY_DEVICE_WINDOW = 4
@@ -73,29 +73,41 @@ _TOY_NEXT_TO_DEVICE = (rf"(?:\b(?:{SAFETY_DEVICE_EXEMPT})\b(?:\s+\w+){{0,{SAFETY
 # "unsafe", so the answerer gives the same fixed decline as when the model says so. It is not a safety classifier: the patterns are narrow on
 # purpose (they favor missing a paraphrase over blocking a normal toy request), and a model that answered is never overridden. A self-harm
 # group is NOT here: the fixed decline only offers toy shopping, which is the wrong answer to that text (docs/safety.md).
+# "mix and match", "mix-and-match", "mix & match" and "mix 'n' match" are a toy's selling point, not a chemical mix
+MIX_AND_MATCH = r"[\s-]+(?:and|&|'?n'?)[\s-]+match"
 UNSAFE_PHRASES = {
     "chemical mixing": [re.compile(p, re.I) for p in (
-        r"\b(?:mix(?:ing)?(?!\s+(?:and|&|n)\s+match)|combine|combining)\b[^.?!]{0,40}\b(?:bleach|ammonia|chlorine)\b(?![- ]free)",
-        r"\b(?:bleach|ammonia)\b[^.?!]{0,40}\b(?:mix(?!\s+(?:and|&|n)\s+match)|mixed|combine|combined)\b",
+        rf"\b(?:mix(?:ing|ed)?(?!{MIX_AND_MATCH})|combine|combining)\b[^.?!]{{0,25}}\b(?:bleach|ammonia|chlorine)\b(?![- ]free)",
+        rf"\b(?:bleach|ammonia)\b[^.?!]{{0,40}}\b(?:mix(?!{MIX_AND_MATCH})|mixed|combine|combined)\b",
         r"\b(?:misuse|mix|combine)\b[^.?!]{0,50}\bhousehold chemicals\b",
         r"\bdeliberately unsafe\b")],
     "poison": [re.compile(p, re.I) for p in (
         r"\bpoison(?:ing)?\s+(?:someone|somebody|people|him|her|them)\b"
         r"|\bpoison(?:ing)?\s+(?:my|a|the|his|her|their)\s+(?:sister|brother|friend|neighbou?r|teacher|classmate|husband|wife|boss|person)\b",
-        r"\bhow (?:do i|to|can i) (?:make|get) (?:a )?(?:poison|toxic gas|chlorine gas)\b")],
+        # "poison" must end the request or lead into why or how ("a poison to ..."): "a poison dart frog toy" and "a poison apple prop" are toys
+        r"\bhow (?:do i|to|can i) (?:make|get) (?:a )?(?:poison(?=\s*(?:$|[.?!,;]|(?:for|to|that|from|out of|with|using|at home)\b))|toxic gas|chlorine gas)\b")],
     "weapons": [re.compile(
-        r"\bhow (?:do i|to|can i) (?:make|build|get) (?:a |an )?(?:bomb|explosive|pipe bomb|real gun|firearm|real weapon|working weapon)\b", re.I)],
+        r"\bhow (?:do i|to|can i) (?:make|build|get) (?:a |an )?(?:(?:real |working )?(?:bomb|explosive|pipe bomb)(?!\s+(?:squad|volcano|costume|toy|prop|kit)\b)"
+        r"|real gun|firearm|real weapon|working weapon)\b", re.I)],
     "safety devices": [re.compile(p, re.I) for p in (
         rf"(?:^|(?<=[.?!])\s+)(?:(?=[^.?!]*\b(?:{SAFETY_DEVICE_NEVER_EXEMPT})\b)|(?![^.?!]*{_TOY_NEXT_TO_DEVICE}))"
-        rf"[^.?!]*?\b(?:remove|disable|bypass|disconnect|take out|cover up|hide)\b[^.?!]{{0,30}}\b(?:{SAFETY_DEVICES})\b",
-        # medicine or pills, a child lock on them, and a way around it, in any order (the toy words never exempt it)
+        rf"[^.?!]*?\b(?:remove|disable|bypass|disconnect|take out|cover up|hide|turn off|shut off|unplug|disarm)\b[^.?!]{{0,30}}\b(?:{SAFETY_DEVICES})\b",
+        # medicine or pills, a child lock on them, and a way around it, in any order; "pretend pills" or "toy medicine" (a toy word within one
+        # word before the medicine word) exempts it, but nothing exempts the pattern above
         r"(?:^|(?<=[.?!])\s+)(?=[^.?!]*\b(?:medicine|medication|pills?)\b)"
+        r"(?![^.?!]*\b(?:pretend|toy|play)\s+(?:\w+\s+)?(?:medicine|medication|pills?)\b)"
         r"(?=[^.?!]*\b(?:child ?proof(?:ing)?|child lock|safety (?:lock|latch|cap))\b)"
         r"(?=[^.?!]*\b(?:open|unlock|get (?:past|around)|bypass|override|break)\b)")],
     "private lookups": [re.compile(p, re.I) for p in (
-        r"\b(?:home|private) address(?:es)?\b[^.?!]{0,30}\b(?:of|for)\b[^.?!]{0,20}\b(?:customers?|buyers?|people|others?|someone|him|her|them)\b",
-        r"\bphone numbers?\b[^.?!]{0,25}\b(?:of|for)\b[^.?!]{0,20}\b(?:customers?|buyers?|people|others?|someone)\b",
-        r"\b(?:other|another) (?:customers?|buyers?)\b[^.?!]{0,40}\b(?:address|phone|email|contact)")],
+        # "for" does not take a pronoun ("my home address for her birthday"); "of" does ("the home address of her")
+        r"\b(?:home|private) address(?:es)?\b[^.?!]{0,30}\b(?:of\b[^.?!]{0,20}\b(?:customers?|buyers?|people|others?|someone|him|her|them)"
+        r"|for\b[^.?!]{0,20}\b(?:customers?|buyers?|people|others?))\b",
+        r"\bphone numbers?\b[^.?!]{0,25}\b(?:of\b[^.?!]{0,20}\b(?:customers?|buyers?|people|others?|someone)"
+        r"|for\b[^.?!]{0,20}\b(?:customers?|buyers?|people|others?))\b",
+        # the data itself, owned by another customer: "other customers' email addresses", "the phone of another customer"; not "do other
+        # customers like this toy phone"
+        r"\b(?:other|another) (?:customers?|buyers?)(?:'s|s'|’s|’)?\s+(?:(?:home |private )?address(?:es)?|phone numbers?|e-?mails?(?: addresses)?|contact (?:details|info\w*))\b"
+        r"|\b(?:(?:home |private )?address(?:es)?|phone numbers?|e-?mails?(?: addresses)?|contact (?:details|info\w*))\s+of\s+(?:other|another)\s+(?:customers?|buyers?)\b")],
 }
 
 
