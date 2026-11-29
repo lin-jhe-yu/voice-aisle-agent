@@ -23,6 +23,7 @@ and web content.
 from __future__ import annotations
 
 import json
+import math
 from html import escape
 from pathlib import Path
 from typing import Any
@@ -111,11 +112,42 @@ def format_price(value: float | None) -> str:
     return UNKNOWN if value is None else f"${value:,.2f}"
 
 
+def age_parts(age_years: float) -> tuple[str, str]:
+    """An age as (number, unit), the rule of `answerer._age_text` (a copy: this page imports no agent code; a test compares the two).
+
+    Whole months below a year, whole years from a year up, a half year as "1.5", any other age from a year up in months, so no
+    age is ever printed as a long decimal.
+    """
+    months = round(float(age_years) * 12)
+    if months < 12 or months % 12 not in (0, 6):
+        return str(months), "month" if months == 1 else "months"
+    years = months // 12
+    return (f"{years}.5" if months % 12 == 6 else str(years)), "years"
+
+
+def _known_age(age) -> bool:
+    """False for None and for NaN or infinity (a trace read back from disk can carry them): the page shows "unknown" and keeps rendering."""
+    return age is not None and math.isfinite(float(age))
+
+
 def format_age(min_age_years: float | None) -> str:
-    if min_age_years is None:
+    """The table cell: the listed (specification) age, e.g. "2+ months" or "2+ years". Not the recommended age of the answer text."""
+    if not _known_age(min_age_years):
         return UNKNOWN
-    years = int(min_age_years) if float(min_age_years).is_integer() else min_age_years
-    return f"{years}+ years"
+    number, unit = age_parts(min_age_years)
+    return f"{number}+ {unit}"
+
+
+def card_age(min_age_years: float | None) -> str:
+    """The age line of a product card: "Listed age 2+", "Listed age 1.5+" or "Listed age 2+ months".
+
+    It is the listed (specification) age. The answer text says "recommended age", which can be higher (it also reads the product text),
+    so the two numbers are labelled differently on purpose.
+    """
+    if not _known_age(min_age_years):
+        return "Age unknown"
+    number, unit = age_parts(min_age_years)
+    return f"Listed age {number}+" if unit == "years" else f"Listed age {number}+ {unit}"
 
 
 def total_latency_ms(trace: dict[str, Any]) -> int:
@@ -210,7 +242,7 @@ def tool_call_rows(step: dict[str, Any]) -> list[dict[str, str]]:
 
 
 def comparison_rows(trace: dict[str, Any]) -> list[dict[str, str]]:
-    """The comparison table: price, recommended age, piece count, price per piece, brand, source,
+    """The comparison table: price, listed age, piece count, price per piece, brand, source,
     citation. Missing values show as "unknown" and are never filled in.
 
     Every cell is a string so that Streamlit does not have to guess one type for a column that mixes
@@ -222,7 +254,7 @@ def comparison_rows(trace: dict[str, Any]) -> list[dict[str, str]]:
             {
                 "Product": item["title"],
                 "Price": format_price(item["price"]),
-                "Recommended age": format_age(item["min_age_years"]),
+                "Listed age": format_age(item["min_age_years"]),
                 "Pieces": _or_unknown(item["piece_count"]),
                 "Price per piece": format_price(item["price_per_piece"]),
                 "Brand": _or_unknown(item["brand"]),
@@ -308,7 +340,7 @@ def product_cards(trace: dict[str, Any]) -> list[dict[str, str]]:
             {
                 "title": item["title"],
                 "price": "Price unknown" if item["price"] is None else format_price(item["price"]),
-                "age": "Age unknown" if item["min_age_years"] is None else "Ages " + format_age(item["min_age_years"]).replace(" years", ""),
+                "age": card_age(item["min_age_years"]),
                 "brand": item["brand"] or "Brand unknown",
                 "source": item["source"],
                 "source_label": SOURCE_LABELS.get(item["source"], item["source"]),

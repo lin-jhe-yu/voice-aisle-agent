@@ -7,6 +7,7 @@ Based on the draft in #100 (branch eval-docs/D3-prompt-index). Every line number
 | File | Version | Used by | Issue |
 |---|---|---|---|
 | `router.md` | 0.5 | router node | A8, B3 |
+| `answerer_critic.md` | 0.4 | answerer node (the model writes a highlight per product and a spoken summary) | B6 |
 | `guardrails.md` | 0.3 | documentation of `age_safety.py`; no code loads it and no model reads it | B7 |
 
 ## What each node sends to a model
