@@ -1,18 +1,93 @@
 """The second page of the Voice Aisle UI (look "v3"), started with UI_VERSION=v3 through scripts/run_ui.sh.
 
-The current page is ui/app.py and stays the default; this file changes nothing in it. For now it only starts the current page, so
-it looks the same. Later commits replace the pieces that differ (one comparison table, one spoken bar, a collapsed step timeline).
+The current page is ui/app.py and stays the default; this file changes nothing in it. `main()` replaces some of the page's render
+functions for the length of one run (and puts them back), then calls the page's own `main()`:
+
+- `_render_products`: one comparison table instead of the cards and the data frame.
 
 Like app.py, the top-level imports are standard library only: Streamlit and the agent code are imported inside functions, so the
-helpers can be tested without Streamlit.
+helpers can be tested without Streamlit. Every trace value that goes into HTML goes through `app._e` first.
 """
 from __future__ import annotations
+
+# Share of the table width per column. The columns that are shown are scaled to 100 %, so a hidden column gives its width back.
+COLUMN_WIDTHS = {
+    "Product": 30, "Price": 8, "Recommended age": 11, "Listed age": 11, "Pieces": 8, "Price per piece": 11,
+    "Brand": 12, "Source": 8, "Citations": 12,
+}
+TITLE_LINES = 2
+CLAMP_STYLE = (f"display:-webkit-box;-webkit-line-clamp:{TITLE_LINES};-webkit-box-orient:vertical;overflow:hidden;"
+               "word-break:break-word")
+CITATION_CHARS = 8
+
+
+def _citation_html(app, ref: str) -> str:
+    """A catalog id as its first 8 characters, a web link as its host; the full value is in the title attribute."""
+    shown = app._short_ref(ref) if app._is_web_url(ref) else ref[:CITATION_CHARS]
+    return f'<span class="v3-cite" title="{app._e(ref)}">{app._e(shown)}</span>'
+
+
+def comparison_table_html(trace: dict) -> str:
+    """The one comparison table of the page: fixed layout, no sideways scroll, titles on at most two lines.
+
+    The cells come from `app.comparison_rows`. A column whose value is "unknown" in every row is left out; one known value keeps it.
+    The first row is the top pick (the answerer sorts the rows by score and its spoken summary names row 0).
+    """
+    from voice_aisle_agent.ui import app
+
+    rows = app.comparison_rows(trace)
+    items = trace["answer"]["comparison_table"]
+    columns = [name for name in (rows[0] if rows else {}) if any(row[name] != app.UNKNOWN for row in rows)]
+    weights = {name: COLUMN_WIDTHS.get(name, 10) for name in columns}
+    total = sum(weights.values()) or 1
+    colgroup = "".join(f'<col style="width:{weights[name] * 100 / total:.2f}%">' for name in columns)
+    head = "".join(f"<th>{app._e(name)}</th>" for name in columns)
+    body = []
+    for number, (row, item) in enumerate(zip(rows, items)):
+        cells = []
+        for name in columns:
+            if name == "Product":
+                top = '<span class="v3-top">Top pick</span>' if number == 0 else ""
+                cells.append(f'<td>{top}<span class="v3-title" style="{CLAMP_STYLE}" title="{app._e(row[name])}">{app._e(row[name])}</span></td>')
+            elif name == "Citations":
+                cells.append("<td>" + " ".join(_citation_html(app, ref) for ref in item["citation_ids"]) + "</td>")
+            else:
+                cells.append(f"<td>{app._e(row[name])}</td>")
+        opening = '<tr class="v3-top-row">' if number == 0 else "<tr>"
+        body.append(opening + "".join(cells) + "</tr>")
+    return ('<table class="v3-table" style="table-layout:fixed;width:100%;border-collapse:collapse">'
+            f"<colgroup>{colgroup}</colgroup><thead><tr>{head}</tr></thead><tbody>{''.join(body)}</tbody></table>")
+
+
+def render_products(st, trace: dict) -> None:
+    """The products block: the same section, empty and blocked notes as the current page, then the one table."""
+    from voice_aisle_agent.ui import app
+
+    rows = app.comparison_rows(trace)
+    st.html(app.section_html("Recommended products"))
+    if not rows:
+        if trace["answer"]["safety"]["blocked"]:
+            st.html(app.note_html("No products: the request was blocked."))
+        else:
+            st.html(app.note_html("No products to compare in this turn."))
+        return
+    st.html(comparison_table_html(trace))
+
+
+PATCHED = {"_render_products": render_products}
 
 
 def main() -> None:
     from voice_aisle_agent.ui import app
 
-    app.main()
+    saved = {name: getattr(app, name) for name in PATCHED}
+    for name, function in PATCHED.items():
+        setattr(app, name, function)
+    try:
+        app.main()
+    finally:
+        for name, function in saved.items():
+            setattr(app, name, function)
 
 
 if __name__ == "__main__":

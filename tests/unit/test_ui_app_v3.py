@@ -4,6 +4,7 @@ The page reuses the helpers of ui/app.py. Its top-level imports are standard lib
 agent code are imported inside functions, so the helpers can be tested without Streamlit.
 """
 import ast
+import copy
 import sys
 from pathlib import Path
 
@@ -43,11 +44,75 @@ def test_the_v3_page_renders_every_fixture_without_errors(monkeypatch, tmp_path)
         assert app.load_trace(ROOT / "fixtures" / trace_name)["trace_id"] in html, trace_name
 
 
-def test_the_v3_skeleton_renders_exactly_like_the_current_page(monkeypatch, tmp_path):
-    """Temporary: it holds while app_v3.py only calls app.main(). The commits that change the look replace it."""
+def test_the_v3_page_has_one_table_and_no_cards_and_the_current_page_keeps_its_cards(monkeypatch, tmp_path):
     _offline(monkeypatch, tmp_path)
     for trace_name in FIXTURES:
-        assert _render(APP_V3_FILE, trace_name)[1] == _render(APP_FILE, trace_name)[1], trace_name
+        rows = len(app.load_trace(ROOT / "fixtures" / trace_name)["answer"]["comparison_table"])
+        v3 = _render(APP_V3_FILE, trace_name)[1]
+        current = _render(APP_FILE, trace_name)[1]
+        assert 'class="va-card"' not in v3 and v3.count("<table") == (1 if rows else 0), trace_name
+        assert current.count('class="va-card"') == rows, trace_name           # the default page is unchanged
+    assert "No products: the request was blocked." in _render(APP_V3_FILE, "agent_trace_blocked.json")[1]
+
+
+def _trace(name="agent_trace.json"):
+    return copy.deepcopy(app.load_trace(ROOT / "fixtures" / name))
+
+
+def test_the_table_hides_a_column_that_is_unknown_in_every_row_and_keeps_one_with_a_known_value():
+    from voice_aisle_agent.ui import app_v3
+
+    trace = _trace()
+    html = app_v3.comparison_table_html(trace)
+    for shown in ("Product", "Price", "Brand"):
+        assert f">{shown}</th>" in html, shown
+    for hidden in ("Pieces", "Price per piece"):                                   # unknown in all three rows of this fixture
+        assert f">{hidden}</th>" not in html, hidden
+    trace["answer"]["comparison_table"][1]["piece_count"] = 12                     # one known value brings the column back
+    html = app_v3.comparison_table_html(trace)
+    assert ">Pieces</th>" in html and html.count(">unknown</td>") >= 2
+
+
+def test_the_table_is_fixed_layout_with_two_line_titles_and_the_full_title_in_an_attribute():
+    from voice_aisle_agent.ui import app_v3
+
+    trace = _trace()
+    html = app_v3.comparison_table_html(trace)
+    assert "table-layout:fixed" in html and "<colgroup>" in html and "-webkit-line-clamp:2" in html
+    for row in trace["answer"]["comparison_table"]:
+        assert f'title="{app._e(row["title"])}"' in html
+
+
+def test_a_citation_shows_eight_characters_with_the_full_id_in_a_title_attribute():
+    from voice_aisle_agent.ui import app_v3
+
+    trace = _trace()
+    row = trace["answer"]["comparison_table"][0]
+    row["citation_ids"] = ["7bf4d392c47b749552669e3440452e61", "https://shop.example.com/p/kit"]
+    html = app_v3.comparison_table_html(trace)
+    assert ">7bf4d392</span>" in html and 'title="7bf4d392c47b749552669e3440452e61"' in html
+    assert "7bf4d392c47b749552669e3440452e61<" not in html                         # the full id is not the visible text
+    assert 'title="https://shop.example.com/p/kit"' in html and ">shop.example.com</span>" in html
+
+
+def test_only_the_first_row_is_marked_top_pick():
+    from voice_aisle_agent.ui import app_v3
+
+    html = app_v3.comparison_table_html(_trace())
+    assert html.count("Top pick") == 1
+    first_row = html.split("<tr", 3)[2]                                            # [0] before the table, [1] the header row
+    assert "Top pick" in first_row
+
+
+def test_trace_text_in_a_title_a_brand_and_an_id_is_escaped_in_the_table():
+    from voice_aisle_agent.ui import app_v3
+
+    evil = "<script>alert(1)</script>"
+    trace = _trace()
+    row = trace["answer"]["comparison_table"][0]
+    row["title"], row["brand"], row["citation_ids"] = evil, evil, [evil]
+    html = app_v3.comparison_table_html(trace)
+    assert "<script>" not in html and html.count("&lt;script&gt;") >= 4           # cell and attribute, for the title, the brand, the id
 
 
 def test_the_v3_page_switches_between_fixtures_and_modes_without_errors(monkeypatch, tmp_path):
