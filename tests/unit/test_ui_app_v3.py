@@ -315,3 +315,20 @@ def test_the_source_column_is_wide_enough_for_its_short_labels():
 
     assert app_v3.COLUMN_WIDTHS["Source"] >= 12
     assert app_v3.COLUMN_WIDTHS["Source"] >= app_v3.COLUMN_WIDTHS["Price"]
+
+
+def test_every_citation_chip_is_on_one_line_with_an_ellipsis_and_the_full_value_in_a_title_attribute():
+    import re
+
+    from voice_aisle_agent.ui import app_v3
+
+    trace = _trace()
+    row = trace["answer"]["comparison_table"][0]
+    row["citation_ids"] = ["7bf4d392c47b749552669e3440452e61", "https://www.melissaanddoug.com/products/safari-chunky-puzzle-8-pieces"]
+    html = app_v3.comparison_table_html(trace)
+    chips = re.findall(r'<span class="v3-cite"[^>]*>[^<]*</span>', html)
+    assert len(chips) >= 2
+    for chip in chips[:2]:
+        assert "white-space:nowrap" in chip and "text-overflow:ellipsis" in chip and "overflow:hidden" in chip, chip
+    assert 'title="7bf4d392c47b749552669e3440452e61"' in chips[0] and ">7bf4d392<" in chips[0]                   # the 8-character rule
+    assert 'title="https://www.melissaanddoug.com/products/safari-chunky-puzzle-8-pieces"' in chips[1] and ">www.melissaanddoug.com<" in chips[1]

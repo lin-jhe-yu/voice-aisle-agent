@@ -25,12 +25,13 @@ TITLE_LINES = 2
 CLAMP_STYLE = (f"display:-webkit-box;-webkit-line-clamp:{TITLE_LINES};-webkit-box-orient:vertical;overflow:hidden;"
                "word-break:break-word")
 CITATION_CHARS = 8
+CITE_STYLE = "display:block;width:fit-content;max-width:100%;box-sizing:border-box;white-space:nowrap;overflow:hidden;text-overflow:ellipsis"
 
 
 def _citation_html(app, ref: str) -> str:
     """A catalog id as its first 8 characters, a web link as its host; the full value is in the title attribute."""
     shown = app._short_ref(ref) if app._is_web_url(ref) else ref[:CITATION_CHARS]
-    return f'<span class="v3-cite" title="{app._e(ref)}">{app._e(shown)}</span>'
+    return f'<span class="v3-cite" style="{CITE_STYLE}" title="{app._e(ref)}">{app._e(shown)}</span>'
 
 
 def comparison_table_html(trace: dict) -> str:
@@ -56,7 +57,7 @@ def comparison_table_html(trace: dict) -> str:
                 top = '<span class="v3-top">Top pick</span>' if number == 0 else ""
                 cells.append(f'<td>{top}<span class="v3-title" style="{CLAMP_STYLE}" title="{app._e(row[name])}">{app._e(row[name])}</span></td>')
             elif name == "Citations":
-                cells.append("<td>" + " ".join(_citation_html(app, ref) for ref in item["citation_ids"]) + "</td>")
+                cells.append("<td>" + "".join(_citation_html(app, ref) for ref in item["citation_ids"]) + "</td>")
             elif name == "Source":
                 short = SOURCE_SHORT.get(item["source"], row[name])
                 cells.append(f'<td><span class="v3-source" style="{SOURCE_STYLE}" title="{app._e(row[name])}">{app._e(short)}</span></td>')
