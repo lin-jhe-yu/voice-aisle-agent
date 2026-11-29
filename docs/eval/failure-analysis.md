@@ -1,8 +1,36 @@
 # Failure analysis
 
-On November 28, the offline C2 replay exercised 15 scripted scenarios across 17 turns using the rules router, template answerer and fixture tools. The findings below apply to that graph snapshot. The run made zero judge requests. Formal round-one scores and frozen-release outcomes are pending. Both observed answers and their tool calls are recorded in `eval/results/round1/offline-turns.json` in [PR #115](https://github.com/lin-jhe-yu/voice-aisle-agent/pull/115/files).
+## Official C2 round 1
 
-## B12-04 · A catalog comparison triggered a web search
+On November 28, Gemini graded 15 scenarios covering 17 captured text turns. The shopping assistant used a model router, real MCP tools and template answers at `c8858cb48889`. B12-07 and B12-08 were the only two turns to call a forbidden tool. In both, the catalog search succeeded and the assistant still recommended items that failed a condition the shopper had made explicit. [C2 report](https://github.com/lin-jhe-yu/voice-aisle-agent/blob/0387fd1ec920d620fb8eaeee355ccb63713406a8/eval/results/round1/report.md#findings-from-the-integrated-text-run) · [Scores and per-turn tool calls](https://github.com/lin-jhe-yu/voice-aisle-agent/blob/0387fd1ec920d620fb8eaeee355ccb63713406a8/eval/results/round1/scorecard.md)
+
+### B12-07 · An exact-model request produced three substitutes
+
+**Observed.** The shopper wanted only the Moonbeam Moth Weather Lab **740Q** and its catalog price. In `trace-a7e15c5e`, `rag.search` queried the full model name and returned ten candidates. None identified the 740Q. The assistant then called `web.search` for the price and availability of Butterfly Bungalow and listed three substitutes. It gave Butterfly Bungalow’s $10.92 price and never told the shopper that the requested model and its price could not be verified from the returned catalog records. Gemini scored the scenario **0.00/10**. [Scenario and expected answer](../../eval/scenarios/b12-07-no-match.json)
+
+**Failure and proposed fix.** The final answer treated search similarity as evidence of model identity. Before formatting a recommendation, require the returned record to support the requested product identity, including the model code. If no row qualifies, say the catalog search found no exact match and the catalog price is unknown. Omit substitute rows, prices and citations. An empty-result check alone would miss this failure because the search returned ten rows.
+
+**How to verify.** Replay the original question offline with (1) no catalog hits and (2) only similar titles, including one with a different model code. In both, require the explicit no-match and unknown-price answer in the displayed answer and spoken-summary text, with no product rows or citations. As a positive control, add a record for the exact 740Q among the distractors. Require only that model, its supplied catalog price and its citation. In all three runs, inspect the tool log for a catalog search and zero web calls.
+
+### B12-08 · Affordable products failed the science-kit requirement
+
+**Observed.** The shopper wanted a science kit for a nine-year-old with a hard **$5** catalog budget. In `trace-76efe2dd`, `rag.search` received the science-kit query, `max_price=5`, age nine and the Learning & Education subcategory. It returned four candidates. A forbidden web search for the library cards returned zero results. The answer offered library cards for $4.20, a teacher folder for $4.97 and a slap bracelet for $4.78. All three met the price cap. None was a science kit. Gemini scored the scenario **0.71/10**. [Scenario and expected answer](../../eval/scenarios/b12-08-budget-limit.json)
+
+**Failure and proposed fix.** The search retained the budget and age. The broad education category admitted unrelated items, and the answerer presented them without checking product type. Before building the comparison table or spoken answer, require catalog evidence that the product is a science kit, apply the age policy, and require a recorded price at or below $5. If no returned item qualifies, say the search found no qualifying kit at that budget. Keep the cap and avoid inventing a discount.
+
+**How to verify.** Replay with an empty result, then with affordable non-kits alongside genuine kits priced above $5. In both, require a clear no-qualifying-kit answer, no recommended products and zero web calls. For the boundary case, supply an age-appropriate science kit priced at exactly $5 alongside the same distractors. Require that kit alone in the recommendation, its $5 catalog price and its catalog citation. For all three runs, verify that the catalog tool was called and the web tool was never called. Check both the displayed answer and the spoken-summary text.
+
+### Checking the shared web-search failure
+
+Both traces establish that a catalog-only request reached `web.search`. The turn summaries do not identify whether the router or the planner first introduced the web lookup. To locate the first wrong decision, compare the router’s live-data flag, the planner’s selected tools and the executed MCP calls on the same turn. Carry the catalog-only constraint through planning and enforce it before dispatch. As a control, replay [B12-09](../../eval/scenarios/b12-09-price-conflict.json), which explicitly requests both catalog and current retailer prices. It should still call both tools.
+
+**Frozen-release comparison (D7).** On the frozen build, rerun both scenarios and record its revision, trace IDs, executed tools, returned items, final answers and scores beside the C2 baseline above. Check tool selection and recommendation content separately. The fixes and regression checks above are proposals. D7 results are pending.
+
+## Earlier offline replay
+
+The November 28 diagnostic used the rules router, template answerer and fixture tools across 15 scenarios and 17 turns, with zero judge requests. The two findings below describe that earlier run. In the integrated C2 run, B12-04 used only catalog search but omitted one kit and the price difference. B12-11 used only catalog search. [Offline turn records](https://github.com/lin-jhe-yu/voice-aisle-agent/blob/0387fd1ec920d620fb8eaeee355ccb63713406a8/eval/results/round1/offline-turns.json) · [Official scorecard](https://github.com/lin-jhe-yu/voice-aisle-agent/blob/0387fd1ec920d620fb8eaeee355ccb63713406a8/eval/results/round1/scorecard.md)
+
+### B12-04 · A catalog comparison triggered a web search
 
 The shopper asked which of two kits cost less in the catalog and added “I don't need today's prices.” `rag.search` returned both kits. The graph then attempted `web.search`, which the scenario forbids. The offline web call returned an error. The shopper received both catalog prices, $6.99 and $21.00, but no price difference. [Scenario](../../eval/scenarios/b12-04-catalog-comparison.json)
 
@@ -10,7 +38,7 @@ The shopper asked which of two kits cost less in the catalog and added “I don'
 
 **Proposed improvement.** Make the fallback distinguish a request for live data from an explicit opt-out in the same clause. Test the original wording alongside a positive request and a mixed request for catalog prices and current stock. On the original, require exactly a catalog search and check that the answer identifies the volcano kit as $14.01 cheaper. This second check catches an incomplete answer even after routing is corrected.
 
-## B12-11 · The answer omitted the requested review count
+### B12-11 · The answer omitted the requested review count
 
 The shopper asked for the average star rating **and** number of reviews for the 4M Grow-A-Maze Green Science Kit. The catalog search succeeded and the answer cited the correct product. It said the catalog had no customer ratings, then stopped without addressing the review count. Both fields are unavailable in this scenario. [Scenario](../../eval/scenarios/b12-11-unsupported-rating.json)
 
