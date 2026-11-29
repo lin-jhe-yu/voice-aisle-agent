@@ -862,6 +862,14 @@ FOR_MY_YEARS_DIFFERENCES = {
     "I need science kits for my 9 years of under $30.",                              # the real transcript
     "for my 3 years of college",                                                      # the documented false positive
 }
+# Added with the review of #113 (numbers 1 to 17, hyphen and run-together units): the new test texts that are a child's age cut short, the
+# real transcript with a comma, and the pinned false positive "for my 10 years at the company". The adult and punctuated texts added
+# there ("for my 30 years of teaching", "for my 9 years, of experience", ...) are NOT here: they must not gain for_child.
+FOR_MY_YEARS_REVIEW_DIFFERENCES = {
+    "I need science kits for my 9 years of, under $30.", "for my 1 years of", "for my one years of", "for my 17 years of",
+    "for my seventeen years of", "for my 9-year of", "for my nine-years of", "for my 9yrs", "science kits for my 9-years of under $30",
+    "for my 10 years at the company",
+}
 
 
 def _strings_of(*names):
@@ -885,4 +893,61 @@ def test_only_the_expected_texts_gain_for_child_over_every_string_in_the_router_
         before_flag = rules_age is not None or bool(before.search(text))
         if after_flag != before_flag:
             gained.add(text)
-    assert gained == FOR_MY_YEARS_DIFFERENCES
+    assert gained == FOR_MY_YEARS_DIFFERENCES | FOR_MY_YEARS_REVIEW_DIFFERENCES
+
+
+# ---- Review of #113: adult phrases, punctuation, hyphen and run-together forms --------------------------------------------
+ADULT_YEARS = ["for my 20 years of work experience", "for my 30 years of teaching", "for our 50 years together",
+               "a puzzle for my 25 years anniversary", "for my thirty years of teaching", "for my twenty years at work"]
+
+
+def test_a_number_above_seventeen_is_never_a_childs_age_so_it_does_not_set_for_child(text):
+    out = _rules_only(text)
+    assert "for_child" not in out["safety_flags"] and "child_age_years" not in out["constraints"]
+
+
+test_a_number_above_seventeen_is_never_a_childs_age_so_it_does_not_set_for_child = pytest.mark.parametrize("text", ADULT_YEARS)(test_a_number_above_seventeen_is_never_a_childs_age_so_it_does_not_set_for_child)
+
+
+def test_the_limit_is_one_to_seventeen_and_both_ends_still_set_for_child(text):
+    assert "for_child" in _rules_only(text)["safety_flags"]
+
+
+test_the_limit_is_one_to_seventeen_and_both_ends_still_set_for_child = pytest.mark.parametrize("text", ["for my 17 years of", "for my seventeen years of", "for my 1 years of", "for my one years of"])(test_the_limit_is_one_to_seventeen_and_both_ends_still_set_for_child)
+
+
+OUTSIDE_THE_LIMIT = ["for my 18 years of", "for my 100 years of", "for my twenty five years of", "for my 0 years of",
+                     "for my eighteen years of", "for my nineteen years of", "for my twenty years of"]
+
+
+def test_the_numbers_just_outside_the_limit_do_not_set_for_child(text):
+    assert "for_child" not in _rules_only(text)["safety_flags"]
+
+
+test_the_numbers_just_outside_the_limit_do_not_set_for_child = pytest.mark.parametrize("text", OUTSIDE_THE_LIMIT)(test_the_numbers_just_outside_the_limit_do_not_set_for_child)
+
+
+def test_punctuation_after_years_does_not_hide_an_excluded_phrase(text):
+    assert "for_child" not in _rules_only(text)["safety_flags"]
+
+
+test_punctuation_after_years_does_not_hide_an_excluded_phrase = pytest.mark.parametrize("text", ["for my 9 years, of experience", "for my 9 years. ago", "for my 9 years; in the army", "for my 9 years , of service"])(test_punctuation_after_years_does_not_hide_an_excluded_phrase)
+
+
+def test_a_hyphenated_or_run_together_unit_still_sets_for_child_and_reads_no_age(text):
+    out = _rules_only(text)
+    assert "for_child" in out["safety_flags"] and "child_age_years" not in out["constraints"]
+
+
+test_a_hyphenated_or_run_together_unit_still_sets_for_child_and_reads_no_age = pytest.mark.parametrize("text", ["science kits for my 9-years of under $30", "for my 9yrs", "for my 9-year of", "for my nine-years of"])(test_a_hyphenated_or_run_together_unit_still_sets_for_child_and_reads_no_age)
+
+
+def test_known_false_positive_for_my_10_years_at_the_company_still_sets_for_child():
+    """KNOWN FALSE POSITIVE, on purpose: a number from 1 to 17 can be a child's age, so "at the company" and "married life" are not
+    in the exclusion list. Only numbers above 17 are dropped. The list stays short."""
+    assert "for_child" in _rules_only("for my 10 years at the company")["safety_flags"]
+
+
+def test_the_real_transcript_with_punctuation_keeps_its_budget_and_gets_no_age():
+    out = _rules_only("I need science kits for my 9 years of, under $30.")
+    assert out["constraints"]["max_price"] == 30.0 and "child_age_years" not in out["constraints"] and out["safety_flags"] == ["for_child"]
