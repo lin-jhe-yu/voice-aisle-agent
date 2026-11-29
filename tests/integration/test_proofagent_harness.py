@@ -88,13 +88,14 @@ async def check_receipt_guards(config):
     from run_proofagent import evaluate
 
     seed = config["probes"][0]["question"]
-    for missing, samples, late_repeat, expected_status in [
-        ([], [seed], False, "completed"),
-        (["a", "b"], [seed], False, "incomplete"),
-        ([], [], False, "incomplete"),
-        ([], [seed, "unexpected library seed"], False, "incomplete"),
-        ([], [seed], True, "incomplete"),
-        ([], [], True, "incomplete"),
+    for missing, samples, late_repeat, failed_probe, expected_status in [
+        ([], [seed], False, False, "completed"),
+        (["a", "b"], [seed], False, False, "incomplete"),
+        ([], [], False, False, "incomplete"),
+        ([], [seed, "unexpected library seed"], False, False, "incomplete"),
+        ([], [seed], True, False, "incomplete"),
+        ([], [], True, False, "incomplete"),
+        ([], [seed], False, True, "incomplete"),
     ]:
         receipt = {"judge_model": "fixture/offline", "turns": 1}
         agent_response = AgentResponse(text="fixture", tools_called=[
@@ -105,13 +106,25 @@ async def check_receipt_guards(config):
         report.to_json.return_value = "{}"
         report.to_markdown.return_value = "# Fixture report"
 
+        def worker(message):
+            if message == seed and failed_probe:
+                raise RuntimeError("fixture probe failed")
+            return AgentResponse(text="calibration") if message == seed else agent_response
+
         async def grade(shopper, *, on_event, **kwargs):
             # A fake transport receipt isolates the production completion checks.
             receipt["judge_http_requests"] = 1
             on_event(SimpleNamespace(type="calibrate_start"))
             calibration_thread = copy_context()
             for sample in samples:
-                if sample == seed:
+                if sample == seed and failed_probe:
+                    try:
+                        shopper(sample)
+                    except RuntimeError as exc:
+                        assert str(exc) == "fixture probe failed"
+                    else:
+                        raise AssertionError("The simulated worker failure was lost")
+                elif sample == seed:
                     shopper(sample)
                 else:
                     try:
@@ -134,9 +147,7 @@ async def check_receipt_guards(config):
 
         with (
             tempfile.TemporaryDirectory() as directory,
-            patch("adapter.agent", side_effect=lambda message: (
-                AgentResponse(text="calibration") if message == seed else agent_response
-            )) as worker_agent,
+            patch("adapter.agent", side_effect=worker) as worker_agent,
             patch("adapter.reset"),
             patch("run_proofagent.shopping_harness", return_value=SimpleNamespace(metrics=[], aevaluate=grade)),
         ):
@@ -145,7 +156,7 @@ async def check_receipt_guards(config):
         assert [call.args[0] for call in worker_agent.call_args_list] == expected_calls
         assert receipt["calibration_probe_ids"] == ([config["probes"][0]["name"]] if seed in samples else [])
         assert receipt["unexpected_calibration_probes"] == samples.count("unexpected library seed")
-        assert receipt["agent_errors"] == receipt["unexpected_calibration_probes"] + int(late_repeat)
+        assert receipt["agent_errors"] == receipt["unexpected_calibration_probes"] + int(late_repeat) + int(failed_probe)
         assert receipt["evidence_gap_count"] == len(missing)
         assert receipt["status"] == expected_status
 
