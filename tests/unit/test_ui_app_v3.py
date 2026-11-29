@@ -232,3 +232,64 @@ def test_every_step_name_is_still_in_the_page_for_all_three_fixtures(monkeypatch
         assert html.count('class="va-step"') == len(steps), trace_name
         for step in steps:
             assert app._e(step["node"]) in html, (trace_name, step["node"])
+
+
+MIN_FONT_REM = 0.8125                      # 13 px at a 16 px root
+
+
+def _font_sizes(css):
+    import re
+
+    found = []
+    for selector, body in re.findall(r"([^{}]+)\{([^{}]*)\}", css):
+        for number, unit in re.findall(r"font-size:\s*([\d.]+)(rem|px|em)", body):
+            found.append((" ".join(selector.split()), float(number) / 16 if unit == "px" else float(number)))
+    return found
+
+
+def test_v3_css_exists_and_has_no_font_size_below_13_px():
+    from voice_aisle_agent.ui import app_v3
+
+    assert "<style>" in app_v3.V3_CSS
+    sizes = _font_sizes(app_v3.V3_CSS)
+    assert sizes and [s for s in sizes if s[1] < MIN_FONT_REM - 1e-9] == []
+
+
+def test_v3_css_overrides_every_class_of_the_current_css_that_is_below_13_px():
+    """Data-driven: the classes come from PAGE_CSS itself, so a new small class there shows up here."""
+    from voice_aisle_agent.ui import app_v3
+
+    small = [selector for selector, size in _font_sizes(app.PAGE_CSS) if size < MIN_FONT_REM - 1e-9]
+    assert len(small) >= 9
+    raised = {selector for selector, size in _font_sizes(app_v3.V3_CSS) if size >= MIN_FONT_REM}
+    css = " ".join(raised)
+    for selector in small:
+        assert selector in css, selector
+
+
+def test_v3_css_sets_the_answer_and_the_table_text_to_at_least_1rem_and_widens_the_page_to_1400px():
+    from voice_aisle_agent.ui import app_v3
+
+    sizes = dict(_font_sizes(app_v3.V3_CSS))
+    assert sizes[".va-answer"] >= 1 and sizes[".v3-table"] >= 1 and sizes[".v3-table td"] >= 1
+    assert ".block-container { max-width: 1400px" in app_v3.V3_CSS
+    assert '[data-testid="stBottomBlockContainer"] { max-width: 1400px' in app_v3.V3_CSS
+
+
+def test_v3_css_is_added_after_the_current_css_for_one_run_and_the_current_css_is_not_changed(monkeypatch, tmp_path):
+    from voice_aisle_agent.ui import app_v3
+
+    _offline(monkeypatch, tmp_path)
+    before = app.PAGE_CSS
+    at = _render(APP_V3_FILE, "agent_trace.json")[0]
+    css_blocks = [m.proto.body for m in at.markdown if "<style>" in m.proto.body]
+    assert len(css_blocks) == 1 and css_blocks[0].strip() == (before + app_v3.V3_CSS).strip()
+    assert app.PAGE_CSS == before                                                    # nothing of it stays in the current page's module
+    assert app_v3.V3_CSS.strip() not in "".join(m.proto.body for m in _render(APP_FILE, "agent_trace.json")[0].markdown)
+
+
+def test_every_old_class_name_is_still_defined_in_the_css_the_v3_page_sends():
+    from voice_aisle_agent.ui import app_v3
+
+    for name in ("va-card", "va-step", "va-llm-failed", "va-dot-refusal", "va-guard-BLOCK", "va-section"):
+        assert f".{name}" in app.PAGE_CSS + app_v3.V3_CSS, name

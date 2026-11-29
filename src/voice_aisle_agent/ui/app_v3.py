@@ -6,6 +6,7 @@ functions for the length of one run (and puts them back), then calls the page's 
 - `_render_products`: one comparison table instead of the cards and the data frame.
 - `_render_conversation`: a copy of the page's function with only the spoken block changed (one bar and a small chip).
 - `_render_steps`: a copy of the page's function with the timeline inside an expander that is collapsed by default.
+- `PAGE_CSS`: the page's CSS plus `V3_CSS` (nothing in `PAGE_CSS` is edited; every old class name stays).
 
 Like app.py, the top-level imports are standard library only: Streamlit and the agent code are imported inside functions, so the
 helpers can be tested without Streamlit. Every trace value that goes into HTML goes through `app._e` first.
@@ -146,20 +147,51 @@ def render_steps(st, trace: dict) -> None:
         st.json(step["output"], expanded=False)
 
 
+# Added after the page's own CSS. Every font-size of PAGE_CSS below .8125rem (13 px at a 16 px root) is raised to it; the list comes
+# from the data (a test reads PAGE_CSS and checks each class is overridden). The answer text and the table text are at least 1rem, and
+# the content is 1400px wide instead of 1200px. The old class names stay (tests pin them).
+V3_CSS = """
+<style>
+.block-container { max-width: 1400px; padding-top: 2.2rem; }
+[data-testid="stBottomBlockContainer"] { max-width: 1400px; margin: 0 auto; }
+
+.va-meta, .va-section, .va-bubble-meta, .va-card-cite, .va-chip, .va-step-ms, .va-tag, .va-badge, .va-past-meta { font-size: .8125rem; }
+.va-answer { font-size: 1.04rem; }
+
+.v3-table { font-size: 1rem; line-height: 1.4; }
+.v3-table th { font-size: .8125rem; text-align: left; font-weight: 700; text-transform: uppercase; letter-spacing: .06em;
+               color: #8A8FA3; padding: .4rem .6rem; border-bottom: 2px solid #EADFD3; }
+.v3-table td { font-size: 1rem; padding: .65rem .6rem; border-bottom: 1px solid #EADFD3; vertical-align: top; word-break: break-word; }
+.v3-top-row { background: #FFF6F2; }
+.v3-top { display: inline-block; font-size: .8125rem; font-weight: 700; background: #FDE7DF; color: #C2410C; border-radius: 999px;
+          padding: .1rem .6rem; margin-bottom: .25rem; }
+.v3-title { font-weight: 650; }
+.v3-cite { display: inline-block; font-size: .8125rem; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; color: #4A4E63;
+           background: #F5EEE6; border-radius: .45rem; padding: .05rem .4rem; margin: .1rem .2rem .1rem 0; }
+
+.v3-spoken-bar { display: flex; align-items: center; gap: .75rem; background: #FFFFFF; border: 1px solid #EADFD3; border-radius: 1rem;
+                 padding: .75rem 1rem; color: #4A4E63; font-size: 1rem; margin-bottom: .5rem; }
+.v3-chip { font-size: .8125rem; font-weight: 600; background: #FEF3C7; color: #92400E; border-radius: 999px; padding: .1rem .65rem;
+           white-space: nowrap; }
+</style>
+"""
+
+
 PATCHED = {"_render_products": render_products, "_render_conversation": render_conversation, "_render_steps": render_steps}
 
 
 def main() -> None:
     from voice_aisle_agent.ui import app
 
-    saved = {name: getattr(app, name) for name in PATCHED}
-    for name, function in PATCHED.items():
-        setattr(app, name, function)
+    patches = {**PATCHED, "PAGE_CSS": app.PAGE_CSS + V3_CSS}
+    saved = {name: getattr(app, name) for name in patches}
+    for name, value in patches.items():
+        setattr(app, name, value)
     try:
         app.main()
     finally:
-        for name, function in saved.items():
-            setattr(app, name, function)
+        for name, value in saved.items():
+            setattr(app, name, value)
 
 
 if __name__ == "__main__":
