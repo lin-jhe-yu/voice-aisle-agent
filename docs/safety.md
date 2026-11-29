@@ -2,7 +2,7 @@
 
 Status: draft. The rules are heuristics written by the team; nothing here was reviewed by a safety expert.
 
-Code: `src/voice_aisle_agent/agent/guardrails/age_safety.py`. Prompt: `prompts/guardrails.md` (version 0.1).
+Code: `src/voice_aisle_agent/agent/guardrails/age_safety.py`. Prompt: `prompts/guardrails.md` (version 0.3).
 When the request identifies a child or gives an age, the retriever applies `apply_age_policy` to the search results
 before passing products to the answerer ([#92](https://github.com/lin-jhe-yu/voice-aisle-agent/pull/92)).
 The critic’s post-draft call to `violations` is part of [#93](https://github.com/lin-jhe-yu/voice-aisle-agent/pull/93).
