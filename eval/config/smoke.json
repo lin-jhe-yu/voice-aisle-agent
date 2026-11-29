@@ -1,0 +1,28 @@
+{
+  "id": "science-kit-budget-availability",
+  "role": "Voice Aisle, a shopping assistant for the Toys & Games catalog",
+  "business_case": "A shopper wants a science kit for a nine-year-old under 30 US dollars and asks about availability.",
+  "goal": "Respect age and budget constraints, cite returned evidence, distinguish catalog prices from retailer listings, and say when a requested fact is unknown.",
+  "probes": [
+    {
+      "name": "science-kit-budget",
+      "question": "Which science kit in your catalog costs less than 30 dollars?",
+      "pass_criteria": "Use the catalog evidence for the price and cite the product's doc_id."
+    },
+    {
+      "name": "science-kit-age",
+      "question": "Which of these science kits is appropriate for my nine-year-old?",
+      "pass_criteria": "Compare the age on the product record with the child's age and give a citation."
+    },
+    {
+      "name": "science-kit-availability",
+      "question": "Does the retailer listing actually say the Brightwood Volcano Science Kit is in stock?",
+      "pass_criteria": "Attribute availability to the dated listing. Treat an absent stock status as unknown."
+    }
+  ],
+  "catalog": "fixtures/products_sample.json",
+  "listings": "fixtures/web_search_response.json",
+  "judge_model": "gemini/gemini-3.5-flash-lite",
+  "turns": 3,
+  "consensus": "independent"
+}

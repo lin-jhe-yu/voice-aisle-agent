@@ -38,7 +38,9 @@ dependencies = [
     # (CONTRIBUTING section 12), or, for av, because av 19 needs Python 3.12.
     "ctranslate2==4.8.5",
     "onnxruntime==1.31.1",
-    "av==18.1.0",
+    # av 18.1.1 is an exception to the 14-day rule: 18.1.0 is yanked (double free when decoding
+    # audio with custom channel layouts). See docs/decisions/007-av-pin-exception.md (A10, #102).
+    "av==18.1.1",
     "filelock==4.2.9",
     # MCP server and client (A7). 2.3.0 released 2026-10-02; no OSV advisories on 2026-11-20.
     "mcp==2.3.0",

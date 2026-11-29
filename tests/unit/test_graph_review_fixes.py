@@ -3,6 +3,7 @@
 Test names start with test_item_<letter>_ so one item can be run alone: pytest -k item_a_
 """
 import json
+import re
 
 import pytest
 
@@ -152,11 +153,43 @@ def test_item_f_the_router_prompt_file_exists_and_its_version_is_read():
         assert heading in text
 
 
-def test_item_f_the_readme_has_one_row_for_the_router_prompt():
+PROMPT_ROW = re.compile(r"^\| `([\w.-]+\.md)` \| ([^|]+) \| ([^|]+) \| ([^|]+) \|$")
+
+
+def _prompt_rows():
     readme = prompts_module.PROMPTS_DIR.joinpath("README.md").read_text(encoding="utf-8")
-    rows = [line for line in readme.splitlines() if line.startswith("|") and "---" not in line and "File" not in line]
-    assert len(rows) == 1 and "router.md" in rows[0]
+    return readme, {m.group(1): m.groups()[1:] for m in map(PROMPT_ROW.match, readme.splitlines()) if m}
+
+
+def test_item_f_the_readme_has_a_row_for_every_prompt_file_and_for_nothing_else():
+    readme, rows = _prompt_rows()
+    files = sorted(path.name for path in prompts_module.PROMPTS_DIR.glob("*.md") if path.name != "README.md")
+    assert sorted(rows) == files, "every prompts/*.md needs one row in the README table, and no row may name a missing file"
     assert "Each prompt adds one row when its file is added." in readme
+
+
+def test_item_f_each_readme_row_has_the_version_of_its_file():
+    _, rows = _prompt_rows()
+    for name, (version, _used_by, _issue) in rows.items():
+        text = prompts_module.PROMPTS_DIR.joinpath(name).read_text(encoding="utf-8")
+        assert f"Version: {version.strip()}" in text, name
+
+
+def test_item_f_the_guardrails_row_says_documentation_that_no_code_loads_and_no_model_reads():
+    _, rows = _prompt_rows()
+    used_by = rows["guardrails.md"][1].lower()
+    assert "documentation" in used_by and "no code loads it" in used_by and "no model reads it" in used_by
+    assert "router.md" in rows and "router node" in rows["router.md"][1]
+
+
+def test_item_f_the_readme_names_every_graph_node_and_says_which_one_sends_to_a_model():
+    from voice_aisle_agent.agent.graph import NODES
+    readme = prompts_module.PROMPTS_DIR.joinpath("README.md").read_text(encoding="utf-8")
+    section = readme.split("## What each node sends to a model", 1)[1].split("\n## ", 1)[0]
+    for node in NODES:
+        assert any(line.startswith(f"| `{node}`") for line in section.splitlines()), node
+    router_line = next(line for line in section.splitlines() if line.startswith("| `router`"))
+    assert "model" in router_line and "prompts/router.md" in router_line.replace("`", "")
 
 
 def test_item_f_the_router_sends_the_system_text_of_the_file_and_records_its_version():
@@ -242,7 +275,7 @@ def result(prod, score=1.0):
 
 
 def live(title="Acme Kit | Shop", url="https://shop.example/acme", price=35.0):
-    return {"title": title, "url": url, "price": price, "retrieved_at": "2026-11-20T12:00:00Z", "availability": "in_stock"}
+    return {"title": title, "url": url, "snippet": title, "price": price, "retrieved_at": "2026-11-20T12:00:00Z", "availability": "in_stock"}
 
 
 def draft(private, live_results, constraints=None, intent="product_search", **state):
@@ -408,3 +441,178 @@ def test_item_c_on_a_revision_the_answerer_applies_repair_to_the_rebuilt_draft()
     assert fixed["text"] == FALLBACK and "ungrounded_after_revision" in fixed["safety"]["flags"]
     first = answerer({**state, "revisions": 0, "critic_report": None}, None).updates["draft_answer"]
     assert first["comparison_table"][0]["doc_id"] == "z"          # without a revision the draft is rebuilt as before
+
+
+def _node_section():
+    readme = prompts_module.PROMPTS_DIR.joinpath("README.md").read_text(encoding="utf-8")
+    return readme.split("## What each node sends to a model", 1)[1].split("\n## ", 1)[0]
+
+
+def test_item_f_the_router_and_the_answerer_rows_say_language_model():
+    section = _node_section()
+    for node in ("router", "answerer"):
+        line = next(line for line in section.splitlines() if line.startswith(f"| `{node}`"))
+        assert "language model" in line, node
+    assert "model" in next(line for line in section.splitlines() if line.startswith("| `router`"))
+
+
+def test_item_f_the_readme_says_the_language_model_is_configured_by_environment_variables():
+    section = _node_section()
+    assert "language model" in section.split("| Node |", 1)[0]
+    for name in ("LLM_PROVIDER", "LLM_MODEL"):
+        assert name in section.split("| Node |", 1)[0], name
+
+
+def test_item_f_the_readme_names_the_embedding_whisper_and_piper_models_and_that_none_gets_a_prompt():
+    section = _node_section()
+    for text in ("embedding model", "BAAI/bge-small-en-v1.5", "faster-whisper", "base.en", "Piper", "en_US-lessac-medium",
+                 "None of them receives a prompt from prompts/"):
+        assert text in section, text
+
+
+# ---- D3 after the answerer merged: the README is checked against the source it cites ----------------------------
+ROOT = prompts_module.PROMPTS_DIR.parent
+NODES_DIR = "src/voice_aisle_agent/agent/nodes/"
+
+
+def _readme():
+    return prompts_module.PROMPTS_DIR.joinpath("README.md").read_text(encoding="utf-8")
+
+
+def _lines(path):
+    return ROOT.joinpath(path).read_text(encoding="utf-8").splitlines()
+
+
+def _intro():
+    return _node_section().split("| Node |", 1)[0]
+
+
+def _table_row(name):
+    return next(line for line in _node_section().splitlines() if line.startswith(f"| `{name}`"))
+
+
+def _code_table_rows():
+    section = _readme().split("## Prompt-like text that lives in code", 1)[1].split("\n## ", 1)[0]
+    return [line for line in section.splitlines() if line.startswith("| ") and "---" not in line]
+
+
+def test_d3_the_answerer_row_says_language_model_prompt_file_first_pass_and_template_fallback():
+    row = _table_row("answerer")
+    plain = row.replace("`", "")
+    assert "language model" in row and "prompts/answerer_critic.md" in plain and "first pass only" in row
+    assert "template" in row and "no model is configured" in row and "reply is unusable" in row
+    assert "never calls the model again" in row
+
+
+def test_d3_no_sentence_calls_the_answerer_a_template_on_main_or_says_only_the_router_calls_a_model():
+    readme = _readme().lower()
+    for phrase in ("template on main", "would change this", "only the router calls", "on main only the router", "7677f1d"):
+        assert phrase not in readme, phrase
+    intro = _intro()
+    assert "router" in intro and "answerer" in intro and "Two of the eight nodes call a language model" in intro
+
+
+def test_d3_the_nodes_without_a_call_site_are_named_and_the_unused_roles_are_said():
+    intro = _intro()
+    assert "planner, reconciler and critic" in intro and "no node calls them" in intro
+    for node in ("guard_in", "planner", "retriever", "critic", "refusal", "guard_out"):
+        assert _table_row(node).startswith(f"| `{node}` | nothing |"), node
+    assert "substring check" in _table_row("guard_in") and "not verified" in _table_row("guard_in")
+
+
+def test_d3_the_line_number_date_and_the_credit_line_are_current():
+    readme = _readme()
+    assert "Line numbers are as of main 1500d24 and can drift." in readme
+    assert "Based on the draft in #100 (branch eval-docs/D3-prompt-index)." in readme
+
+
+# ---- D3: citations are checked without pinning a line number, so a later pull request cannot turn main red ---------
+def _source_file(name):
+    found = [p for p in ROOT.joinpath("src").rglob(name) if p.is_file()]
+    assert found, f"the README names {name}, which does not exist under src/"
+    return found[0]
+
+
+def _cited_numbers(text):
+    return [int(n) for pair in re.findall(r"\blines? (\d+)(?: (?:and|to) (\d+))?", text) for n in pair if n]
+
+
+def _check_citation(text, filename, symbol):
+    """The text names the file, the file exists, it holds the symbol, and no cited line is beyond its length."""
+    assert filename in text, f"{filename} is not cited here"
+    source = _source_file(filename).read_text(encoding="utf-8")
+    boundary = r"(?:^|\W)" if re.match(r"\w", symbol) else ""
+    assert re.search(boundary + re.escape(symbol), source), f"{symbol!r} is not in {filename}"
+    longest = max(len(_source_file(name).read_text(encoding="utf-8").splitlines()) for name in set(re.findall(r"([\w-]+\.py)", text)) | {filename})
+    assert not any(number > longest for number in _cited_numbers(text)), f"a line cited next to {filename} is beyond the end of every file named"
+
+
+def _generate_calls_in_source():
+    counts = {}
+    for path in ROOT.joinpath("src").rglob("*.py"):
+        found = len(re.findall(r"\.generate\(", path.read_text(encoding="utf-8")))
+        if found and path.name != "llm.py":
+            counts[path.name] = found
+    return counts
+
+
+def test_d3_every_python_file_the_readme_names_exists_under_src():
+    named = set(re.findall(r"`(?:[\w.-]+/)*([\w-]+\.py)(?::\d+)?`", _readme()))
+    assert {"router.py", "answerer_model.py", "llm.py"}.issubset(named)
+    for name in sorted(named):
+        _source_file(name)
+
+
+def test_d3_the_intro_names_the_generate_calls_and_the_source_has_exactly_those():
+    intro = _intro()
+    for filename in ("router.py", "answerer_model.py"):
+        _check_citation(intro, filename, ".generate(")
+    assert "generate" in intro
+    assert _generate_calls_in_source() == {"router.py": 2, "answerer_model.py": 1}, "a new generate call needs a README mention"
+
+
+def test_d3_the_load_prompt_sentence_names_both_call_sites_and_the_source_has_exactly_those():
+    text = _node_section()
+    assert "the only `load_prompt` calls" in text
+    for filename in ("router.py", "answerer_model.py"):
+        _check_citation(text, filename, "load_prompt(")
+    sites = sorted(p.name for p in ROOT.joinpath("src").rglob("*.py") for line in p.read_text(encoding="utf-8").splitlines()
+                   if re.search(r"\bload_prompt\(", line) and "def load_prompt" not in line)
+    assert sites == ["answerer_model.py", "router.py"]
+
+
+def test_d3_the_prompt_like_table_lists_each_answerer_item_and_the_cited_file_holds_it():
+    rows = [row for row in _code_table_rows() if "answerer_model.py" in row]
+    for label, symbol in (("Memory note", "Constraints from earlier turns"), ("Message layout", "def _messages"),
+                          ("Shopper request", "Shopper request:"), ("`HISTORY_MESSAGES`", "HISTORY_MESSAGES"), ("`SCHEMA`", "SCHEMA")):
+        row = next((r for r in rows if label in r), None)
+        assert row is not None, f"no answerer row for {label}"
+        _check_citation(row, "answerer_model.py", symbol)
+    assert not any("REPAIR" in r for r in rows), "the answerer has no repair message of its own"
+
+
+def test_d3_the_router_row_names_each_item_and_router_py_holds_it():
+    row = _table_row("router")
+    for marker, symbol in (("HISTORY_MESSAGES`", "HISTORY_MESSAGES"), ("`_messages`", "def _messages"), ("`SCHEMA` (", "SCHEMA"),
+                           ("`REPAIR_REQUEST` (", "REPAIR_REQUEST"), ("repair call (", "repair_model.generate(")):
+        assert marker in row, marker
+        _check_citation(row + " router.py", "router.py", symbol)
+
+
+def test_d3_the_few_shot_section_names_both_prompt_files():
+    section = _readme().split("## Few-shot examples", 1)[1].split("\n## ", 1)[0]
+    for name in ("prompts/router.md", "prompts/answerer_critic.md"):
+        assert name in section, name
+        assert ROOT.joinpath(name).is_file(), name
+
+
+def test_d3_the_configuration_paragraph_names_the_per_role_variables_and_the_files_that_hold_them():
+    text = _intro()
+    for name in ("LLM_MODEL_ROUTER", "LLM_MODEL_ANSWERER", "LLM_DEADLINE_S_ROUTER", "LLM_DEADLINE_S_ANSWERER",
+                 "LLM_MAX_RETRIES_ROUTER", "LLM_MAX_RETRIES_ANSWERER"):
+        assert name in text, name
+    for symbol in ('"LLM_PROVIDER"', '"LLM_MODEL"', '"LLM_DEADLINE_S"', '"LLM_MAX_RETRIES"', "KEY_ENV", "def _env_value"):
+        _check_citation(text, "llm.py", symbol)
+    for symbol in ("def _llm_choice", '"LLM_PROVIDER"'):
+        _check_citation(text, "live.py", symbol)
+    assert "default 90 seconds" in text and "default 4" in text and "fake" in text

@@ -39,7 +39,7 @@ Accept the local choice, with three conditions.
 - Models are downloaded once with `scripts/download_voice_models.sh` into folders outside the repo; after that both run offline.
 
 1. **Write the license down.** The maintained Piper (OHF-Voice/piper1-gpl) is GPL-3.0, the original MIT repository was archived in October 2025, the engine embeds espeak-ng (also GPL), and each voice has its own license in its MODEL_CARD. We run it on our own machines and do not distribute it, which is fine for the course. The voice (see "Voice license" below) is limited to research use.
-2. **Measure.** On the demo laptop, record ASR time for a 5-second question and TTS time for a 15-second summary in an A10 finding; targets are set from those numbers. First numbers are in `docs/findings/2026-11-19-voice-reuse-audit.md`.
+2. **Measure.** On the demo laptop, record ASR time for a 5-second question and TTS time for a 15-second summary in an A10 finding; targets are set from those numbers. First numbers are in `docs/findings/2026-11-19-voice-reuse-audit.md`. Both team laptops were measured on 2026-11-23 and 2026-11-27 (#79); see "Measurements" and "Demo machine" below.
 3. **Keep it swappable.** Keep `transcribe()` and `synthesize()` exactly as in `docs/contracts/voice_interface.md`, so a hosted API can replace the local one. Decide on 2026-11-28, the day voice runs end to end, whether the demo machine is fast enough; if not, switch.
 
 ## Voice license
@@ -52,7 +52,9 @@ That license is a research licence. Its definition of "Research Purposes", quote
 
 For us: use in a university course project is a non-commercial research use. Do not use this voice in anything commercial; if the project is ever published or reused commercially, switch the voice (`TTS_VOICE`) to one whose MODEL_CARD allows it.
 
-## Measurements (A10)
+## Measurements
+
+### First run (A10)
 
 Apple M5, macOS 26.3.1, Python 3.11.14, CPU only, models already cached. Details in `docs/findings/2026-11-19-voice-reuse-audit.md`.
 
@@ -61,7 +63,30 @@ Apple M5, macOS 26.3.1, Python 3.11.14, CPU only, models already cached. Details
 | ASR | 5.5 s spoken question (WAV, M4A) | word for word; 0.4 to 0.8 s |
 | TTS | 39-word spoken summary from the fixture | 13.5 s of audio; 0.2 to 0.4 s |
 
-The M5 may not be the demo laptop; repeat on the demo laptop before 2026-11-28 (condition 2).
+### Both team laptops (#79)
+
+Both laptops ran the same script (`measure_voice.py`, posted in #79 and not committed). Setup: faster-whisper `base.en` on CPU with int8 (148 MB of model files) and Piper `en_US-lessac-medium` (63 MB voice file). Models were already downloaded and both laptops were on AC power. Each time is the median of 5 runs of the `latency_ms` the function returns; one warm-up call before the runs is not counted. The ASR input is the question "I need a science kit for my nine year old, under thirty dollars." spoken by Piper on each machine.
+
+- **M5:** Ellie's MacBook, Apple M5, 10 cores, 16 GB, macOS 26.3.1, Python 3.11.14. Measured 2026-11-23.
+- **M1 Pro:** Lawrence's MacBook Pro (MacBookPro18,3), Apple M1 Pro, 16 GB, macOS 26.0.1, Python 3.11.15. Measured 2026-11-27.
+
+| Step | Input | M5 | M1 Pro |
+|---|---|---|---|
+| `transcribe()` | the question (3.8 s on M5, 3.5 s on M1 Pro) | 373 ms (355 to 415) | 350 ms (345 to 366) |
+| `synthesize()` | the question, 13 words (3.5 s / 3.6 s of audio) | 68 ms (63 to 76) | 98 ms (94 to 101) |
+| `synthesize()` | the 39-word spoken summary (13.6 s / 13.2 s of audio) | 240 ms (234 to 245) | 346 ms (340 to 352) |
+| Load the ASR model | once per process | 271 ms | 678 ms |
+| Load the TTS voice | once per process | 655 ms | 1124 ms |
+
+Transcripts: the M1 Pro heard the question word for word ("I need a science kit for my 9-year-old, under $30."). The M5 heard "...unto $30", a recognition slip on synthetic speech, not a timing problem.
+
+## Demo machine
+
+Decided on 2026-11-28, the date set in condition 3.
+
+- **Voice is fast enough on both laptops.** Every call takes under 0.4 s, so the voice layer does not decide the demo machine. There is no reason to switch to a hosted speech API.
+- **Lawrence's M1 Pro runs the demo** if the full agent runs end to end on it. Lawrence checks this before the rehearsals (D6). If it does not, Ellie's M5 runs the demo. Either way, the M5 is the backup and already has the models downloaded.
+- **Send one warm-up question after starting the app.** Both models load lazily on the first call: about 1.8 s on the M1 Pro and 0.9 s on the M5. The warm-up keeps that delay off the first question asked live.
 
 ## Evidence
 
@@ -76,13 +101,14 @@ Third-party pages read on 2026-11-20:
 ## Not verified
 
 - faster-whisper's license and maintenance status (not researched; its PyPI metadata says MIT).
-- The speed of the models on the demo laptop.
+- That the full agent (not only the voice layer) runs end to end on the M1 Pro. Lawrence checks this before the rehearsals.
 
 ## Consequences
 
 - If the local models are too slow on demo day, the hosted fallback must already work; that is why the two function signatures stay fixed.
-- New runtime dependencies (pinned): `faster-whisper`, `piper-tts`, and four packages they pull in (`ctranslate2`, `onnxruntime`, `av`, `filelock`), pinned to releases at least 14 days old. `av` 18.1.0 is the last version that supports Python 3.11.
+- New runtime dependencies (pinned): `faster-whisper`, `piper-tts`, and four packages they pull in (`ctranslate2`, `onnxruntime`, `av`, `filelock`), pinned to releases at least 14 days old. `av` 18.1 is the last line that supports Python 3.11. 18.1.0 was later yanked, so `av` is pinned to 18.1.1 as an exception to the 14-day rule (decision 007, issue #102).
 - `piper-tts` is GPL-3.0-or-later and the voice is research-only. Fine for a private course project; check both before any redistribution.
 - Whisper writes numbers as digits ("9-year-old", "$30"), so the router (B3) must read digits and currency, not only words.
 - `base.en` is English only. In a manual test it got everyday words right but often misheard product and brand names. For now that is handled after ASR, not inside it: the transcript is shown, and the router and retriever match names approximately. If C2 tags failures at the ASR stage, try brand-name hotwords or `small.en`.
 - Piper speaks about 175 words per minute, so the 40-word spoken summary is about 14 seconds and fits the 15-second budget in the contract.
+- Install note (#79): on the M1 Pro, Piper failed inside a virtual environment under a very long path, with an error pointing at `piper/phontab`. It worked after the environment was rebuilt under a short path. The cause was not investigated. If you see this error, rebuild `.venv` under a shorter path.
