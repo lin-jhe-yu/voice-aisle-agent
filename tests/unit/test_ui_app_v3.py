@@ -293,3 +293,25 @@ def test_every_old_class_name_is_still_defined_in_the_css_the_v3_page_sends():
 
     for name in ("va-card", "va-step", "va-llm-failed", "va-dot-refusal", "va-guard-BLOCK", "va-section"):
         assert f".{name}" in app.PAGE_CSS + app_v3.V3_CSS, name
+
+
+def test_the_source_cell_shows_a_short_label_on_one_line_and_keeps_the_full_label_in_a_title_attribute():
+    from voice_aisle_agent.ui import app_v3
+
+    trace = _trace()
+    sources = {"private": "Catalog (2020)", "both": "Catalog + live web", "live": "Live web"}
+    html = app_v3.comparison_table_html(trace)
+    for item in trace["answer"]["comparison_table"]:
+        full = sources[item["source"]]
+        assert f'title="{full}"' in html, full                                       # the full label is kept
+        assert f">{app_v3.SOURCE_SHORT[item['source']]}</span>" in html
+        assert f">{full}</td>" not in html                                           # and is not the visible text
+    assert "white-space:nowrap" in html
+    assert all(len(short) <= 14 for short in app_v3.SOURCE_SHORT.values())
+
+
+def test_the_source_column_is_wide_enough_for_its_short_labels():
+    from voice_aisle_agent.ui import app_v3
+
+    assert app_v3.COLUMN_WIDTHS["Source"] >= 12
+    assert app_v3.COLUMN_WIDTHS["Source"] >= app_v3.COLUMN_WIDTHS["Price"]

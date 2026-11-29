@@ -15,9 +15,12 @@ from __future__ import annotations
 
 # Share of the table width per column. The columns that are shown are scaled to 100 %, so a hidden column gives its width back.
 COLUMN_WIDTHS = {
-    "Product": 30, "Price": 8, "Recommended age": 11, "Listed age": 11, "Pieces": 8, "Price per piece": 11,
-    "Brand": 12, "Source": 8, "Citations": 12,
+    "Product": 28, "Price": 8, "Recommended age": 11, "Listed age": 11, "Pieces": 8, "Price per piece": 11,
+    "Brand": 12, "Source": 13, "Citations": 12,
 }
+# The visible Source label is short and on one line; the full label (app.SOURCE_LABELS) is in the title attribute.
+SOURCE_SHORT = {"private": "Catalog", "both": "Catalog + web", "live": "Web"}
+SOURCE_STYLE = "display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis"
 TITLE_LINES = 2
 CLAMP_STYLE = (f"display:-webkit-box;-webkit-line-clamp:{TITLE_LINES};-webkit-box-orient:vertical;overflow:hidden;"
                "word-break:break-word")
@@ -54,6 +57,9 @@ def comparison_table_html(trace: dict) -> str:
                 cells.append(f'<td>{top}<span class="v3-title" style="{CLAMP_STYLE}" title="{app._e(row[name])}">{app._e(row[name])}</span></td>')
             elif name == "Citations":
                 cells.append("<td>" + " ".join(_citation_html(app, ref) for ref in item["citation_ids"]) + "</td>")
+            elif name == "Source":
+                short = SOURCE_SHORT.get(item["source"], row[name])
+                cells.append(f'<td><span class="v3-source" style="{SOURCE_STYLE}" title="{app._e(row[name])}">{app._e(short)}</span></td>')
             else:
                 cells.append(f"<td>{app._e(row[name])}</td>")
         opening = '<tr class="v3-top-row">' if number == 0 else "<tr>"
