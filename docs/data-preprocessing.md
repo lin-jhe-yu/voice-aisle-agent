@@ -82,7 +82,7 @@ Code: `src/voice_aisle_agent/data/extractors.py`, called by `build_products.py`.
 
 The assignment suggests normalizing units, for example price per ounce. Toys are sold by the piece, not by weight, so the comparison table shows **price per piece** instead.
 
-- It exists only when both the price and a piece count exist: 494 products (13.1%). Coverage is high where it matters and low elsewhere: Puzzles 68%, Building Toys 51%, every other sub-category 10% or less. The answer never promises it for other categories (`docs/findings/2026-11-22-price-per-piece-coverage.md`).
+- It exists only when both the price and a piece count exist: 494 products (13.1%). Coverage is high where it matters and low elsewhere: Puzzles 68% (248 of 364), Building Toys 50% (104 of 207), Play Vehicles 10%, every other sub-category 9% or less. The answer never promises it for other categories (`docs/findings/2026-11-22-price-per-piece-coverage.md`).
 - The stored value is rounded to cents. 51 of the 494 show one cent or less (2 round to $0.00 and 49 to $0.01), mostly 500- to 2,000-piece puzzles, so the stored value cannot tell them apart. A display that computes `price / piece_count` from the two stored fields with more digits keeps them comparable without rebuilding the table; the open choice is on #60.
 - When a live price replaces the catalog price, the answerer recomputes the price per piece from the live price.
 
@@ -147,11 +147,23 @@ The private-to-live matching of the retriever (B5) is measured separately in `do
 
 ## 11. Reproduce
 
+From a fresh clone (the full setup, including keys and the demo, is in `docs/SETUP.md`):
+
 ```bash
-make setup     # the project .venv with the pinned dependencies
-make data      # downloads the CSV with kagglehub, writes data/processed/products.parquet and quality_report.json
-make index     # builds index/ and runs the five test queries
-OMP_NUM_THREADS=1 python eval/retrieval/run_recall.py --index bge-small=index    # B9 metrics
+python3.11 -m venv .venv       # python3.12 also works
+. .venv/bin/activate           # again in every new terminal; the Makefile uses the active Python
+make setup                     # installs the package and the pinned dependencies into .venv
+make data                      # downloads the CSV with kagglehub, writes data/processed/products.parquet and quality_report.json
+make index                     # builds index/ (bge-small) and runs the five test queries
+OMP_NUM_THREADS=1 python eval/retrieval/run_recall.py    # B9 metrics for the bge-small row only
+```
+
+The MiniLM row of section 9 needs a second index and both labels:
+
+```bash
+OMP_NUM_THREADS=1 python -m voice_aisle_agent.indexing.build_index \
+    --model sentence-transformers/all-MiniLM-L6-v2 --index-dir index/minilm
+OMP_NUM_THREADS=1 python eval/retrieval/run_recall.py --index bge-small=index --index minilm=index/minilm
 ```
 
 `notebooks/01_ingest_toys.ipynb` shows the build's numbers step by step. Raw and processed data and the index are never committed (CLAUDE.md, hard rule 2).
