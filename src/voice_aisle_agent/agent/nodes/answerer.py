@@ -15,9 +15,11 @@ Skeleton: a template, no model. Issue B6 writes the answer with a model and keep
 """
 from __future__ import annotations
 
+import math
 import re
 
 from voice_aisle_agent.agent.guardrails.age_safety import CLAIM_PATTERNS, WARN, apply_age_policy, assess, effective_min_age, violations
+from voice_aisle_agent.agent.nodes.answerer_model import ModelOutcome, ask_model
 from voice_aisle_agent.agent.nodes.retriever import _age_plan    # the same flags-to-age rule the retriever used
 from voice_aisle_agent.agent.runtime import StepResult
 from voice_aisle_agent.data.extractors import price_per_piece
@@ -54,18 +56,97 @@ def _strip_claims(text: str) -> str:
     return re.sub(r"\s{2,}", " ", text).strip()
 
 
+SPOKEN_NAME_WORDS = 6
+_NAME_END = re.compile(r"[,(\[:|]|\s[-\u2013\u2014]\s")      # the first comma, bracket, colon, bar or spaced dash ends the name
+# Audience wording a title can carry ("Kids 3+ Years", "Ages 3 and Up", "for kids", "perfect for"): never read aloud.
+_AUDIENCE_WORDS = re.compile(
+    r"\bages?\s*\d|\b\d+(?:\.\d+)?\s*\+|\b\d+\s*(?:years?|yrs?|months?)\b|\bfor\s+(?:\w+\s+){0,2}?(?:kids?|children|child|toddlers?|babies|infants?|boys|girls)\b"
+    r"|\b(?:perfect|great|ideal|suitable|safe)\s+for\b|\b(?:toddlers?|infants?|newborns?)\b", re.IGNORECASE)
+_LEADING_BRACKETS = re.compile(r"^\s*(?:\[[^\]]*\]|\([^)]*\))\s*")      # "[Pack of 2] Cups" is "Cups": a leading bracket group is not the name
+_ORDINALS = {1: "first", 2: "second", 3: "third"}
+
+
+def _position_name(position: int) -> str:
+    """"the third product": how the voice names a row it has no usable name for (the position in the table, never another row's)."""
+    return f"the {_ORDINALS.get(position, f'{position}th')} product"
+
+
+def _spoken_name(title, position: int = 1) -> str:
+    """How the voice names a product: the brand and the text up to the first comma, bracket, colon or dash, at most six words, with no
+    audience wording and nothing after it. Amazon titles run to 150 characters or more and are packed with marketing text. A leading bracket
+    group is skipped; when no usable name is left the row is named by its position in the table."""
+    if not isinstance(title, str):
+        return _position_name(position)
+    rest = title
+    while _LEADING_BRACKETS.match(rest):
+        rest = _LEADING_BRACKETS.sub("", rest, count=1)
+    head = _NAME_END.split(rest, maxsplit=1)[0]
+    name = " ".join(head.split()[:SPOKEN_NAME_WORDS])
+    audience = _AUDIENCE_WORDS.search(name)
+    if audience:
+        name = name[:audience.start()]
+    return name.strip(" ,;:-\u2013\u2014") or _position_name(position)
+
+
 def _spoken(rows: list, budget) -> str:
     n = len(rows)
     top = rows[0]
-    title = top["title"]
     price = f"${top['price']:.2f}" if top["price"] is not None else "price not listed"
     base = f"I found {n} option{'s' if n != 1 else ''}"
     base += f" under ${budget:g}." if budget else "."
-    text = f"{base} My top pick is {title}, {price}. Details and sources are on screen."
-    if _word_count(text) > MAX_SPOKEN_WORDS:   # shorten the title rather than cut the sentence
-        short = " ".join(title.split()[:5])
-        text = f"{base} My top pick is {short}, {price}. Details and sources are on screen."
+    text = f"{base} My top pick is {_spoken_name(top['title'])}, {price}. Details and sources are on screen."
     return _strip_claims(text)
+
+
+# "Which one is cheapest" is answered in code from the prices of the rows the answer shows (after the live-price rule), never by the model.
+CHEAPEST_QUESTION = re.compile(r"\b(?:cheapest|lowest[- ]priced?|lowest[- ]cost|least\s+expensive|most\s+affordable)\b", re.IGNORECASE)
+CHEAPEST_SCOPE = "Of the products listed here, "
+ONE_PRICE = "Only one product here lists a price, so I can't compare prices."
+NO_PRICE = "None of the products listed here shows a price, so I can't say which is cheapest."
+NO_PRICE_SPOKEN = "None of these shows a price, so I can't say which is cheapest. Details are on screen."
+_CHEAPEST_LINE = re.compile(rf"^(?:{re.escape(CHEAPEST_SCOPE)}.+ (?:is the cheapest at|are tied for the cheapest at) \$[\d,]+\.\d{{2}}\.|{re.escape(ONE_PRICE)}|{re.escape(NO_PRICE)})$")
+
+
+def _known_price(value) -> bool:
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value) and value > 0
+
+
+def _join_names(names: list) -> str:
+    return names[0] if len(names) == 1 else ", ".join(names[:-1]) + " and " + names[-1]
+
+
+def _cheapest(rows: list) -> tuple[str, str] | None:
+    """(the sentence for the text, the spoken summary) about the cheapest shown product; with no priced row, or none shown, the NO_PRICE wording.
+
+    Only the given rows are compared, with the price each row shows; a price that is not a finite number above zero is unknown. Ties
+    name every tied product. The wording never says it is the cheapest overall.
+    """
+    priced = [r for r in rows if _known_price(r.get("price"))]
+    if not priced:
+        return NO_PRICE, NO_PRICE_SPOKEN
+    if len(priced) < 2:
+        return ONE_PRICE, f"{ONE_PRICE} Details are on screen."
+    lowest = min(round(r["price"], 2) for r in priced)
+    tied = [r for r in priced if round(r["price"], 2) == lowest]
+    verb = "is the cheapest at" if len(tied) == 1 else "are tied for the cheapest at"
+    sentence = f"{CHEAPEST_SCOPE}{_join_names([r['title'] for r in tied])} {verb} ${lowest:.2f}."
+    names = [_spoken_name(r["title"], rows.index(r) + 1) for r in tied]
+    if len(set(names)) != len(names):                 # tied rows that sound the same are told apart by their positions
+        names = [_position_name(rows.index(r) + 1) for r in tied]
+    spoken = f"Of these, {_join_names(names)} {verb} ${lowest:.2f}. Details are on screen."
+    return sentence, _strip_claims(spoken)      # a claim word in a title never reaches the voice
+
+
+def _with_cheapest(answer: dict, asked: bool) -> dict:
+    """The answer with the cheapest sentence first (and as the spoken summary) when the question asked for it; any earlier one is replaced."""
+    rows = answer.get("comparison_table") or []
+    if not asked or not rows:
+        return answer
+    lines = answer["text"].split("\n")
+    if _CHEAPEST_LINE.match(lines[0]):
+        lines = lines[1:]
+    found = _cheapest(rows)
+    return {**answer, "text": "\n".join([found[0], *lines]), "spoken_summary": found[1]}
 
 
 def _age_text(age: float) -> str:
@@ -93,8 +174,11 @@ def _policy_ages(private_results: list | None) -> dict:
     return ages
 
 
-def _table_text(rows: list, notes: dict | None = None, private_results: list | None = None) -> str:
+def _table_text(rows: list, notes: dict | None = None, private_results: list | None = None, highlights: dict | None = None) -> str:
     """A header, one line per product (its own sentence), and the ratings sentence. `notes` maps a doc_id to the cautions for it.
+
+    `highlights` maps a doc_id to the model's one-sentence highlight (B6); it goes on the product's line after the price and
+    before the cautions, so the claim check matches it to that product.
 
     The line prints the age the policy used, not the table row's specification age. Without the retrieved products it falls back
     to the row's own value.
@@ -106,6 +190,9 @@ def _table_text(rows: list, notes: dict | None = None, private_results: list | N
         shown = policy_ages[r["doc_id"]] if r.get("doc_id") in policy_ages else r["min_age_years"]
         age = f"recommended age {_age_text(shown)} and up" if shown is not None else "recommended age not stated"
         line = f"- {r['title']}: {age}, {price}."
+        highlight = (highlights or {}).get(r.get("doc_id"))
+        if highlight:
+            line = f"{line} {highlight}"
         note = (notes or {}).get(r.get("doc_id"))
         lines.append(f"{line} {note}" if note else line)
     header = f"Here are {len(rows)} option{'s' if len(rows) != 1 else ''}:"
@@ -226,10 +313,11 @@ def _drop_unverified(answer: dict, private_results: list, live_results: list, *,
     if not kept:
         flags = flags + ["ungrounded_after_revision"] if "ungrounded_after_revision" not in flags else flags
         return {**answer, **_answer(UNVERIFIED, flags, missing=[]), "safety": {**answer["safety"], "flags": flags}}
+    asked = bool(_CHEAPEST_LINE.match(answer.get("text", "").split("\n")[0]))      # the question asked for the cheapest: keep the sentence for the rows that remain
     fixed = {**answer, "comparison_table": kept, "citations": citations, "spoken_summary": _spoken(kept, max_price)}
     if len(kept) != len(rows):
         fixed["text"] = _table_text(kept, notes, private_results)
-    return fixed
+    return _with_cheapest(fixed, asked)
 
 
 # ---------------------------------------------------------------------------------------------
@@ -280,7 +368,25 @@ def _build_rows(state: dict, constraints: dict):
     return rows, unique, left_out
 
 
+def _has_doc_id(result) -> bool:
+    product = result.get("product") if isinstance(result, dict) else None
+    return isinstance(product, dict) and isinstance(product.get("doc_id"), str) and bool(product["doc_id"])
+
+
 def answerer(state: dict, deps) -> StepResult:
+    results = state.get("private_results", [])
+    unusable = sum(1 for r in results if not _has_doc_id(r))
+    if unusable:                                  # a result without a doc_id cannot be cited: it is left out, with a note, and never raises
+        state = {**state, "private_results": [r for r in results if _has_doc_id(r)]}
+    step = _answerer(state, deps)
+    if unusable:
+        number = 1 + sum(1 for e in step.errors if e.startswith("answerer_note: "))
+        step.errors = [*step.errors, f"answerer_note: {number}. {unusable} retrieved result{'s' if unusable != 1 else ''} without a doc_id "
+                                     f"{'were' if unusable != 1 else 'was'} left out (a product without a doc_id cannot be cited)"]
+    return step
+
+
+def _answerer(state: dict, deps) -> StepResult:
     intent = state.get("intent")
     flags = list(state.get("safety_flags", []))
     constraints = state.get("constraints", {})
@@ -293,6 +399,7 @@ def answerer(state: dict, deps) -> StepResult:
         answer = _answer(text, flags + ([flag] if flag not in flags else []))
         return StepResult(updates={"draft_answer": answer}, summary="Decline: no retrieval, no recommendation", output={"draft_chars": len(text)})
 
+    llm_calls, prompt, errors = [], None, []
     rows, citations, left_out = _build_rows(state, constraints)
     safety_left_out = _left_out_for_safety(state)
     notes, row_flags = _policy_notes(state)
@@ -305,7 +412,8 @@ def answerer(state: dict, deps) -> StepResult:
             answer = _answer(NO_MATCH, flags)
             summary = "No match: say so, do not guess"
     else:
-        text = _table_text(rows, notes, state.get("private_results", []))
+        model = ask_model(state, rows, deps) if state.get("revisions", 0) < 1 else ModelOutcome()   # a revision never calls the model again
+        text = _table_text(rows, notes, state.get("private_results", []), model.highlights)
         if left_out:
             text += f"\n{left_out} option{' was' if left_out == 1 else 's were'} left out because the current price is outside your budget."
         if safety_left_out:
@@ -315,11 +423,14 @@ def answerer(state: dict, deps) -> StepResult:
             for flag in row_flags.get(row["doc_id"], []):
                 if flag not in shown:
                     shown.append(flag)
-        answer = _answer(text, shown, rows, citations, spoken=_spoken(rows, constraints.get("max_price")), missing=["rating"])
-        summary = f"Draft recommendation with a {len(rows)}-row comparison table"
+        answer = _answer(text, shown, rows, citations, spoken=model.spoken or _spoken(rows, constraints.get("max_price")), missing=["rating"])
+        answer = _with_cheapest(answer, bool(CHEAPEST_QUESTION.search(state.get("user_text") or "")))
+        summary = f"Draft recommendation with a {len(rows)}-row comparison table" + (" and a model highlight on each line" if model.highlights else "")
+        llm_calls, prompt, errors = model.llm_calls, model.prompt, model.errors
     report = state.get("critic_report")
     if state.get("revisions", 0) >= 1 and report and report.get("issues"):
         answer = repair_answer(answer, state.get("private_results", []), state.get("live_results", []), max_price=constraints.get("max_price"), notes=notes,
                                age_plan=age_plan_for(state))
         summary += " (repaired after the critic's issues)"
-    return StepResult(updates={"draft_answer": answer}, summary=summary, output={"draft_chars": len(answer["text"])})
+    return StepResult(updates={"draft_answer": answer}, summary=summary, output={"draft_chars": len(answer["text"])},
+                      llm_calls=llm_calls, prompt=prompt, errors=errors)

@@ -152,10 +152,10 @@ def test_item_f_the_router_prompt_file_exists_and_its_version_is_read():
         assert heading in text
 
 
-def test_item_f_the_readme_has_one_row_for_the_router_prompt():
+def test_item_f_the_readme_has_one_row_per_prompt_file_that_is_loaded_by_code():
     readme = prompts_module.PROMPTS_DIR.joinpath("README.md").read_text(encoding="utf-8")
     rows = [line for line in readme.splitlines() if line.startswith("|") and "---" not in line and "File" not in line]
-    assert len(rows) == 1 and "router.md" in rows[0]
+    assert len(rows) == 2 and "router.md" in rows[0] and "answerer_critic.md" in rows[1]
     assert "Each prompt adds one row when its file is added." in readme
 
 
