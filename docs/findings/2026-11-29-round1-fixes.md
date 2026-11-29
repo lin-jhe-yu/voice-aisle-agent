@@ -69,7 +69,7 @@ Four turns each, the same four requests.
 | The spoken summary was cut at 15 s | pull request 98 merged; the seconds were not measured again |
 | The age text on the card | pull request 114 merged; issue 119 is open |
 | A failed router model call is not recorded in the trace | open, pull request 101 and issue 83; the error text in the trace is cut at 120 characters and the full message is stored nowhere |
-| Round 1 cases 07 and 08 | the planner adds `web.search` when the router sets `needs_live_data` or the text has a live word (`planner.py`, lines 81 to 83); both scenario texts are on main at 1500d24 (`eval/scenarios/b12-07-no-match.json` and `eval/scenarios/b12-08-budget-limit.json`) and neither input matches the planner's live-word pattern; the C2 handoff does not contain the router's actual `needs_live_data` value, so a router flag stays an inference and is not confirmed; details are in pull request 117, a draft |
+| Round 1 cases 07 and 08 | the planner adds `web.search` when the router sets `needs_live_data` or the text has a live word (`planner.py`, lines 81 to 83); both scenario texts are on main at 1500d24 (`eval/scenarios/b12-07-no-match.json` and `eval/scenarios/b12-08-budget-limit.json`) and neither input matches the planner's live-word pattern; the C2 handoff does not contain the router's actual `needs_live_data` value, so a router flag stays an inference and is not confirmed; details are in pull request 117, ready for review |
 
 ## Not fixed before the demo
 - The router deadline in code (issue 123). It is for after the demo.
