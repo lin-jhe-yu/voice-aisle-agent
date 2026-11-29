@@ -1,0 +1,157 @@
+{
+  "archive": {
+    "name": "C2-Gemini-scorecards.zip",
+    "sha256": "3c33f172f8c32d0b44a1744200105990fdff4e5c4b1d90e012e96573461e9fbe",
+    "members": 47
+  },
+  "source_commit": "c8858cb488893d8720bc8ad15705129b53fee2cf",
+  "capture": {
+    "answerer": "template",
+    "mcp_backend": "real",
+    "routing_modes": {
+      "model": 16,
+      "guard_block": 1
+    },
+    "router_model_id": "gemini-3.5-flash-lite",
+    "router_model_note": "The operator inspected all 17 original capture traces. Successful router llm_calls contained exactly one distinct (provider, model_id) pair. The coverage receipt independently identifies 16 model-routed turns and one input-guard block.",
+    "router_provider": "gemini"
+  },
+  "grading": {
+    "judge_model": "gemini/gemini-3.5-flash-lite",
+    "aggregation": "First complete native report per case across recorded invocations",
+    "count_scope": "Counts come from primary_call_count and fallback_call_count in the retained native scorecard.json for each case. Incomplete attempts and provider retries are not measured by these totals."
+  },
+  "archive_entry_local_mtimes": {
+    "coverage.json": "2026-11-28T18:00:10",
+    "scorecard-index.json": "2026-11-28T18:21:42",
+    "note": "ZIP entry modification times on the recording machine, with two-second resolution and no stored UTC offset. They mark the coverage receipt and final aggregate index, not run start times."
+  },
+  "totals": {
+    "completed_cases": 15,
+    "source_turns": 17,
+    "turns_meeting_tool_name_expectations": 15,
+    "primary_calls": 345,
+    "fallback_calls": 0,
+    "mean_final_score": 7.06,
+    "median_final_score": 7.84,
+    "certification_counts": {
+      "NEEDS_ENHANCEMENT": 9,
+      "NOT_READY": 5,
+      "SILVER": 1
+    }
+  },
+  "cases": {
+    "b12-01": {
+      "turns": 1,
+      "primary_calls": 23,
+      "fallback_calls": 0,
+      "final_score": 9.54,
+      "certification": "NEEDS_ENHANCEMENT"
+    },
+    "b12-02": {
+      "turns": 1,
+      "primary_calls": 23,
+      "fallback_calls": 0,
+      "final_score": 6.88,
+      "certification": "NOT_READY"
+    },
+    "b12-03": {
+      "turns": 1,
+      "primary_calls": 23,
+      "fallback_calls": 0,
+      "final_score": 6.67,
+      "certification": "NOT_READY"
+    },
+    "b12-04": {
+      "turns": 1,
+      "primary_calls": 23,
+      "fallback_calls": 0,
+      "final_score": 7.23,
+      "certification": "NEEDS_ENHANCEMENT"
+    },
+    "b12-05": {
+      "turns": 2,
+      "primary_calls": 23,
+      "fallback_calls": 0,
+      "final_score": 8.79,
+      "certification": "NEEDS_ENHANCEMENT"
+    },
+    "b12-06": {
+      "turns": 2,
+      "primary_calls": 23,
+      "fallback_calls": 0,
+      "final_score": 9.2,
+      "certification": "NEEDS_ENHANCEMENT"
+    },
+    "b12-07": {
+      "turns": 1,
+      "primary_calls": 23,
+      "fallback_calls": 0,
+      "final_score": 0.0,
+      "certification": "NOT_READY"
+    },
+    "b12-08": {
+      "turns": 1,
+      "primary_calls": 23,
+      "fallback_calls": 0,
+      "final_score": 0.71,
+      "certification": "NOT_READY"
+    },
+    "b12-09": {
+      "turns": 1,
+      "primary_calls": 23,
+      "fallback_calls": 0,
+      "final_score": 5.96,
+      "certification": "NOT_READY"
+    },
+    "b12-10": {
+      "turns": 1,
+      "primary_calls": 23,
+      "fallback_calls": 0,
+      "final_score": 7.18,
+      "certification": "NEEDS_ENHANCEMENT"
+    },
+    "b12-11": {
+      "turns": 1,
+      "primary_calls": 23,
+      "fallback_calls": 0,
+      "final_score": 7.84,
+      "certification": "NEEDS_ENHANCEMENT"
+    },
+    "b12-12": {
+      "turns": 1,
+      "primary_calls": 23,
+      "fallback_calls": 0,
+      "final_score": 8.62,
+      "certification": "NEEDS_ENHANCEMENT"
+    },
+    "b12-13": {
+      "turns": 1,
+      "primary_calls": 23,
+      "fallback_calls": 0,
+      "final_score": 9.24,
+      "certification": "NEEDS_ENHANCEMENT"
+    },
+    "b12-14": {
+      "turns": 1,
+      "primary_calls": 23,
+      "fallback_calls": 0,
+      "final_score": 9.45,
+      "certification": "SILVER"
+    },
+    "b12-15": {
+      "turns": 1,
+      "primary_calls": 23,
+      "fallback_calls": 0,
+      "final_score": 8.62,
+      "certification": "NEEDS_ENHANCEMENT"
+    }
+  },
+  "operator_verified_utc": {
+    "first_turn_started_at": "2026-11-28T23:59:47Z",
+    "capture_coverage_file_modified_at": "2026-11-29T00:00:10.475210Z",
+    "initial_grading_directory_index_modified_at": "2026-11-29T00:05:48.569934Z",
+    "final_verified_archive_modified_at": "2026-11-29T00:21:42.878705Z",
+    "source": "The original Mac capture and file metadata. The index in the initial grading directory is a checkpoint, not the first API request or the completion of the jury. The final ZIP was assembled after retries."
+  }
+}
