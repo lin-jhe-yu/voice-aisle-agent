@@ -1,0 +1,61 @@
+{
+  "mode": "offline structural check",
+  "scenario": "science-kit-budget-availability",
+  "harness_version": "0.13.0",
+  "consensus": "independent",
+  "observed_turns": 3,
+  "agent_invocations_including_calibration": 7,
+  "agent_errors": 0,
+  "scored_tool_calls": [
+    "rag.search",
+    "rag.search",
+    "rag.search",
+    "web.search"
+  ],
+  "retrieval_records_per_turn": [
+    3,
+    3,
+    3
+  ],
+  "turn_evidence": [
+    {
+      "turn": 1,
+      "question": "Which science kit in your catalog costs less than 30 dollars?",
+      "answer": "Here are 3 options: Brightwood Volcano Science Kit (ages 8 and up, $22.49); Nova Lab Crystal Growing Kit (ages 10 and up, $27.99); EcoPlanet Chemistry Starter Set (ages 9 and up, $29.50). The data has no customer ratings, so I cannot compare them by rating.",
+      "retrieved_doc_ids": [
+        "fx-0005",
+        "fx-0006",
+        "fx-0007"
+      ],
+      "web_result_urls": []
+    },
+    {
+      "turn": 2,
+      "question": "Which of these science kits is appropriate for my nine-year-old?",
+      "answer": "Here are 3 options: Brightwood Volcano Science Kit (ages 8 and up, $22.49); EcoPlanet Chemistry Starter Set (ages 9 and up, $29.50); Starfield Planetarium Projector Set (ages 8 and up, $29.99). The data has no customer ratings, so I cannot compare them by rating.",
+      "retrieved_doc_ids": [
+        "fx-0005",
+        "fx-0007",
+        "fx-0008"
+      ],
+      "web_result_urls": []
+    },
+    {
+      "turn": 3,
+      "question": "Does the retailer listing actually say the Brightwood Volcano Science Kit is in stock?",
+      "answer": "Here are 3 options: Brightwood Volcano Science Kit (ages 8 and up, $23.99); EcoPlanet Chemistry Starter Set (ages 9 and up, $29.50); Starfield Planetarium Projector Set (ages 8 and up, $29.99). The data has no customer ratings, so I cannot compare them by rating.",
+      "retrieved_doc_ids": [
+        "fx-0005",
+        "fx-0007",
+        "fx-0008"
+      ],
+      "web_result_urls": [
+        "https://shop.example.com/p/brightwood-volcano-kit",
+        "https://toys.example.org/items/volcano-kit"
+      ]
+    }
+  ],
+  "json_and_markdown_exported": true,
+  "gemini_requests": 0,
+  "live_quality_score": null
+}

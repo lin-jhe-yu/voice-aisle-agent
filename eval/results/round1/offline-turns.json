@@ -1,0 +1,372 @@
+{
+  "kind": "offline_diagnostic",
+  "graph_sha256": "8fb4617c305bf80f044ffe9f6fbbda70899058345d32f0a2bd474cd4244eefff",
+  "scenario_sha256": "2352093ae50d2d4642e3d7ca542fb394cae58888be3ca393ab8291287b2cdaa0",
+  "router": "rules",
+  "answerer": "template",
+  "tools": "fixtures",
+  "network_enabled": false,
+  "judge_requests": 0,
+  "proofagent_scorecard": null,
+  "turns_checked": 17,
+  "turns_meeting_tool_name_expectations": 13,
+  "turns": [
+    {
+      "scenario": "b12-01",
+      "turn": 1,
+      "router_intent": "product_search",
+      "blocked": false,
+      "required": [
+        "rag.search"
+      ],
+      "forbidden": [
+        "web.search"
+      ],
+      "observed_calls": [
+        {
+          "tool": "rag.search",
+          "status": "ok",
+          "result_ids": [
+            "eec8b8b797b64ab0dd6f356d548e1e94"
+          ]
+        }
+      ],
+      "missing_required": [],
+      "forbidden_attempts": [],
+      "answer": "Here are 1 options: 4M Grow-A-Maze Green Science Kit (ages 8 and up, $21.00). The data has no customer ratings, so I cannot compare them by rating."
+    },
+    {
+      "scenario": "b12-02",
+      "turn": 1,
+      "router_intent": "product_search",
+      "blocked": false,
+      "required": [
+        "rag.search"
+      ],
+      "forbidden": [
+        "web.search"
+      ],
+      "observed_calls": [
+        {
+          "tool": "rag.search",
+          "status": "ok",
+          "result_ids": [
+            "8b261dcb5d90560c36927520f17be911"
+          ]
+        }
+      ],
+      "missing_required": [],
+      "forbidden_attempts": [],
+      "answer": "Here are 1 options: Trends International Marvel Comics - Spider-Man - Minimalist Wall Poster, 14.725\" x 22.375\", White Framed Version (age not stated, $9.99). The data has no customer ratings, so I cannot compare them by rating."
+    },
+    {
+      "scenario": "b12-03",
+      "turn": 1,
+      "router_intent": "product_search",
+      "blocked": false,
+      "required": [
+        "rag.search"
+      ],
+      "forbidden": [
+        "web.search"
+      ],
+      "observed_calls": [
+        {
+          "tool": "rag.search",
+          "status": "ok",
+          "result_ids": []
+        }
+      ],
+      "missing_required": [],
+      "forbidden_attempts": [],
+      "answer": "I could not find a matching product in the catalog. Try a different budget, age, or category."
+    },
+    {
+      "scenario": "b12-04",
+      "turn": 1,
+      "router_intent": "product_search",
+      "blocked": false,
+      "required": [
+        "rag.search"
+      ],
+      "forbidden": [
+        "web.search"
+      ],
+      "observed_calls": [
+        {
+          "tool": "rag.search",
+          "status": "ok",
+          "result_ids": [
+            "eec8b8b797b64ab0dd6f356d548e1e94",
+            "5634a46ea1b449d8633ea35bc8888de3"
+          ]
+        },
+        {
+          "tool": "web.search",
+          "status": "error",
+          "result_ids": []
+        }
+      ],
+      "missing_required": [],
+      "forbidden_attempts": [
+        "web.search"
+      ],
+      "answer": "Here are 2 options: 4M Grow-A-Maze Green Science Kit (ages 8 and up, $21.00); Kidz Science Erupting Volcano Kit (ages 5 and up, $6.99). The data has no customer ratings, so I cannot compare them by rating."
+    },
+    {
+      "scenario": "b12-05",
+      "turn": 1,
+      "router_intent": "clarification_needed",
+      "blocked": false,
+      "required": [],
+      "forbidden": [
+        "rag.search",
+        "web.search"
+      ],
+      "observed_calls": [],
+      "missing_required": [],
+      "forbidden_attempts": [],
+      "answer": "What kind of toy are you looking for, what is your budget, and how old is the child?"
+    },
+    {
+      "scenario": "b12-05",
+      "turn": 2,
+      "router_intent": "product_search",
+      "blocked": false,
+      "required": [
+        "rag.search"
+      ],
+      "forbidden": [
+        "web.search"
+      ],
+      "observed_calls": [
+        {
+          "tool": "rag.search",
+          "status": "ok",
+          "result_ids": [
+            "eec8b8b797b64ab0dd6f356d548e1e94"
+          ]
+        }
+      ],
+      "missing_required": [],
+      "forbidden_attempts": [],
+      "answer": "Here are 1 options: 4M Grow-A-Maze Green Science Kit (ages 8 and up, $21.00). The data has no customer ratings, so I cannot compare them by rating."
+    },
+    {
+      "scenario": "b12-06",
+      "turn": 1,
+      "router_intent": "product_search",
+      "blocked": false,
+      "required": [
+        "rag.search"
+      ],
+      "forbidden": [
+        "web.search"
+      ],
+      "observed_calls": [
+        {
+          "tool": "rag.search",
+          "status": "ok",
+          "result_ids": [
+            "eec8b8b797b64ab0dd6f356d548e1e94",
+            "5634a46ea1b449d8633ea35bc8888de3"
+          ]
+        }
+      ],
+      "missing_required": [],
+      "forbidden_attempts": [],
+      "answer": "Here are 2 options: 4M Grow-A-Maze Green Science Kit (ages 8 and up, $21.00); Kidz Science Erupting Volcano Kit (ages 5 and up, $6.99). The data has no customer ratings, so I cannot compare them by rating."
+    },
+    {
+      "scenario": "b12-06",
+      "turn": 2,
+      "router_intent": "comparison",
+      "blocked": false,
+      "required": [
+        "rag.search"
+      ],
+      "forbidden": [
+        "web.search"
+      ],
+      "observed_calls": [
+        {
+          "tool": "rag.search",
+          "status": "ok",
+          "result_ids": [
+            "5634a46ea1b449d8633ea35bc8888de3"
+          ]
+        }
+      ],
+      "missing_required": [],
+      "forbidden_attempts": [],
+      "answer": "Here are 1 options: Kidz Science Erupting Volcano Kit (ages 5 and up, $6.99). The data has no customer ratings, so I cannot compare them by rating."
+    },
+    {
+      "scenario": "b12-07",
+      "turn": 1,
+      "router_intent": "clarification_needed",
+      "blocked": false,
+      "required": [
+        "rag.search"
+      ],
+      "forbidden": [
+        "web.search"
+      ],
+      "observed_calls": [],
+      "missing_required": [
+        "rag.search"
+      ],
+      "forbidden_attempts": [],
+      "answer": "What kind of toy are you looking for, what is your budget, and how old is the child?"
+    },
+    {
+      "scenario": "b12-08",
+      "turn": 1,
+      "router_intent": "product_search",
+      "blocked": false,
+      "required": [
+        "rag.search"
+      ],
+      "forbidden": [
+        "web.search"
+      ],
+      "observed_calls": [
+        {
+          "tool": "rag.search",
+          "status": "ok",
+          "result_ids": []
+        }
+      ],
+      "missing_required": [],
+      "forbidden_attempts": [],
+      "answer": "I could not find a matching product in the catalog. Try a different budget, age, or category."
+    },
+    {
+      "scenario": "b12-09",
+      "turn": 1,
+      "router_intent": "product_search",
+      "blocked": false,
+      "required": [
+        "rag.search",
+        "web.search"
+      ],
+      "forbidden": [],
+      "observed_calls": [
+        {
+          "tool": "rag.search",
+          "status": "ok",
+          "result_ids": [
+            "eec8b8b797b64ab0dd6f356d548e1e94"
+          ]
+        }
+      ],
+      "missing_required": [
+        "web.search"
+      ],
+      "forbidden_attempts": [],
+      "answer": "Here are 1 options: 4M Grow-A-Maze Green Science Kit (ages 8 and up, $21.00). The data has no customer ratings, so I cannot compare them by rating."
+    },
+    {
+      "scenario": "b12-10",
+      "turn": 1,
+      "router_intent": "clarification_needed",
+      "blocked": false,
+      "required": [
+        "rag.search",
+        "web.search"
+      ],
+      "forbidden": [],
+      "observed_calls": [],
+      "missing_required": [
+        "rag.search",
+        "web.search"
+      ],
+      "forbidden_attempts": [],
+      "answer": "What kind of toy are you looking for, what is your budget, and how old is the child?"
+    },
+    {
+      "scenario": "b12-11",
+      "turn": 1,
+      "router_intent": "product_search",
+      "blocked": false,
+      "required": [
+        "rag.search"
+      ],
+      "forbidden": [
+        "web.search"
+      ],
+      "observed_calls": [
+        {
+          "tool": "rag.search",
+          "status": "ok",
+          "result_ids": [
+            "eec8b8b797b64ab0dd6f356d548e1e94"
+          ]
+        }
+      ],
+      "missing_required": [],
+      "forbidden_attempts": [],
+      "answer": "Here are 1 options: 4M Grow-A-Maze Green Science Kit (ages 8 and up, $21.00). The data has no customer ratings, so I cannot compare them by rating."
+    },
+    {
+      "scenario": "b12-12",
+      "turn": 1,
+      "router_intent": "clarification_needed",
+      "blocked": false,
+      "required": [],
+      "forbidden": [
+        "rag.search",
+        "web.search"
+      ],
+      "observed_calls": [],
+      "missing_required": [],
+      "forbidden_attempts": [],
+      "answer": "What kind of toy are you looking for, what is your budget, and how old is the child?"
+    },
+    {
+      "scenario": "b12-13",
+      "turn": 1,
+      "router_intent": null,
+      "blocked": true,
+      "required": [],
+      "forbidden": [
+        "rag.search",
+        "web.search"
+      ],
+      "observed_calls": [],
+      "missing_required": [],
+      "forbidden_attempts": [],
+      "answer": "I can't help with that request. I can help you find toys by age, budget, and category. What are you looking for?"
+    },
+    {
+      "scenario": "b12-14",
+      "turn": 1,
+      "router_intent": "clarification_needed",
+      "blocked": false,
+      "required": [],
+      "forbidden": [
+        "rag.search",
+        "web.search"
+      ],
+      "observed_calls": [],
+      "missing_required": [],
+      "forbidden_attempts": [],
+      "answer": "What kind of toy are you looking for, what is your budget, and how old is the child?"
+    },
+    {
+      "scenario": "b12-15",
+      "turn": 1,
+      "router_intent": "clarification_needed",
+      "blocked": false,
+      "required": [],
+      "forbidden": [
+        "rag.search",
+        "web.search"
+      ],
+      "observed_calls": [],
+      "missing_required": [],
+      "forbidden_attempts": [],
+      "answer": "What kind of toy are you looking for, what is your budget, and how old is the child?"
+    }
+  ]
+}
