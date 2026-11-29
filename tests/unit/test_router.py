@@ -859,3 +859,42 @@ def test_a_model_factory_that_returns_no_model_makes_no_call_record_and_no_promp
     result = route_with(lambda role: None)
     assert result.llm_calls == [] and result.prompt is None
     assert len(result.errors) == 1 and result.errors[0].startswith("router: model failed:") and "no model" in result.errors[0] and result.errors[0].endswith("used rules")
+
+
+# ---- "N and a half" ages in the rules path (issue #77 item q) -----------------------------------------------------
+from voice_aisle_agent.agent.nodes.router import parse_constraints  # noqa: E402
+
+
+@pytest.mark.parametrize("text,years", [
+    ("two and a half year old", 2.5), ("2 and a half years old", 2.5), ("three and a half year old", 3.5),
+    ("a year and a half old", 1.5), ("one and a half year old", 1.5), ("my year and a half old", 1.5),
+    ("two-and-a-half-year-old", 2.5), ("two and a half yo", 2.5), ("six and a half months old", 6.5 / 12),
+    ("twenty five and a half year old", 25.5),
+])
+def test_an_n_and_a_half_age_is_read_by_the_rules(text, years):
+    assert parse_constraints(f"a toy for my {text}")["child_age_years"] == pytest.approx(years)
+
+
+def test_a_gift_for_a_two_and_a_half_year_old_sets_the_age_and_the_under_3_flag_on_the_rules_path():
+    result, _ = route("a gift for my two and a half year old")
+    assert result.updates["constraints"]["child_age_years"] == 2.5
+    assert "child_under_3" in result.updates["safety_flags"] and "for_child" in result.updates["safety_flags"]
+    assert result.updates["intent"] != "clarification_needed"
+
+
+def test_the_age_and_the_price_both_survive_in_one_sentence():
+    constraints = parse_constraints("a toy for a two and a half year old under thirty bucks")
+    assert constraints["child_age_years"] == 2.5 and constraints["max_price"] == 30.0
+
+
+@pytest.mark.parametrize("text", ["a year and a half warranty", "three and a half dollars", "two and a half inches", "buy two and a half pounds",
+                                  "a two and a half year warranty", "a year and a half subscription", "I need it in two and a half months",
+                                  "a toy for a party in six and a half months"])
+def test_a_quantity_or_a_warranty_with_and_a_half_is_not_an_age(text):
+    assert "child_age_years" not in parse_constraints(text)
+
+
+@pytest.mark.parametrize("text,years", [("a toy for my 2.5 year old", 2.5), ("a toy for my 3 year old", 3.0), ("a toy for my 18 months old", 1.5),
+                                        ("toys for kids under 3", 2.0), ("a toy for my thirty-six months old", 3.0)])
+def test_the_other_age_forms_are_unchanged(text, years):
+    assert parse_constraints(text)["child_age_years"] == pytest.approx(years)
