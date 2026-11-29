@@ -468,3 +468,133 @@ def test_item_f_the_readme_names_the_embedding_whisper_and_piper_models_and_that
     for text in ("embedding model", "BAAI/bge-small-en-v1.5", "faster-whisper", "base.en", "Piper", "en_US-lessac-medium",
                  "None of them receives a prompt from prompts/"):
         assert text in section, text
+
+
+# ---- D3 after the answerer merged: the README is checked against the source it cites ----------------------------
+ROOT = prompts_module.PROMPTS_DIR.parent
+NODES_DIR = "src/voice_aisle_agent/agent/nodes/"
+
+
+def _readme():
+    return prompts_module.PROMPTS_DIR.joinpath("README.md").read_text(encoding="utf-8")
+
+
+def _lines(path):
+    return ROOT.joinpath(path).read_text(encoding="utf-8").splitlines()
+
+
+def _line_number(path, text, nth=0):
+    found = [n for n, line in enumerate(_lines(path), start=1) if text in line]
+    assert len(found) > nth, f"{text!r} not found in {path}"
+    return found[nth]
+
+
+def _intro():
+    return _node_section().split("| Node |", 1)[0]
+
+
+def _table_row(name):
+    return next(line for line in _node_section().splitlines() if line.startswith(f"| `{name}`"))
+
+
+def _code_table_rows():
+    section = _readme().split("## Prompt-like text that lives in code", 1)[1].split("\n## ", 1)[0]
+    return [line for line in section.splitlines() if line.startswith("| ") and "---" not in line]
+
+
+def test_d3_the_answerer_row_says_language_model_prompt_file_first_pass_and_template_fallback():
+    row = _table_row("answerer")
+    plain = row.replace("`", "")
+    assert "language model" in row and "prompts/answerer_critic.md" in plain and "first pass only" in row
+    assert "template" in row and "no model is configured" in row and "reply is unusable" in row
+    assert "never calls the model again" in row
+
+
+def test_d3_no_sentence_calls_the_answerer_a_template_on_main_or_says_only_the_router_calls_a_model():
+    readme = _readme().lower()
+    for phrase in ("template on main", "would change this", "only the router calls", "on main only the router", "7677f1d"):
+        assert phrase not in readme, phrase
+    intro = _intro()
+    assert "router" in intro and "answerer" in intro and "Two of the eight nodes call a language model" in intro
+
+
+def test_d3_the_intro_names_every_generate_call_and_each_cited_line_holds_a_generate_call():
+    intro = _intro()
+    assert "`router.py` lines 417 and 434" in intro and "`answerer_model.py` line 433" in intro
+    for path, number in ((NODES_DIR + "router.py", 417), (NODES_DIR + "router.py", 434), (NODES_DIR + "answerer_model.py", 433)):
+        assert ".generate(" in _lines(path)[number - 1], (path, number)
+    real = [(p, n) for p in ("router.py", "answerer_model.py") for n, line in enumerate(_lines(NODES_DIR + p), start=1) if ".generate(" in line]
+    assert sorted(real) == [("answerer_model.py", 433), ("router.py", 417), ("router.py", 434)], "a new generate call needs a README mention"
+
+
+def test_d3_the_nodes_without_a_call_site_are_named_and_the_unused_roles_are_said():
+    intro = _intro()
+    assert "planner, reconciler and critic" in intro and "no node calls them" in intro
+    for node in ("guard_in", "planner", "retriever", "critic", "refusal", "guard_out"):
+        assert _table_row(node).startswith(f"| `{node}` | nothing |"), node
+    assert "substring check" in _table_row("guard_in") and "not verified" in _table_row("guard_in")
+
+
+def test_d3_the_load_prompt_sentence_names_both_call_sites_and_both_lines_hold_the_call():
+    text = _node_section()
+    assert "`router.py:413`" in text and "`answerer_model.py:421`" in text and "the only `load_prompt` calls" in text
+    assert "load_prompt(" in _lines(NODES_DIR + "router.py")[412] and "load_prompt(" in _lines(NODES_DIR + "answerer_model.py")[420]
+    sites = [p for p in ROOT.joinpath("src").rglob("*.py") for line in p.read_text(encoding="utf-8").splitlines()
+             if re.search(r"\bload_prompt\(", line) and "def load_prompt" not in line]
+    assert sorted(p.name for p in sites) == ["answerer_model.py", "router.py"]
+
+
+def test_d3_the_prompt_like_table_lists_the_answerer_items_and_each_cited_line_holds_the_item():
+    rows = [row for row in _code_table_rows() if "answerer_model.py" in row]
+    expected = {"Memory note": "Constraints from earlier turns", "Message layout": "def _messages", "`SCHEMA`": "SCHEMA = {",
+                "Shopper request": "Shopper request:", "`HISTORY_MESSAGES`": "HISTORY_MESSAGES = 6"}
+    for label, token in expected.items():
+        row = next((r for r in rows if label in r), None)
+        assert row is not None, f"no answerer row for {label}"
+        number = int(re.search(r"line (\d+)", row).group(1))
+        assert token in _lines(NODES_DIR + "answerer_model.py")[number - 1], (label, number)
+    assert not any("REPAIR" in r for r in rows), "the answerer has no repair message of its own"
+
+
+def test_d3_the_router_rows_cite_lines_that_still_hold_what_they_name():
+    router = _lines(NODES_DIR + "router.py")
+    row = _table_row("router")
+    for name, token in (("HISTORY_MESSAGES`, line", "HISTORY_MESSAGES = 6"), ("`_messages`, line", "def _messages"), ("`SCHEMA` (line", "SCHEMA = {"),
+                        ("`REPAIR_REQUEST` (line", "REPAIR_REQUEST = ")):
+        number = int(re.search(re.escape(name) + r" (\d+)", row).group(1))
+        assert token in router[number - 1], (name, number)
+    number = int(re.search(r"repair call \(line (\d+)\)", row).group(1))
+    assert "repair_model.generate(" in router[number - 1]
+
+
+def test_d3_the_few_shot_section_names_both_files_and_every_input_line_and_the_heading_line():
+    section = _readme().split("## Few-shot examples", 1)[1].split("\n## ", 1)[0]
+    for name, pairs in (("router.md", 8), ("answerer_critic.md", 3)):
+        lines = ROOT.joinpath("prompts", name).read_text(encoding="utf-8").splitlines()
+        inputs = [n for n, line in enumerate(lines, start=1) if line.startswith("Input:")]
+        heading = next(n for n, line in enumerate(lines, start=1) if line.startswith("Examples ("))
+        assert len(inputs) == pairs, name
+        assert f"prompts/{name}" in section and f"at line {heading}" in section, name
+        for number in inputs:
+            assert str(number) in section, (name, number)
+
+
+def test_d3_the_configuration_paragraph_names_the_per_role_variables_and_their_source_lines():
+    text = _intro()
+    for name in ("LLM_MODEL_ROUTER", "LLM_MODEL_ANSWERER", "LLM_DEADLINE_S_ROUTER", "LLM_DEADLINE_S_ANSWERER",
+                 "LLM_MAX_RETRIES_ROUTER", "LLM_MAX_RETRIES_ANSWERER"):
+        assert name in text, name
+    for token in ('"LLM_PROVIDER"', '"LLM_MODEL"', '"LLM_DEADLINE_S"', '"LLM_MAX_RETRIES"', "KEY_ENV = "):
+        number = _line_number("src/voice_aisle_agent/agent/llm.py", token)
+        assert f"line {number}" in text or f"lines {number}" in text or f" {number}," in text or f" {number})" in text, token
+    assert "default 90 seconds" in text and "default 4" in text and "fake" in text
+    for token in ("def _llm_choice", 'provider = (env.get("LLM_PROVIDER")'):
+        number = _line_number("src/voice_aisle_agent/ui/live.py", token)
+        assert f"line {number}" in text, token
+    assert f"line {_line_number('src/voice_aisle_agent/agent/llm.py', 'def _env_value')}" in text
+
+
+def test_d3_the_line_number_date_and_the_credit_line_are_current():
+    readme = _readme()
+    assert "Line numbers are as of main 1500d24 and can drift." in readme
+    assert "Based on the draft in #100 (branch eval-docs/D3-prompt-index)." in readme
