@@ -5,6 +5,7 @@ functions for the length of one run (and puts them back), then calls the page's 
 
 - `_render_products`: one comparison table instead of the cards and the data frame.
 - `_render_conversation`: a copy of the page's function with only the spoken block changed (one bar and a small chip).
+- `_render_steps`: a copy of the page's function with the timeline inside an expander that is collapsed by default.
 
 Like app.py, the top-level imports are standard library only: Streamlit and the agent code are imported inside functions, so the
 helpers can be tested without Streamlit. Every trace value that goes into HTML goes through `app._e` first.
@@ -118,7 +119,34 @@ def render_conversation(st, trace: dict, *, autoplay: bool = False) -> None:
         st.html(app.note_html(reason))
 
 
-PATCHED = {"_render_products": render_products, "_render_conversation": render_conversation}
+def render_steps(st, trace: dict) -> None:
+    """A copy of app._render_steps. The timeline is inside an expander titled "How I got here" that is collapsed by default (the
+    section title is gone: the expander title replaces it). The "Inspect a step" expander is as on the current page."""
+    from voice_aisle_agent.ui import app
+
+    with st.expander("How I got here", expanded=False):
+        st.html(app.timeline_html(trace))
+    steps = sorted(trace["steps"], key=lambda s: s["index"])
+    with st.expander("Inspect a step"):
+        step = st.selectbox("Step", steps, format_func=lambda s: f"{s['index']}. {s['node']}",
+                            label_visibility="collapsed")
+        if step["tool_calls"]:
+            st.markdown("**Tool calls**")
+            st.dataframe(app.tool_call_rows(step), hide_index=True, width="stretch")
+        if step.get("prompt"):
+            st.markdown(f"**Prompt** `{step['prompt']['file']}` v{step['prompt']['version']}")
+        if step.get("guard"):
+            st.markdown(f"**Guard** {step['guard']['action']}")
+            for reason in step["guard"]["reasons"]:
+                st.caption(reason)
+        if step.get("llm_calls"):
+            st.markdown("**Model calls**")
+            st.dataframe(step["llm_calls"], hide_index=True, width="stretch")
+        st.markdown("**Output**")
+        st.json(step["output"], expanded=False)
+
+
+PATCHED = {"_render_products": render_products, "_render_conversation": render_conversation, "_render_steps": render_steps}
 
 
 def main() -> None:

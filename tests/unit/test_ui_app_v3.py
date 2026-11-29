@@ -207,3 +207,28 @@ def test_the_answer_the_transcript_and_the_safety_notes_still_render_as_on_the_c
     assert "This request was blocked by the safety check." in blocked
     for flag in _trace("agent_trace_followup.json")["answer"]["safety"]["flags"]:
         assert f"Safety: {flag}" in _render(APP_V3_FILE, "agent_trace_followup.json")[1]
+
+
+def _expander(at, label):
+    found = [e for e in at.expander if e.label == label]
+    assert len(found) == 1, [e.label for e in at.expander]
+    return found[0]
+
+
+def test_the_step_timeline_is_in_an_expander_that_is_collapsed_by_default(monkeypatch, tmp_path):
+    _offline(monkeypatch, tmp_path)
+    for trace_name in FIXTURES:
+        at, html = _render(APP_V3_FILE, trace_name)
+        assert _expander(at, "How I got here").proto.expanded is False, trace_name
+        assert '<div class="va-section">How I got here</div>' not in html          # the expander title replaces the section title
+        assert _expander(at, "Inspect a step").proto.expanded is False
+
+
+def test_every_step_name_is_still_in_the_page_for_all_three_fixtures(monkeypatch, tmp_path):
+    _offline(monkeypatch, tmp_path)
+    for trace_name in FIXTURES:
+        steps = app.load_trace(ROOT / "fixtures" / trace_name)["steps"]
+        html = _render(APP_V3_FILE, trace_name)[1]
+        assert html.count('class="va-step"') == len(steps), trace_name
+        for step in steps:
+            assert app._e(step["node"]) in html, (trace_name, step["node"])
