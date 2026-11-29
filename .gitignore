@@ -35,6 +35,9 @@ index/*
 *.ogg
 audio_out/
 
+# Per-run ProofAgent transcripts, scorecards and diagnostics
+eval/results/smoke-*/
+
 # Logs
 logs/
 *.log

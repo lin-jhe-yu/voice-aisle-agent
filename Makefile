@@ -19,7 +19,7 @@ test:
 	python -m pytest
 
 eval:
-	@echo "TODO (issue B13): run the ProofAgent evaluation"
+	.venv-eval/bin/python eval/run_proofagent.py $(EVAL_ARGS)
 
 live:
 	@set -a; [ -f .env ] && . ./.env; set +a; python -m pytest tests/live -m live -v -rs
