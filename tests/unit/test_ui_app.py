@@ -1,5 +1,9 @@
 """Tests for the Streamlit page (A11, B11): trace helpers, one replay of each fixture, and the live page."""
+import ast
 import json
+import math
+import re
+import sys
 from html import escape
 from pathlib import Path
 
@@ -158,7 +162,7 @@ def test_comparison_columns_match_the_agreed_table(trace):
     assert list(rows[0]) == [
         "Product",
         "Price",
-        "Recommended age",
+        "Listed age",
         "Pieces",
         "Price per piece",
         "Brand",
@@ -171,7 +175,7 @@ def test_comparison_shows_unknown_instead_of_inventing_values(trace):
     item = dict(trace["answer"]["comparison_table"][0])
     item.update(price=None, min_age_years=None, piece_count=None, price_per_piece=None, brand=None)
     row = app.comparison_rows({"answer": {"comparison_table": [item]}})[0]
-    for column in ("Price", "Recommended age", "Pieces", "Price per piece", "Brand"):
+    for column in ("Price", "Listed age", "Pieces", "Price per piece", "Brand"):
         assert row[column] == "unknown"
 
 
@@ -179,7 +183,7 @@ def test_comparison_formats_values_and_keeps_citations(trace):
     row = app.comparison_rows(trace)[0]
     source = trace["answer"]["comparison_table"][0]
     assert row["Price"] == f"${source['price']:,.2f}"
-    assert row["Recommended age"] == f"{int(source['min_age_years'])}+ years"
+    assert row["Listed age"] == f"{int(source['min_age_years'])}+ years"
     assert row["Citations"] == ", ".join(source["citation_ids"])
     assert all(isinstance(v, str) for r in app.comparison_rows(trace) for v in r.values())
 
@@ -386,11 +390,9 @@ def test_the_failed_turn_rows_show_which_calls_failed(model_failed):
 
 
 # --- ages in the table and the cards (issue #112): no raw float, and the same rule as the answer text -----------------
-import re  # noqa: E402
-
-AGE_CASES = [(1 / 12, "1+ month", "Ages 1 month+"), (1 / 6, "2+ months", "Ages 2 months+"), (0.5, "6+ months", "Ages 6 months+"),
-             (13 / 12, "13+ months", "Ages 13 months+"), (1.5, "1.5+ years", "Ages 1.5+"), (2, "2+ years", "Ages 2+"), (3, "3+ years", "Ages 3+"),
-             (2.0, "2+ years", "Ages 2+"), (0.16666666666666666, "2+ months", "Ages 2 months+")]
+AGE_CASES = [(1 / 12, "1+ month", "Listed age 1 month+"), (1 / 6, "2+ months", "Listed age 2 months+"), (0.5, "6+ months", "Listed age 6 months+"),
+             (13 / 12, "13+ months", "Listed age 13 months+"), (1.5, "1.5+ years", "Listed age 1.5+"), (2, "2+ years", "Listed age 2+"), (3, "3+ years", "Listed age 3+"),
+             (2.0, "2+ years", "Listed age 2+"), (0.16666666666666666, "2+ months", "Listed age 2 months+")]
 
 
 @pytest.mark.parametrize("age, cell, card_line", AGE_CASES)
@@ -410,9 +412,9 @@ def test_a_two_month_product_shows_no_long_decimal_in_the_table_or_the_card(trac
     """The Gate 2 turn with the Peg Puzzles set: min_age_years 0.16666666666666666 was printed as it was."""
     rows = trace["answer"]["comparison_table"]
     rows[0] = dict(rows[0], min_age_years=0.16666666666666666)
-    assert app.comparison_rows(trace)[0]["Recommended age"] == "2+ months"
+    assert app.comparison_rows(trace)[0]["Listed age"] == "2+ months"
     card = app.product_cards(trace)[0]["age"]
-    assert card == "Ages 2 months+"
+    assert card == "Listed age 2 months+"
     shown = json.dumps(app.comparison_rows(trace)) + json.dumps(app.product_cards(trace)) + app.timeline_html(trace)
     assert not re.search(r"\d\.\d{4,}", shown)
 
@@ -422,13 +424,53 @@ DRIFT_AGES = [0, 1 / 12, 0.25, 0.5, 7 / 12, 1, 1.5, 2, 3, 13 / 12, 7]
 
 @pytest.mark.parametrize("age", DRIFT_AGES)
 def test_the_ui_rule_matches_the_answer_texts_rule(age):
-    """The UI cannot import agent code, so it carries a copy of answerer._age_text; this test keeps the two from diverging."""
+    """The UI cannot import agent code, so it carries a copy of answerer._age_text; this test keeps the two from diverging.
+
+    The units are compared exactly (singular and plural). One known difference: for one year the answer says "1 year" and the
+    UI, which always prints "N+ years", says "years".
+    """
     from voice_aisle_agent.agent.nodes.answerer import _age_text
     number, unit = _age_text(age).split()
-    ui_number, ui_unit = app.age_parts(age)
-    assert (ui_number, ui_unit.rstrip("s")) == (number, unit.rstrip("s"))
+    expected_unit = "years" if (number, unit) == ("1", "year") else unit
+    assert app.age_parts(age) == (number, expected_unit)
 
 
-def test_the_ui_still_imports_only_the_standard_library_at_the_top():
-    top = [line for line in APP_FILE.read_text(encoding="utf-8").splitlines() if line.startswith(("import ", "from "))]
-    assert not any("voice_aisle_agent" in line for line in top), top
+def test_a_single_month_is_singular_in_the_ui_like_in_the_answer_text():
+    assert app.age_parts(1 / 12) == ("1", "month")
+    assert app.age_parts(2 / 12) == ("2", "months")
+
+
+def test_the_ui_imports_only_the_standard_library_at_the_top():
+    tree = ast.parse(APP_FILE.read_text(encoding="utf-8"))
+    modules = []
+    for node in tree.body:
+        if isinstance(node, ast.Import):
+            modules += [alias.name.split(".")[0] for alias in node.names]
+        elif isinstance(node, ast.ImportFrom) and node.level == 0:
+            modules.append((node.module or "").split(".")[0])
+    assert modules, "no top-level imports found"
+    assert [m for m in modules if m not in sys.stdlib_module_names] == []
+
+
+@pytest.mark.parametrize("value", [math.nan, math.inf, -math.inf])
+def test_an_age_that_is_not_a_finite_number_shows_unknown_and_does_not_break_the_page(trace, value):
+    assert app.format_age(value) == app.UNKNOWN
+    assert app.card_age(value) == "Age unknown"
+    item = dict(trace["answer"]["comparison_table"][0], min_age_years=value)
+    one = {"answer": {"comparison_table": [item]}}
+    assert app.comparison_rows(one)[0]["Listed age"] == app.UNKNOWN
+    assert app.product_cards(one)[0]["age"] == "Age unknown"
+
+
+def test_the_table_and_the_card_say_listed_age_not_the_recommended_age_of_the_answer(trace):
+    assert "Listed age" in app.comparison_rows(trace)[0] and "Recommended age" not in app.comparison_rows(trace)[0]
+    assert app.product_cards(trace)[0]["age"].startswith("Listed age ")
+    assert "Recommended age" not in json.dumps(app.comparison_rows(trace)) + json.dumps(app.product_cards(trace))
+
+
+def test_age_zero_stays_zero_months_it_is_not_called_birth(trace):
+    """Whether a listed age of 0 is a real zero is not verified, so the page prints it as it is."""
+    item = dict(trace["answer"]["comparison_table"][0], min_age_years=0)
+    one = {"answer": {"comparison_table": [item]}}
+    assert app.comparison_rows(one)[0]["Listed age"] == "0+ months"
+    assert app.product_cards(one)[0]["age"] == "Listed age 0 months+"

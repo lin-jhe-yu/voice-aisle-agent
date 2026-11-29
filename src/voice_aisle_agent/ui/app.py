@@ -23,6 +23,7 @@ and web content.
 from __future__ import annotations
 
 import json
+import math
 from html import escape
 from pathlib import Path
 from typing import Any
@@ -124,19 +125,29 @@ def age_parts(age_years: float) -> tuple[str, str]:
     return (f"{years}.5" if months % 12 == 6 else str(years)), "years"
 
 
+def _known_age(age) -> bool:
+    """False for None and for NaN or infinity (a trace read back from disk can carry them): the page shows "unknown" and keeps rendering."""
+    return age is not None and math.isfinite(float(age))
+
+
 def format_age(min_age_years: float | None) -> str:
-    if min_age_years is None:
+    """The table cell: the listed (specification) age, e.g. "2+ months" or "2+ years". Not the recommended age of the answer text."""
+    if not _known_age(min_age_years):
         return UNKNOWN
     number, unit = age_parts(min_age_years)
     return f"{number}+ {unit}"
 
 
 def card_age(min_age_years: float | None) -> str:
-    """The age line of a product card: "Ages 2+", "Ages 1.5+" or "Ages 2 months+"."""
-    if min_age_years is None:
+    """The age line of a product card: "Listed age 2+", "Listed age 1.5+" or "Listed age 2 months+".
+
+    It is the listed (specification) age. The answer text says "recommended age", which can be higher (it also reads the product text),
+    so the two numbers are labelled differently on purpose.
+    """
+    if not _known_age(min_age_years):
         return "Age unknown"
     number, unit = age_parts(min_age_years)
-    return f"Ages {number}+" if unit == "years" else f"Ages {number} {unit}+"
+    return f"Listed age {number}+" if unit == "years" else f"Listed age {number} {unit}+"
 
 
 def total_latency_ms(trace: dict[str, Any]) -> int:
@@ -231,7 +242,7 @@ def tool_call_rows(step: dict[str, Any]) -> list[dict[str, str]]:
 
 
 def comparison_rows(trace: dict[str, Any]) -> list[dict[str, str]]:
-    """The comparison table: price, recommended age, piece count, price per piece, brand, source,
+    """The comparison table: price, listed age, piece count, price per piece, brand, source,
     citation. Missing values show as "unknown" and are never filled in.
 
     Every cell is a string so that Streamlit does not have to guess one type for a column that mixes
@@ -243,7 +254,7 @@ def comparison_rows(trace: dict[str, Any]) -> list[dict[str, str]]:
             {
                 "Product": item["title"],
                 "Price": format_price(item["price"]),
-                "Recommended age": format_age(item["min_age_years"]),
+                "Listed age": format_age(item["min_age_years"]),
                 "Pieces": _or_unknown(item["piece_count"]),
                 "Price per piece": format_price(item["price_per_piece"]),
                 "Brand": _or_unknown(item["brand"]),
