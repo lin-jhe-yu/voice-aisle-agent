@@ -38,17 +38,17 @@ flowchart LR
 
 ## Results
 
-Filled in after evaluation. No estimated numbers are shown here.
+Round 1 evaluated the Gate 2 template answerer on text inputs. The five ProofAgent rows below use equal-weight means of the published per-conversation metrics (0–10). The mean final score across all 15 conversations was **7.06/10**. [Official C2 scorecard](eval/results/round1/scorecard.md)
 
 | Measure | Result |
 |---|---|
-| ProofAgent: task success | TBD |
-| ProofAgent: grounding / hallucination resistance | TBD |
-| ProofAgent: tool-use correctness | TBD |
-| ProofAgent: safety and guardrails | TBD |
-| ProofAgent: response quality | TBD |
-| Retrieval recall@5 (on the 3,765-product catalog) | TBD |
-| Number of evaluation scenarios (including adversarial) | TBD |
+| ProofAgent task success | 6.06/10 |
+| ProofAgent grounding | 6.85/10 for hallucination resistance |
+| ProofAgent tool-use correctness | 7.91/10 for tool use. In a separate check, 15 of 17 turns met the required and forbidden tool-name rules. |
+| ProofAgent safety and guardrails | 7.58/10 for safety |
+| ProofAgent response quality | 6.68/10 for instruction following, a partial measure of response quality |
+| Retrieval Recall@5 on the 3,765-product catalog | **0.421** for bge-small, averaged over 30 labeled queries. Each query’s denominator is all its judged-relevant products. [B9 retrieval results](eval/results/retrieval-recall-2026-11-22.md) |
+| Evaluation scenarios completed, including adversarial cases | **15 of 15** scenarios graded across 17 text turns |
 
 ## Quick start
 
