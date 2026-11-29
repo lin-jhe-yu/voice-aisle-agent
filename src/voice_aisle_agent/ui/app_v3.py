@@ -85,12 +85,14 @@ def render_products(st, trace: dict) -> None:
 
 
 SHORTENED_CHIP = "Shortened to fit 15 s"
+SHORTENED_ERROR = "tts: Spoken summary shortened to fit 15 s"      # the speech layer's entry in trace["errors"]; the chip says the same
 
 
 def render_conversation(st, trace: dict, *, autoplay: bool = False) -> None:
-    """A copy of app._render_conversation. Only the spoken block differs: one bar with the spoken sentence and, only when the speech
-    layer shortened it, a small chip; the italic box and the yellow note are gone. The audio element, its caption and the muted note
-    for a missing file are as on the current page."""
+    """A copy of app._render_conversation. The spoken block differs: one bar with the spoken sentence and, only when the speech layer
+    shortened it, a small chip; the italic box and the yellow note are gone. The errors loop skips the speech layer's own "shortened"
+    message when the chip shows it (every other entry is shown as before). The audio element, its caption and the muted note for a
+    missing file are as on the current page."""
     from voice_aisle_agent.ui import app
 
     view = app.transcript_view(trace)
@@ -109,13 +111,15 @@ def render_conversation(st, trace: dict, *, autoplay: bool = False) -> None:
     for flag in answer["safety"]["flags"]:
         st.html(app.note_html(f"Safety: {flag}", "warn"))
     st.html(f'<div class="va-answer">{app._e(answer["text"])}</div>')
+    spoken = app.spoken_view(trace)
     for error in trace["errors"]:
+        if spoken["shortened"] and error == SHORTENED_ERROR:       # the chip below says it; every other entry is shown as before
+            continue
         st.html(app.note_html(error, "warn"))
     if answer["missing_info"]:
         st.html(app.note_html("Not in the data: " + ", ".join(answer["missing_info"])))
 
     st.html(app.section_html("Spoken summary"))
-    spoken = app.spoken_view(trace)
     chip = f'<span class="v3-chip">{SHORTENED_CHIP}</span>' if spoken["shortened"] else ""
     st.html(f'<div class="v3-spoken-bar">{chip}<span class="v3-spoken-text">&ldquo;{app._e(spoken["text"])}&rdquo;</span></div>')
     audio_path, reason = app.resolve_audio(trace)

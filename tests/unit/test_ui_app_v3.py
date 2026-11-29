@@ -332,3 +332,36 @@ def test_every_citation_chip_is_on_one_line_with_an_ellipsis_and_the_full_value_
         assert "white-space:nowrap" in chip and "text-overflow:ellipsis" in chip and "overflow:hidden" in chip, chip
     assert 'title="7bf4d392c47b749552669e3440452e61"' in chips[0] and ">7bf4d392<" in chips[0]                   # the 8-character rule
     assert 'title="https://www.melissaanddoug.com/products/safari-chunky-puzzle-8-pieces"' in chips[1] and ">www.melissaanddoug.com<" in chips[1]
+
+
+SHORTENED_ERROR = "tts: Spoken summary shortened to fit 15 s"
+
+
+def _shortened_with_errors(*errors):
+    def change(trace):
+        _shorten(trace)
+        trace["errors"] = list(errors)
+    return change
+
+
+def test_the_chip_replaces_the_shortened_message_in_the_errors_list_and_the_current_page_keeps_it(monkeypatch, tmp_path):
+    _offline(monkeypatch, tmp_path)
+    path = _saved(tmp_path, _shortened_with_errors(SHORTENED_ERROR, "router: model failed"))
+    v3 = _render(APP_V3_FILE, path)[1]
+    current = _render(APP_FILE, path)[1]
+    assert "Shortened to fit 15 s" in v3 and SHORTENED_ERROR not in v3          # one shortened indicator
+    assert SHORTENED_ERROR in current                                          # the default page is unchanged
+
+
+def test_every_other_error_is_still_shown_on_the_v3_page_in_the_same_way(monkeypatch, tmp_path):
+    _offline(monkeypatch, tmp_path)
+    path = _saved(tmp_path, _shortened_with_errors(SHORTENED_ERROR, "router: model failed"))
+    v3 = _render(APP_V3_FILE, path)[1]
+    assert app.note_html("router: model failed", "warn") in v3
+
+
+def test_the_shortened_message_stays_when_the_chip_is_not_shown(monkeypatch, tmp_path):
+    _offline(monkeypatch, tmp_path)
+    path = _saved(tmp_path, lambda trace: trace.update(errors=[SHORTENED_ERROR]))        # the spoken text is the full summary: no chip
+    v3 = _render(APP_V3_FILE, path)[1]
+    assert "Shortened to fit 15 s" not in v3 and SHORTENED_ERROR in v3
