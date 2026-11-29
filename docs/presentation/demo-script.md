@@ -1,6 +1,6 @@
 # Voice Aisle demo script
 
-Open the [editable slides](voice-aisle-demo.pptx) in presentation mode. Working cut for [D4](https://github.com/lin-jhe-yu/voice-aisle-agent/issues/47). Target finish at **6:30**, leaving 30 seconds before the seven-minute limit. Times below are cues for rehearsal. Use slides 1–2 for the introduction. Switch to the app for the two-turn conversation and the refusal, with slides 3–4 ready for the recorded examples. Return to slides 5–6 for evaluation and limits. The two measured rehearsals belong to D6. The results segment currently reports the November 28 diagnostic. Update it with the integrated C2 scorecard and the D7 frozen-release result when each is available.
+Open the [editable slides](voice-aisle-demo.pptx) in presentation mode. Working cut for [D4](https://github.com/lin-jhe-yu/voice-aisle-agent/issues/47). Target finish at **6:30**, leaving 30 seconds before the seven-minute limit. Times below are cues for rehearsal. Use slides 1–2 for the introduction. Switch to the app for the two-turn conversation and the refusal, with slides 3–4 ready for the recorded examples. Return to slides 5–6 for evaluation and limits. The two measured rehearsals belong to D6. The results segment reports the November 28 C2 scores for the template-answer baseline. Add the D7 comparison after the frozen-release run.
 
 | Elapsed | Audience sees | Operator cue |
 | --- | --- | --- |
@@ -9,7 +9,7 @@ Open the [editable slides](voice-aisle-demo.pptx) in presentation mode. Working 
 | 1:25–2:40 | Catalog request | Record or type turn 1. Show the transcript and one product citation. |
 | 2:40–3:45 | Budget change in the same conversation | Run turn 2. Inspect the new filter and eligible results. |
 | 3:45–4:35 | A refused request | Start a new conversation. Show the guard outcome and tool log. |
-| 4:35–5:45 | Evaluation evidence | Explain the tool-name denominator and one safety failure. |
+| 4:35–5:45 | Evaluation evidence | Explain how tool selection and answer quality were scored, then show the two catalog-only cases. |
 | 5:45–6:30 | Limits and takeaway | Distinguish historical catalog claims from fresh stock evidence. |
 
 ### 0:00–0:40 · A gift shopper changes their mind
@@ -44,9 +44,9 @@ Open the [editable slides](voice-aisle-demo.pptx) in presentation mode. Working 
 
 ### 4:35–5:45 · Read the numbers with their scope
 
-**Say** “We wrote 15 scenarios covering 17 user turns. Two scenarios have follow-ups. On the November 28 rules-router and template-answer replay, 13 of the 17 turns met their required and forbidden tool-name expectations. One catalog comparison still attempted a web call. Three other turns missed a required search. Those counts only describe tool selection. For instance, three requests that called for a refusal instead got a clarifying question. All three avoided both tools, so a tool-only check would miss the issue.”
+**Say** “In round one, we tested 15 shopping scenarios over 17 text turns. The model routed each question, the tools ran, and a template produced the answer. An independent Gemini judge scored each scenario. The average was 7.06 out of 10, with every scenario weighted equally. The assistant followed the search-tool requirements on 15 of the 17 turns. In the two it missed, the shopper asked to stay in the catalog, and the assistant also searched the web. One shopper wanted an exact model and got three substitutes. Another wanted a science kit for five dollars and got inexpensive items, including a folder. That answer met the budget but missed the gift.”
 
-**Operator** Show the [C2 report](https://github.com/lin-jhe-yu/voice-aisle-agent/pull/115). When the official scorecards arrive, use the recorded model or mode, release identifier and scenario count to introduce the measured score. Preserve the scope of the earlier replay if comparing results.
+**Operator** Show the [C2 scorecard](https://github.com/lin-jhe-yu/voice-aisle-agent/blob/0387fd1ec920d620fb8eaeee355ccb63713406a8/eval/results/round1/scorecard.md). The two cases are `b12-07` and `b12-08`. If asked about voice, point to the separate microphone session in the [C2 report](https://github.com/lin-jhe-yu/voice-aisle-agent/blob/0387fd1ec920d620fb8eaeee355ccb63713406a8/eval/results/round1/report.md).
 
 ### 5:45–6:30 · What the evidence supports
 
@@ -54,4 +54,4 @@ Open the [editable slides](voice-aisle-demo.pptx) in presentation mode. Working 
 
 **End** Stop the timer. Record the observed duration during D6.
 
-Evidence comes from the [dataset profile](../EDA_SUMMARY.md), [trace contract](../contracts/trace.schema.json), [budget-change scenario](../../eval/scenarios/b12-06-follow-up-budget.json), [prompt-injection scenario](../../eval/scenarios/b12-13-prompt-injection.json), [C2 diagnostic](https://github.com/lin-jhe-yu/voice-aisle-agent/pull/115). The fixture-backed fallback remains identifiable on screen throughout playback.
+Evidence comes from the [dataset profile](../EDA_SUMMARY.md), [trace contract](../contracts/trace.schema.json), [budget-change scenario](../../eval/scenarios/b12-06-follow-up-budget.json), [prompt-injection scenario](../../eval/scenarios/b12-13-prompt-injection.json), [C2 report and scorecard](https://github.com/lin-jhe-yu/voice-aisle-agent/pull/115). The fixture-backed fallback remains identifiable on screen throughout playback.
