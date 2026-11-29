@@ -1296,7 +1296,7 @@ def test_through_the_graph_a_failed_answerer_call_gives_a_trace_that_satisfies_t
 
 def test_the_answerer_uses_the_failed_call_of_the_llm_layer_not_a_copy():
     from voice_aisle_agent.agent import llm
-    assert answerer_model.failed_call is llm.failed_call      # one function builds every failed-call record (review of #101, llm.py line 205)
+    assert answerer_model.failed_call is llm.failed_call      # one function builds every failed-call record (review of pull request 101, llm.py line 205)
 
 
 def test_a_failure_while_building_the_request_is_not_reported_as_a_model_failure_and_makes_no_call_record():
