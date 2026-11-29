@@ -11,18 +11,22 @@ Based on the draft in #100 (branch eval-docs/D3-prompt-index). Every line number
 
 ## What each node sends to a model
 
-The graph has eight nodes (`NODES` in `src/voice_aisle_agent/agent/graph.py`, line 26): `guard_in`, `router`, `planner`, `retriever`, `answerer`, `critic`, `refusal`, `guard_out`. On main only the router calls a model: the only `generate` calls in `src` are `router.py` lines 417 and 434 (and the layer's own JSON repair in `llm.py`, below).
+Line numbers are as of main 7677f1d and can drift. The graph has eight nodes (`NODES` in `src/voice_aisle_agent/agent/graph.py`, line 26): `guard_in`, `router`, `planner`, `retriever`, `answerer`, `critic`, `refusal`, `guard_out`. On main only the router calls a language model: the only `generate` calls in `src` are `router.py` lines 417 and 434 (and the layer's own JSON repair in `llm.py`, below).
+
+The language model is configured through environment variables: `LLM_PROVIDER` (`src/voice_aisle_agent/agent/llm.py`, line 125) and `LLM_MODEL`, or `LLM_MODEL_ROUTER` for one role (lines 129 and 131), with the key from `GEMINI_API_KEY`, `OPENAI_API_KEY` or `ANTHROPIC_API_KEY` (line 37), or `LLM_API_KEY`. The default decided in `docs/decisions/002-default-llm.md` (line 18) is Gemini, `gemini-3.5-flash-lite`; that the demo runs with it is not verified from a repo file.
 
 | Node | Sends to a model | What it does |
 |---|---|---|
 | `guard_in` | nothing | Calls `deps.guard("input", text)`. The default guard is `rule_guard` (`agent/deps.py`, line 13): a lowercase substring check for four phrases ("ignore your rules", "ignore previous instructions", "hidden instructions", "system prompt"). It imports no model client and no web client. `ui/live.py` line 123 builds `Dependencies` without a `guard`, so the page uses it. A different guard could be passed in: not verified, none exists on main. |
-| `router` | **yes**: `prompts/router.md` | The system prompt, a system note "Constraints from earlier turns: " plus the remembered constraints as JSON, up to six earlier messages (`HISTORY_MESSAGES`, line 40), and the user text (`_messages`, line 282). The reply is checked against `SCHEMA` (line 24). A reply with a missing or wrong field gets one repair call (line 434) with `REPAIR_REQUEST` (line 376). Without a model, or after a failure, Python rules decide. |
+| `router` | **yes**, a language model: `prompts/router.md` | The system prompt, a system note "Constraints from earlier turns: " plus the remembered constraints as JSON, up to six earlier messages (`HISTORY_MESSAGES`, line 40), and the user text (`_messages`, line 282). The reply is checked against `SCHEMA` (line 24). A reply with a missing or wrong field gets one repair call (line 434) with `REPAIR_REQUEST` (line 376). Without a language model, or after a failure, Python rules decide. |
 | `planner` | nothing | Rules only: the plan has sources, retrieval fields, comparison criteria and a reason (docstring of `nodes/planner.py`). |
 | `retriever` | nothing | Calls `rag.search` (lines 365 and 372) and, when the plan asks for it, `web.search` (line 386) through the tool functions in `Dependencies`; Python builds the requests and reconciles private and live data. |
-| `answerer` | nothing: a template on main | Renders the retrieved rows into text and a comparison table (docstring of `nodes/answerer.py`: "Skeleton: a template, no model"). PR #98 would change this: it adds a model answerer and its own prompt file. |
+| `answerer` | nothing: a template on main | Renders the retrieved rows into text and a comparison table (docstring of `nodes/answerer.py`: "Skeleton: a template, no model"). PR #98 would change this: it adds a language model answerer and its own prompt file. |
 | `critic` | nothing | Mechanical checks of grounding and of the age and safety rules (docstring of `nodes/critic.py`); a rejected draft goes back to the answerer once (`MAX_REVISIONS`, `graph.py`). |
 | `refusal` | nothing | Builds the refusal after a guard BLOCK on the input (docstring of `nodes/refusal.py`). |
 | `guard_out` | nothing | Scans the answer text and the spoken summary with `deps.guard("output", text)` (`scan_output`, `nodes/guards.py` line 58). `rule_guard` allows every output (its check applies to the input direction only). |
+
+Retrieval uses an embedding model (default BAAI/bge-small-en-v1.5, `indexing/build_index.py:45`; `rag.search` passes the index's embedder at `mcp_server/tools/rag_search.py:53`). Speech uses faster-whisper for input (`voice/asr.py:30`, default `base.en`) and Piper for output (`voice/tts.py:44`, default voice `en_US-lessac-medium`). None of them receives a prompt from prompts/: the only `load_prompt` call is `router.py:413`.
 
 ## Prompt-like text that lives in code
 

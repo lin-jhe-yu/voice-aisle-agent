@@ -441,3 +441,30 @@ def test_item_c_on_a_revision_the_answerer_applies_repair_to_the_rebuilt_draft()
     assert fixed["text"] == FALLBACK and "ungrounded_after_revision" in fixed["safety"]["flags"]
     first = answerer({**state, "revisions": 0, "critic_report": None}, None).updates["draft_answer"]
     assert first["comparison_table"][0]["doc_id"] == "z"          # without a revision the draft is rebuilt as before
+
+
+def _node_section():
+    readme = prompts_module.PROMPTS_DIR.joinpath("README.md").read_text(encoding="utf-8")
+    return readme.split("## What each node sends to a model", 1)[1].split("\n## ", 1)[0]
+
+
+def test_item_f_the_router_and_the_answerer_rows_say_language_model():
+    section = _node_section()
+    for node in ("router", "answerer"):
+        line = next(line for line in section.splitlines() if line.startswith(f"| `{node}`"))
+        assert "language model" in line, node
+    assert "model" in next(line for line in section.splitlines() if line.startswith("| `router`"))
+
+
+def test_item_f_the_readme_says_the_language_model_is_configured_by_environment_variables():
+    section = _node_section()
+    assert "language model" in section.split("| Node |", 1)[0]
+    for name in ("LLM_PROVIDER", "LLM_MODEL"):
+        assert name in section.split("| Node |", 1)[0], name
+
+
+def test_item_f_the_readme_names_the_embedding_whisper_and_piper_models_and_that_none_gets_a_prompt():
+    section = _node_section()
+    for text in ("embedding model", "BAAI/bge-small-en-v1.5", "faster-whisper", "base.en", "Piper", "en_US-lessac-medium",
+                 "None of them receives a prompt from prompts/"):
+        assert text in section, text
