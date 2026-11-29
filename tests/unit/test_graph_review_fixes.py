@@ -3,6 +3,7 @@
 Test names start with test_item_<letter>_ so one item can be run alone: pytest -k item_a_
 """
 import json
+import re
 
 import pytest
 
@@ -152,11 +153,43 @@ def test_item_f_the_router_prompt_file_exists_and_its_version_is_read():
         assert heading in text
 
 
-def test_item_f_the_readme_has_one_row_for_the_router_prompt():
+PROMPT_ROW = re.compile(r"^\| `([\w.-]+\.md)` \| ([^|]+) \| ([^|]+) \| ([^|]+) \|$")
+
+
+def _prompt_rows():
     readme = prompts_module.PROMPTS_DIR.joinpath("README.md").read_text(encoding="utf-8")
-    rows = [line for line in readme.splitlines() if line.startswith("|") and "---" not in line and "File" not in line]
-    assert len(rows) == 1 and "router.md" in rows[0]
+    return readme, {m.group(1): m.groups()[1:] for m in map(PROMPT_ROW.match, readme.splitlines()) if m}
+
+
+def test_item_f_the_readme_has_a_row_for_every_prompt_file_and_for_nothing_else():
+    readme, rows = _prompt_rows()
+    files = sorted(path.name for path in prompts_module.PROMPTS_DIR.glob("*.md") if path.name != "README.md")
+    assert sorted(rows) == files, "every prompts/*.md needs one row in the README table, and no row may name a missing file"
     assert "Each prompt adds one row when its file is added." in readme
+
+
+def test_item_f_each_readme_row_has_the_version_of_its_file():
+    _, rows = _prompt_rows()
+    for name, (version, _used_by, _issue) in rows.items():
+        text = prompts_module.PROMPTS_DIR.joinpath(name).read_text(encoding="utf-8")
+        assert f"Version: {version.strip()}" in text, name
+
+
+def test_item_f_the_guardrails_row_says_documentation_that_no_code_loads_and_no_model_reads():
+    _, rows = _prompt_rows()
+    used_by = rows["guardrails.md"][1].lower()
+    assert "documentation" in used_by and "no code loads it" in used_by and "no model reads it" in used_by
+    assert "router.md" in rows and "router node" in rows["router.md"][1]
+
+
+def test_item_f_the_readme_names_every_graph_node_and_says_which_one_sends_to_a_model():
+    from voice_aisle_agent.agent.graph import NODES
+    readme = prompts_module.PROMPTS_DIR.joinpath("README.md").read_text(encoding="utf-8")
+    section = readme.split("## What each node sends to a model", 1)[1].split("\n## ", 1)[0]
+    for node in NODES:
+        assert any(line.startswith(f"| `{node}`") for line in section.splitlines()), node
+    router_line = next(line for line in section.splitlines() if line.startswith("| `router`"))
+    assert "model" in router_line and "prompts/router.md" in router_line.replace("`", "")
 
 
 def test_item_f_the_router_sends_the_system_text_of_the_file_and_records_its_version():
