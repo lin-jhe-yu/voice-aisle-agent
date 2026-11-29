@@ -287,7 +287,10 @@ def names_product(text: str, title: str, brand=None, *, own_title: str = "", own
     distinct = [w for w in words if w not in own]
     if len(distinct) >= 2 and all(w in spoken for w in distinct[:2]):
         return True
-    brand_words = [w for w in _words(brand) if w not in own]
+    whole_brand = _words(brand)                         # a brand a shown row shares is "own", so it needs a title word no shown row has beside it
+    if whole_brand and distinct and all(w in spoken for w in whole_brand) and any(w in spoken for w in distinct):
+        return True
+    brand_words = [w for w in whole_brand if w not in own]
     return bool(brand_words) and all(w in spoken for w in brand_words)
 
 

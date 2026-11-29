@@ -1401,3 +1401,27 @@ def test_a_left_out_product_of_another_brand_is_still_rejected_when_named_by_bra
 def test_a_valid_summary_passes_the_whole_spoken_check_when_a_same_brand_product_was_left_out():
     spoken = "I found one option. My top pick is the Melissa & Doug wooden puzzle. Details are on screen."
     assert spoken_problem(spoken, [{**SHOWN_MD[0], "price": 12.0, "price_per_piece": None}], {}, LEFT_OUT_MD) is None
+
+
+# ---- review of #98 (answerer_model.py:142): a left-out product named by the shared brand plus one word --------------------
+SHOWN_PUZZLE = [{"doc_id": "d1", "title": "Melissa & Doug Wooden Puzzle - Farm Animals", "brand": "Melissa & Doug"}]
+LEFT_OUT_TRAIN = [{"doc_id": "d2", "title": "Melissa & Doug Wooden Train Set with 3 Cars", "brand": "Melissa & Doug"}]
+BRAND_PLUS_WORD_CASES = [
+    ("There is also the Melissa & Doug train set.", True),                  # the brand and "train", a word only the left-out product has
+    ("My top pick is the Melissa & Doug wooden puzzle.", False),
+    ("Melissa & Doug makes the top pick.", False),
+    ("There is also a wooden train set.", True),                            # the same product by its own words, with no brand
+    ("There is also a Melissa & Doug set.", False),                         # the brand and only words a shown row or the stop list has
+    ("My top pick is the wooden puzzle with farm animals.", False),
+]
+
+
+@pytest.mark.parametrize("spoken,rejected", BRAND_PLUS_WORD_CASES)
+def test_a_spoken_summary_that_names_a_left_out_product_by_the_shared_brand_plus_one_of_its_words_is_rejected(spoken, rejected):
+    assert names_unlisted_product(spoken, SHOWN_PUZZLE, LEFT_OUT_TRAIN) is rejected
+
+
+def test_the_brand_plus_word_rule_needs_the_whole_brand_and_a_word_no_shown_row_has():
+    assert not names_unlisted_product("There is also the Melissa train set.", SHOWN_PUZZLE, LEFT_OUT_TRAIN)            # half the brand
+    assert not names_unlisted_product("A Doug set is also fine.", SHOWN_PUZZLE, LEFT_OUT_TRAIN)                       # the other half, and no own word
+    assert not names_unlisted_product("The Melissa & Doug wooden puzzle with farm animals is a good fit.", SHOWN_PUZZLE, LEFT_OUT_TRAIN)
