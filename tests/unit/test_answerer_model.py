@@ -1307,6 +1307,26 @@ def test_a_failure_while_building_the_request_is_not_reported_as_a_model_failure
     assert len(outcome.errors) == 1 and "model failed" not in outcome.errors[0] and "request" in outcome.errors[0] and "template" in outcome.errors[0]
 
 
+class BrokenTraceResponse(LLMResponse):
+    """A reply that came back from the provider but whose call entry cannot be built."""
+
+    def to_trace(self):
+        raise AttributeError("no usage on this reply")
+
+
+def test_a_reply_whose_call_entry_cannot_be_built_is_used_and_is_not_recorded_as_a_failed_call():
+    row = {"doc_id": "m-1", "title": "Maple Blocks Set", "brand": None, "price": 19.99, "price_per_piece": None, "source": "private"}
+    st = {"constraints": {}, "user_text": "blocks for my 4 year old"}
+    parsed = good(("m-1", "A sturdy set of blocks."))
+    reply = dict(text=json.dumps(parsed), parsed=parsed, provider="fake", model_id="fake-model", usage=Usage(300, 40, 0), latency_ms=7, finish_reason="stop")
+    normal = ask_model_for_test(st, [row], Dependencies(rag_search=None, web_search=None, llm=NamedModel(LLMResponse(**reply))))
+    broken = ask_model_for_test(st, [row], Dependencies(rag_search=None, web_search=None, llm=NamedModel(BrokenTraceResponse(**reply))))
+    assert normal.highlights == {"m-1": "A sturdy set of blocks."} and len(normal.llm_calls) == 1
+    assert broken.highlights == normal.highlights and broken.spoken == normal.spoken                 # the valid reply is not thrown away
+    assert broken.llm_calls == [] and broken.prompt is None                                          # no call entry, so no prompt either
+    assert any("could not be recorded" in e for e in broken.errors) and not any("model failed" in e for e in broken.errors)
+
+
 def ask_model_for_test(st, rows, deps):
     from voice_aisle_agent.agent.nodes.answerer_model import ask_model
     return ask_model(st, rows, deps)

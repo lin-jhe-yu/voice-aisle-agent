@@ -204,6 +204,29 @@ class LLMResponse:
         }
 
 
+def call_entry(reply):
+    """The llm_calls entry of a reply that came back (reply.to_trace()), or None when it cannot be built.
+
+    The reply is still good: only a failed generate() is a failed call, so the caller keeps the reply and records no entry for it.
+    """
+    try:
+        return reply.to_trace()
+    except Exception:
+        return None
+
+
+def drop_unrecorded(llm_calls: list, prompt, errors: list, role: str):
+    """(llm_calls, prompt, errors) without the None entries that call_entry gave, and with one error line saying so.
+
+    A step with a prompt needs a call entry (trace.schema.json), so the prompt goes too when no entry is left.
+    """
+    if None not in llm_calls:
+        return llm_calls, prompt, errors
+    kept = [c for c in llm_calls if c is not None]
+    line = f"{role}: a model reply came back but its call could not be recorded; the reply was used"
+    return kept, (prompt if kept else None), [*errors, line]
+
+
 def failed_call(model, exc: BaseException, started: float) -> dict:
     """The llm_calls entry for a call that failed, in the contract format of trace.schema.json (#83, #91).
 

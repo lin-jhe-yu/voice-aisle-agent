@@ -18,7 +18,7 @@ from pathlib import Path
 
 import yaml
 
-from voice_aisle_agent.agent.llm import LLMCallError, failed_call
+from voice_aisle_agent.agent.llm import LLMCallError, call_entry, drop_unrecorded, failed_call
 from voice_aisle_agent.agent.prompts import load_prompt
 from voice_aisle_agent.agent.runtime import StepResult
 
@@ -423,9 +423,9 @@ def _ask_model(state: dict, deps):
     started = time.perf_counter()
     try:
         reply = model.generate(messages, response_schema=SCHEMA)
-        call = reply.to_trace()
     except Exception as exc:                  # timeout, rate limit, deadline, provider error, unusable JSON: the failed call is recorded (#91 format)
         return None, [failed_call(model, exc, started)], trace_prompt, [f"router: model failed: {_short(exc)}; used rules"]
+    call = call_entry(reply)                  # None when it cannot be built: the reply is still used (see drop_unrecorded)
     parsed, not_json = _parse(reply)
     if not_json:
         return None, [call], trace_prompt, [f"router: model failed: {not_json}; used rules"]
@@ -440,10 +440,9 @@ def _ask_model(state: dict, deps):
     started = time.perf_counter()
     try:
         second = repair_model.generate(repair_messages, response_schema=SCHEMA)
-        second_call = second.to_trace()
     except Exception as exc:                  # the first call is recorded as it was (ok); the failed repair call is recorded too
         return None, [call, failed_call(repair_model, exc, started)], trace_prompt, [f"router: model failed: {problem}; repair failed: {_short(exc)}; used rules"]
-    calls = [call, second_call]
+    calls = [call, call_entry(second)]
     parsed, not_json = _parse(second)
     second_problem = not_json or _problem(parsed)
     if second_problem:
@@ -456,6 +455,7 @@ def router(state: dict, deps) -> StepResult:
     llm_calls, prompt, errors, parsed = [], None, [], None
     if deps.llm is not None:
         parsed, llm_calls, prompt, errors = _ask_model(state, deps)
+        llm_calls, prompt, errors = drop_unrecorded(llm_calls, prompt, errors, "router")
     memory = state.get("memory_constraints") or {}
     rules = parse_constraints(text)            # what the words of this turn say; always computed, used to fill and to check
     conflicts: list[str] = []                   # router_conflict and router_note lines: shown in the trace, never a repair

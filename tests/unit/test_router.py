@@ -827,6 +827,31 @@ def test_a_failed_repair_call_gives_the_ok_call_and_then_the_failed_repair_call(
     assert "repair failed" in result.errors[0]
 
 
+class BrokenTraceReply(Reply):
+    """A reply that came back from the provider but whose call entry cannot be built."""
+
+    def to_trace(self):
+        raise AttributeError("no usage on this reply")
+
+
+def test_a_reply_whose_call_entry_cannot_be_built_is_used_and_is_not_recorded_as_a_failed_call():
+    reply = answer(intent="out_of_scope")                                                          # the rules would say product_search
+    normal = route_with(NamedModel(reply), "a gift under $20")
+    broken = route_with(NamedModel(BrokenTraceReply(reply)), "a gift under $20")
+    assert normal.updates["intent"] == "out_of_scope"                                              # the model's intent is used
+    assert broken.updates["intent"] == normal.updates["intent"]                                    # the valid reply is not thrown away
+    assert broken.llm_calls == [] and broken.prompt is None                                       # no call entry, so no prompt either
+    assert len(broken.errors) == 1 and "could not be recorded" in broken.errors[0] and "model failed" not in broken.errors[0]
+
+
+def test_a_repair_reply_whose_call_entry_cannot_be_built_is_used_and_the_first_call_stays_recorded():
+    repaired = answer(intent="out_of_scope")
+    result = route_with(NamedModel(NO_LIVE_FLAG, BrokenTraceReply(repaired)), "a gift under $20")
+    assert result.updates["intent"] == "out_of_scope"                                              # the repaired reply is used
+    assert [c["outcome"] for c in result.llm_calls] == ["ok"] and result.prompt == ROUTER_PROMPT
+    assert any("could not be recorded" in e for e in result.errors) and not any("repair failed" in e for e in result.errors)
+
+
 def test_a_model_factory_that_fails_makes_no_call_record_and_no_prompt_because_no_call_was_made():
     def factory(role):
         raise RuntimeError("no key for role router")

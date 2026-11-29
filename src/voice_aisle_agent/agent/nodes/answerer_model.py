@@ -15,7 +15,7 @@ import time
 from dataclasses import dataclass, field
 
 from voice_aisle_agent.agent.guardrails.age_safety import CLAIM_PATTERNS, claim_problems, effective_min_age
-from voice_aisle_agent.agent.llm import LLMCallError, failed_call
+from voice_aisle_agent.agent.llm import LLMCallError, call_entry, drop_unrecorded, failed_call
 from voice_aisle_agent.agent.prompts import load_prompt
 
 logger = logging.getLogger(__name__)
@@ -387,6 +387,13 @@ def _unusable(why: str, call: dict, prompt: dict) -> ModelOutcome:
 
 def ask_model(state: dict, rows: list, deps) -> ModelOutcome:
     """The highlights and the spoken summary from the model, or an empty outcome that makes the answerer use the template."""
+    outcome = _ask_model(state, rows, deps)
+    outcome.llm_calls, outcome.prompt, outcome.errors = drop_unrecorded(outcome.llm_calls, outcome.prompt, outcome.errors, "answerer")
+    return outcome
+
+
+def _ask_model(state: dict, rows: list, deps) -> ModelOutcome:
+    """ask_model before the entries that could not be built (None) are dropped."""
     if getattr(deps, "llm", None) is None or not rows:
         return ModelOutcome()
     try:
@@ -409,10 +416,10 @@ def ask_model(state: dict, rows: list, deps) -> ModelOutcome:
     started = time.perf_counter()
     try:
         reply = model.generate(messages, response_schema=SCHEMA)
-        call = reply.to_trace()
     except Exception as exc:                          # timeout, rate limit, deadline, provider error, bad JSON: the failed call is recorded
         return ModelOutcome(llm_calls=[failed_call(model, exc, started)], prompt=trace_prompt,
                             errors=[f"answerer: model failed: {_short(exc)}; used the template"])
+    call = call_entry(reply)                          # None when it cannot be built: the reply is still used (see ask_model)
     parsed = getattr(reply, "parsed", None)
     if not isinstance(parsed, dict):
         return _unusable("not a JSON object", call, trace_prompt)
