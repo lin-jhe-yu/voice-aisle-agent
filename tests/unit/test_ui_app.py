@@ -390,9 +390,9 @@ def test_the_failed_turn_rows_show_which_calls_failed(model_failed):
 
 
 # --- ages in the table and the cards (issue #112): no raw float, and the same rule as the answer text -----------------
-AGE_CASES = [(1 / 12, "1+ month", "Listed age 1 month+"), (1 / 6, "2+ months", "Listed age 2 months+"), (0.5, "6+ months", "Listed age 6 months+"),
-             (13 / 12, "13+ months", "Listed age 13 months+"), (1.5, "1.5+ years", "Listed age 1.5+"), (2, "2+ years", "Listed age 2+"), (3, "3+ years", "Listed age 3+"),
-             (2.0, "2+ years", "Listed age 2+"), (0.16666666666666666, "2+ months", "Listed age 2 months+")]
+AGE_CASES = [(1 / 12, "1+ month", "Listed age 1+ month"), (1 / 6, "2+ months", "Listed age 2+ months"), (0.5, "6+ months", "Listed age 6+ months"),
+             (13 / 12, "13+ months", "Listed age 13+ months"), (1.5, "1.5+ years", "Listed age 1.5+"), (2, "2+ years", "Listed age 2+"), (3, "3+ years", "Listed age 3+"),
+             (2.0, "2+ years", "Listed age 2+"), (0.16666666666666666, "2+ months", "Listed age 2+ months")]
 
 
 @pytest.mark.parametrize("age, cell, card_line", AGE_CASES)
@@ -414,9 +414,18 @@ def test_a_two_month_product_shows_no_long_decimal_in_the_table_or_the_card(trac
     rows[0] = dict(rows[0], min_age_years=0.16666666666666666)
     assert app.comparison_rows(trace)[0]["Listed age"] == "2+ months"
     card = app.product_cards(trace)[0]["age"]
-    assert card == "Listed age 2 months+"
+    assert card == "Listed age 2+ months"
     shown = json.dumps(app.comparison_rows(trace)) + json.dumps(app.product_cards(trace)) + app.timeline_html(trace)
     assert not re.search(r"\d\.\d{4,}", shown)
+
+
+@pytest.mark.parametrize("age", [0, 1 / 12, 1 / 6, 0.5, 13 / 12, 1.5, 2, 3])
+def test_the_card_line_is_the_table_cell_with_the_listed_age_label(age):
+    """Months read the same on the card and in the table ("Listed age 2+ months", "2+ months"); years drop the unit on the card."""
+    number, unit = app.age_parts(age)
+    cell, line = app.format_age(age), app.card_age(age)
+    assert cell == f"{number}+ {unit}"
+    assert line == (f"Listed age {number}+" if unit == "years" else f"Listed age {cell}")
 
 
 DRIFT_AGES = [0, 1 / 12, 0.25, 0.5, 7 / 12, 1, 1.5, 2, 3, 13 / 12, 7]
@@ -473,4 +482,4 @@ def test_age_zero_stays_zero_months_it_is_not_called_birth(trace):
     item = dict(trace["answer"]["comparison_table"][0], min_age_years=0)
     one = {"answer": {"comparison_table": [item]}}
     assert app.comparison_rows(one)[0]["Listed age"] == "0+ months"
-    assert app.product_cards(one)[0]["age"] == "Listed age 0 months+"
+    assert app.product_cards(one)[0]["age"] == "Listed age 0+ months"

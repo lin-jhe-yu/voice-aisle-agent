@@ -139,7 +139,7 @@ def format_age(min_age_years: float | None) -> str:
 
 
 def card_age(min_age_years: float | None) -> str:
-    """The age line of a product card: "Listed age 2+", "Listed age 1.5+" or "Listed age 2 months+".
+    """The age line of a product card: "Listed age 2+", "Listed age 1.5+" or "Listed age 2+ months".
 
     It is the listed (specification) age. The answer text says "recommended age", which can be higher (it also reads the product text),
     so the two numbers are labelled differently on purpose.
@@ -147,7 +147,7 @@ def card_age(min_age_years: float | None) -> str:
     if not _known_age(min_age_years):
         return "Age unknown"
     number, unit = age_parts(min_age_years)
-    return f"Listed age {number}+" if unit == "years" else f"Listed age {number} {unit}+"
+    return f"Listed age {number}+" if unit == "years" else f"Listed age {number}+ {unit}"
 
 
 def total_latency_ms(trace: dict[str, Any]) -> int:
