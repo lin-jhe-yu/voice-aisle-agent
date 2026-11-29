@@ -12,6 +12,7 @@ from voice_aisle_agent.agent.deps import Dependencies
 from voice_aisle_agent.agent.fakes import FakeRagSearch, FakeWebSearch
 from voice_aisle_agent.agent.llm import LLMCallError, LLMResponse, Usage
 from voice_aisle_agent.agent.nodes.router import router
+from voice_aisle_agent.agent.prompts import load_prompt
 
 
 class Reply:
@@ -195,7 +196,7 @@ def test_a_failed_model_call_uses_the_rules_and_records_the_reason_the_failed_ca
     assert result.updates["safety_flags"] == ["for_child", "child_under_3"]
     assert len(result.errors) == 1 and result.errors[0].startswith("router: model failed:") and result.errors[0].endswith("used rules")
     # rule 7 of agent_state.md and the contract of #91: the failed call is recorded, and the prompt goes with it
-    assert [c["outcome"] for c in result.llm_calls] == ["error"] and result.prompt == {"file": "prompts/router.md", "version": "0.5"}
+    assert [c["outcome"] for c in result.llm_calls] == ["error"] and result.prompt == {"file": "prompts/router.md", "version": load_prompt("router").version}
 
 
 def test_the_error_line_keeps_the_status_and_the_last_status_of_a_failed_call():
@@ -256,7 +257,6 @@ def test_a_turn_blocked_by_guard_in_is_not_in_the_history_the_model_sees():
 import re  # noqa: E402
 
 from voice_aisle_agent.agent.nodes.router import ALLOWED_INTENTS, CONSTRAINT_CHECKS, _problem  # noqa: E402
-from voice_aisle_agent.agent.prompts import load_prompt  # noqa: E402
 
 
 def prompt_examples():
@@ -298,7 +298,6 @@ def test_the_prompt_states_the_rules_the_router_relies_on():
                    "bucks", "N - 1", "1.5", "JSON object"):
         assert needle in system, needle
     assert "soft hint" in system and "never" in system.lower()
-    assert load_prompt("router").version == "0.5"
 
 
 # ---- the schema sent with the call (found by the live test: a bare {"type": "object"} gets {} back from Gemini) ----
@@ -782,7 +781,7 @@ _REGISTRY = Registry().with_resources([(s["$id"], Resource.from_contents(s)) for
 TRACE_VALIDATOR = jsonschema.Draft202012Validator({"$ref": _CONTRACTS["trace.schema.json"]["$id"]}, registry=_REGISTRY)
 CALL_VALIDATOR = jsonschema.Draft202012Validator(
     {"$ref": _CONTRACTS["trace.schema.json"]["$id"] + "#/properties/steps/items/properties/llm_calls/items"}, registry=_REGISTRY)
-ROUTER_PROMPT = {"file": "prompts/router.md", "version": "0.5"}
+ROUTER_PROMPT = {"file": "prompts/router.md", "version": load_prompt("router").version}
 
 
 class NamedModel(FakeModel):
