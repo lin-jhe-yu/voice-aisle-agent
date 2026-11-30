@@ -98,7 +98,7 @@ def main():
         parser.error("Commit or shelve changes to the agent, prompts, scenarios or contracts before collection.")
     # The MCP process defaults to a fixture backend. Explicitly select its indexed catalog.
     os.environ["MCP_BACKEND"] = "real"
-    backend = build_backend()
+    backend = build_backend(allow_external_guard=False)    # decision 008: the evaluation never sends Round 1 text to an external guard, whatever the shell sets
     try:
         routing = collect(backend, case_paths, output, new_conversation, run_typed)
         receipt = check_directory(cases, output / "traces", validator)
