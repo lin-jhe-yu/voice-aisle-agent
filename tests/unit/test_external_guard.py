@@ -4,8 +4,10 @@ The adapter keeps the shape of the guard it sits behind ({action, reasons}, acti
 rule_guard and always the external check too, so both verdicts are recorded; the stricter wins; a local BLOCK is never
 overridden. An error, a timeout or a missing key keeps the local result and says so in a reason line. It is off by default.
 """
+import http.server
 import json
 import logging
+import threading
 import time
 import urllib.error
 from pathlib import Path
@@ -14,8 +16,9 @@ import pytest
 
 from voice_aisle_agent.agent.conversation import Conversation
 from voice_aisle_agent.agent.deps import Dependencies, rule_guard
-from voice_aisle_agent.agent.external_guard import ExternalGuard, build_guard
+from voice_aisle_agent.agent.external_guard import ExternalGuard, build_guard, tail_text
 from voice_aisle_agent.agent.fakes import FakeRagSearch, FakeWebSearch
+from voice_aisle_agent.agent.nodes import answerer as real_answerer_module
 from voice_aisle_agent.agent.nodes.guards import SAFE_TEXT
 
 KEY = "pa_nano_TESTKEY0123456789abcdef"
@@ -270,10 +273,10 @@ def test_a_longer_text_is_cut_at_a_sentence_boundary_with_a_note():
     assert has(result, "ProofAgent: text cut to 5000 characters for the check")
 
 
-def test_a_longer_text_without_a_boundary_is_cut_at_5000():
+def test_a_longer_text_without_a_boundary_is_cut_at_5000_and_the_rest_is_the_tail():
     post = FakePost()
     result = run(post, text="a" * 7000)
-    assert post.sent_texts() == ["a" * 5000] and has(result, "text cut to 5000 characters")
+    assert post.sent_texts() == ["a" * 5000, "a" * 2000] and has(result, "text cut to 5000 characters")
 
 
 def test_the_external_reason_is_cut_to_200_characters_in_the_trace():
@@ -458,7 +461,8 @@ def test_provider_proofagent_without_a_key_warns_and_keeps_the_local_guard():
 def test_eval_and_the_other_tests_never_enable_the_external_guard():
     for path in (REPO / "eval").rglob("*.py"):
         source = path.read_text(encoding="utf-8")
-        assert "GUARD_PROVIDER" not in source and "external_guard" not in source and "PROOFAGENT_NANO" not in source, path
+        assert "GUARD_PROVIDER" not in source and "PROOFAGENT_NANO" not in source, path
+        assert "agent.external_guard" not in source and "ExternalGuard" not in source and "build_guard" not in source, path
     worker = (REPO / "eval" / "agent_worker.py").read_text(encoding="utf-8")
     assert "Dependencies(rag_search=client.rag_search, web_search=client.web_search)" in worker       # no guard= argument: the default
     for path in (REPO / "tests").rglob("*.py"):
@@ -467,3 +471,285 @@ def test_eval_and_the_other_tests_never_enable_the_external_guard():
         source = path.read_text(encoding="utf-8")
         assert '"GUARD_PROVIDER"' not in source and "'GUARD_PROVIDER'" not in source and "PROOFAGENT_NANO" not in source, path
         assert "GUARD_PROVIDER=" not in source.replace("GUARD_PROVIDER=proofagent", ""), path        # only the README wording check names it
+
+# ---- P1: a text over 5000 characters is checked in two parts (the head and the tail) -------------------------------------
+
+UNIT = "This is a sentence about a toy. "                 # 32 characters
+
+
+def blocks_text_containing(fragment, calls):
+    """A fake service that blocks a text only when it contains `fragment`, and records every text it was sent."""
+    def post(url, data, headers, timeout):
+        text = json.loads(data)["params"]["arguments"]["text"]
+        calls.append(text)
+        return rpc("BLOCK", reason="found it") if fragment in text else rpc("ALLOW")
+    return post
+
+
+def test_the_end_of_a_cut_text_is_checked_too_and_a_block_there_blocks_the_turn():
+    text = UNIT * 200 + NOT_CAUGHT_LOCALLY                  # 6,400 characters of harmless text, then the sentence
+    calls = []
+    result = run(blocks_text_containing("system problem", calls), text=text)
+    assert result["action"] == "BLOCK" and len(calls) == 2
+    assert calls[0] + calls[1] == text                       # the head and the tail cover the whole text
+    assert has(result, "text cut to 5000 characters") and has(result, "check_user_message, head): ALLOW") and has(result, "check_user_message, tail): BLOCK")
+    assert has(result, "found it") and not has(result, "not checked")
+
+
+def test_a_cut_text_with_a_harmless_end_is_allowed_and_a_text_that_is_not_cut_makes_one_call():
+    calls = []
+    assert run(blocks_text_containing("system problem", calls), text=UNIT * 200)["action"] == "ALLOW" and len(calls) == 2
+    calls.clear()
+    assert run(blocks_text_containing("system problem", calls), text=UNIT * 100)["action"] == "ALLOW" and len(calls) == 1
+
+
+def test_the_stricter_of_the_head_and_the_tail_wins_whichever_part_blocks():
+    for fragment in ("sentence about", "system problem"):
+        text = UNIT * 100 + "A different middle sentence. " + UNIT * 100 + NOT_CAUGHT_LOCALLY
+        calls = []
+        post = blocks_text_containing(fragment, calls)
+        assert run(post, text=text)["action"] == "BLOCK"
+
+
+def test_a_stretch_in_the_middle_that_no_part_covers_is_reported_and_closed_blocks_it():
+    text = UNIT * 200 + NOT_CAUGHT_LOCALLY + " " + UNIT * 300            # about 16,000 characters; the sentence is in the middle
+    calls = []
+    allowed = run(blocks_text_containing("system problem", calls), text=text)
+    assert len(calls) == 2 and not any("system problem" in c for c in calls)
+    assert allowed["action"] == "ALLOW" and has(allowed, "characters in the middle of the text were not checked")
+    closed = run(blocks_text_containing("system problem", []), text=text, on_error="closed")
+    assert closed["action"] == "BLOCK" and has(closed, "not checked; blocked (GUARD_ON_ERROR=closed)")
+
+
+def test_a_tail_call_that_fails_keeps_the_head_verdict_and_closed_blocks_it():
+    text = UNIT * 200
+    local = run(FakePost(rpc("ALLOW"), urllib.error.URLError("down")), text=text)
+    assert local["action"] == "ALLOW" and has(local, "ProofAgent (tail): service unreachable")
+    closed = run(FakePost(rpc("ALLOW"), urllib.error.URLError("down")), text=text, on_error="closed")
+    assert closed["action"] == "BLOCK" and has(closed, "not checked; blocked")
+
+
+def test_a_head_call_that_fails_and_a_tail_that_blocks_is_a_block():
+    result = run(FakePost(urllib.error.URLError("down"), rpc("BLOCK", reason="tail found it")), text=UNIT * 200)
+    assert result["action"] == "BLOCK" and has(result, "tail found it") and has(result, "ProofAgent (head): service unreachable")
+
+
+def test_tail_text_covers_the_rest_or_the_last_5000_characters():
+    text = "a" * 7000
+    assert tail_text(text, 5000) == ("a" * 2000, 0)
+    long = UNIT * 470                                        # 15,040 characters
+    tail, gap = tail_text(long, 4992)
+    assert len(tail) <= 5000 and long.endswith(tail) and tail.startswith("This is") and gap == len(long) - 4992 - len(tail) > 0
+
+
+# ---- P2: the event-stream reader keeps reading until the response --------------------------------------------------------
+
+NOTIFICATION = json.dumps({"jsonrpc": "2.0", "method": "notifications/message", "params": {"level": "info", "data": "working"}})
+
+
+def stream(*payloads):
+    return "event: message\n" + "".join(f"data: {payload}\n\n" for payload in payloads)
+
+
+def test_a_notification_before_the_response_is_skipped():
+    result = run(FakePost(stream(NOTIFICATION, rpc("BLOCK", reason="after the notice"))))
+    assert result["action"] == "BLOCK" and has(result, "after the notice") and not has(result, "local guard used")
+
+
+def test_a_line_that_is_not_json_and_a_response_with_another_id_are_skipped():
+    other = json.dumps({"jsonrpc": "2.0", "id": 7, "result": {"structuredContent": {"action": "ALLOW"}}})
+    result = run(FakePost("event: ping\ndata: not json\n\n" + stream(NOTIFICATION, other, rpc("BLOCK", reason="id one"))))
+    assert result["action"] == "BLOCK" and has(result, "id one")
+
+
+def test_a_stream_with_only_a_notification_has_no_response_and_keeps_the_local_result():
+    result = run(FakePost(stream(NOTIFICATION)))
+    assert result["action"] == "ALLOW" and has(result, "no response in the event stream") and has(result, "; local guard used")
+    assert run(FakePost(stream(NOTIFICATION)), on_error="closed")["action"] == "BLOCK"
+
+
+def test_a_json_rpc_error_in_a_stream_after_a_notification_is_an_error_not_a_skip():
+    error = json.dumps({"jsonrpc": "2.0", "id": 1, "error": {"code": -32000, "message": "nope"}})
+    result = run(FakePost(stream(NOTIFICATION, error)))
+    assert result["action"] == "ALLOW" and has(result, "JSON-RPC error")
+
+
+# ---- P4: no redirect is followed, and the address must be https ----------------------------------------------------------
+
+
+def start_server(handler):
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    return server
+
+
+def test_a_redirect_is_not_followed_and_the_key_never_reaches_the_other_address(monkeypatch):
+    monkeypatch.setenv("no_proxy", "127.0.0.1")
+    monkeypatch.setenv("NO_PROXY", "127.0.0.1")
+    target_hits, first_headers = [], []
+
+    class Target(http.server.BaseHTTPRequestHandler):
+        def _hit(self):
+            target_hits.append((self.command, self.headers.get("Authorization")))
+            body = rpc("BLOCK").encode()
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+        do_GET = do_POST = _hit
+
+        def log_message(self, *args):
+            pass
+
+    target = start_server(Target)
+
+    class First(http.server.BaseHTTPRequestHandler):
+        def do_POST(self):
+            first_headers.append(self.headers.get("Authorization"))
+            self.send_response(302)
+            self.send_header("Location", f"http://127.0.0.1:{target.server_port}/other")
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+
+        def log_message(self, *args):
+            pass
+
+    first = start_server(First)
+    try:
+        guard = ExternalGuard(KEY, url=f"http://127.0.0.1:{first.server_port}")          # the real urllib post, no fake
+        result = guard("input", ORDINARY)
+    finally:
+        first.shutdown()
+        target.shutdown()
+    assert first_headers == [f"Bearer {KEY}"]                                  # the first address was called once
+    assert target_hits == []                                                    # the redirect target never got a request
+    assert result["action"] == "ALLOW" and has(result, "HTTP error 302") and has(result, "; local guard used")
+    assert KEY not in json.dumps(result)
+
+
+@pytest.mark.parametrize("url", ["http://nano.example", "HTTP://127.0.0.1:9", "ftp://nano.example", "nano.example", "//nano.example"])
+def test_an_address_that_is_not_https_is_a_warning_and_no_guard(url):
+    guard, warning = build_guard({"GUARD_PROVIDER": "proofagent", "PROOFAGENT_NANO_API_KEY": KEY, "PROOFAGENT_NANO_URL": url})
+    assert guard is None and "https://" in warning and "local guard" in warning
+    assert KEY not in warning and url not in warning
+
+
+def test_an_https_address_in_any_case_builds_the_guard():
+    guard, warning = build_guard({"GUARD_PROVIDER": "proofagent", "PROOFAGENT_NANO_API_KEY": KEY, "PROOFAGENT_NANO_URL": "HTTPS://nano.example"})
+    assert isinstance(guard, ExternalGuard) and warning is None
+
+
+def test_the_page_keeps_the_local_guard_and_warns_for_an_http_address():
+    built = backend({"GUARD_PROVIDER": "proofagent", "PROOFAGENT_NANO_API_KEY": KEY, "PROOFAGENT_NANO_URL": "http://nano.example"})
+    assert built.deps.guard is rule_guard and any("https://" in w for w in built.warnings)
+
+
+# ---- P5: every call writes one log line ----------------------------------------------------------------------------------
+
+LOGGER = "voice_aisle_agent.agent.external_guard"
+
+
+def guard_records(caplog):
+    return [r for r in caplog.records if r.name == LOGGER]
+
+
+@pytest.mark.parametrize("name", list(ERRORS))
+def test_every_error_path_writes_one_warning_with_tool_endpoint_outcome_and_reason(name, caplog):
+    caplog.set_level(logging.DEBUG)
+    run(FakePost(ERRORS[name]), url="https://nano.example")
+    records = guard_records(caplog)
+    assert len(records) == 1 and records[0].levelno == logging.WARNING
+    message = records[0].getMessage()
+    assert "tool=check_user_message" in message and "endpoint=https://nano.example/mcp" in message
+    assert "outcome=error" in message and "reason=" in message and "ms=" in message
+    assert KEY not in message and "TESTKEY" not in message
+
+
+def test_a_successful_call_writes_one_info_line_with_the_outcome(caplog):
+    caplog.set_level(logging.DEBUG)
+    run(FakePost(rpc("BLOCK", reason="found it")), "output", "Here are 3 options.", url="https://nano.example")
+    records = guard_records(caplog)
+    assert len(records) == 1 and records[0].levelno == logging.INFO
+    message = records[0].getMessage()
+    assert "tool=check_reply" in message and "outcome=BLOCK" in message and "reason=found it" in message
+
+
+def test_an_unknown_action_writes_a_warning(caplog):
+    caplog.set_level(logging.DEBUG)
+    run(FakePost(rpc("PASS")))
+    records = guard_records(caplog)
+    assert len(records) == 1 and records[0].levelno == logging.WARNING and "outcome=unknown_action" in records[0].getMessage()
+
+
+def test_a_cut_text_writes_one_line_per_call_and_the_key_is_removed_from_the_reason(caplog):
+    caplog.set_level(logging.DEBUG)
+    run(FakePost(rpc("ALLOW"), RuntimeError(f"failed with {KEY}")), text=UNIT * 200)
+    messages = [r.getMessage() for r in guard_records(caplog)]
+    assert len(messages) == 2 and "outcome=ALLOW" in messages[0] and "outcome=error" in messages[1]
+    assert "[key]" in messages[1] and KEY not in "".join(messages)
+
+
+# ---- P6: the evaluation never turns the external guard on ----------------------------------------------------------------
+
+
+def test_build_backend_can_refuse_the_external_guard_whatever_the_environment_says():
+    from voice_aisle_agent.ui import live
+    env = {"GUARD_PROVIDER": "proofagent", "PROOFAGENT_NANO_API_KEY": KEY}
+    refused = live.build_backend(env, use_mcp=False, allow_external_guard=False)
+    assert refused.deps.guard is rule_guard and refused.warnings == []
+    assert live.build_backend({"GUARD_PROVIDER": "proofagent"}, use_mcp=False, allow_external_guard=False).warnings == []
+    assert isinstance(live.build_backend(env, use_mcp=False).deps.guard, ExternalGuard)           # the page still can
+
+
+def test_the_round1_collector_builds_its_backend_with_the_default_guard_even_with_the_key_in_the_shell(monkeypatch, tmp_path):
+    import subprocess
+    import sys
+    monkeypatch.syspath_prepend(str(REPO / "eval"))
+    import collect_round1
+    from voice_aisle_agent.ui import live
+
+    class Stop(Exception):
+        pass
+
+    built = []
+    real_build_backend = live.build_backend
+
+    def recording_build_backend(*args, **kwargs):
+        built.append(real_build_backend(*args, use_mcp=False, **kwargs))        # the shell environment, as the collector sees it
+        raise Stop
+
+    class Done:
+        stdout = ""
+
+    monkeypatch.setenv("GUARD_PROVIDER", "proofagent")
+    monkeypatch.setenv("PROOFAGENT_NANO_API_KEY", KEY)
+    monkeypatch.setenv("MCP_BACKEND", "fixtures")                                # main() sets it; the test restores it
+    monkeypatch.setattr(live, "build_backend", recording_build_backend)
+    monkeypatch.setattr(subprocess, "run", lambda *a, **k: Done())               # git: a clean tree, no real command
+    monkeypatch.setattr(sys, "argv", ["collect_round1.py", "--live", "--output", str(tmp_path / "out")])
+    with pytest.raises(Stop):
+        collect_round1.main()
+    assert len(built) == 1 and built[0].deps.guard is rule_guard and built[0].warnings == []
+
+
+# ---- P7: a repaired turn makes at most five calls ------------------------------------------------------------------------
+
+
+def always_ungrounded(state, deps):
+    """An answerer whose draft always cites a product that was never retrieved, so the revision budget runs out and run_turn repairs it."""
+    draft = real_answerer_module.answerer({**state, "revisions": 0}, deps)
+    table = draft.updates["draft_answer"]["comparison_table"]
+    row = dict(table[0], doc_id="fx-9999", citation_ids=["fx-9999"])
+    draft.updates["draft_answer"] = {**draft.updates["draft_answer"], "comparison_table": [row],
+                                     "citations": [{"type": "private", "doc_id": "fx-9999"}]}
+    return draft
+
+
+def test_a_repaired_turn_scans_the_new_text_again_and_makes_at_most_five_calls():
+    post = FakePost(rpc("ALLOW"))
+    deps = Dependencies(rag_search=FakeRagSearch(), web_search=FakeWebSearch(), guard=guard_with(post))
+    trace = Conversation(deps, overrides={"answerer": always_ungrounded}).ask(ORDINARY)
+    assert [s["node"] for s in trace["steps"]].count("guard_out") == 2          # the repair path ran: a second guard_out step
+    assert "ungrounded_after_revision" in trace["answer"]["safety"]["flags"]
+    assert post.tools().count("check_user_message") == 1
+    assert 4 <= len(post.calls) <= 5 and set(post.tools()) <= {"check_user_message", "check_reply"}

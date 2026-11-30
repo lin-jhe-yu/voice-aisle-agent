@@ -96,8 +96,11 @@ def mcp_backend(env: Mapping[str, str]) -> str:
     return (env.get("MCP_BACKEND") or MCP_FIXTURE_BACKEND).strip().lower()
 
 
-def build_backend(env: Mapping[str, str] | None = None, *, use_mcp: bool = True) -> Backend:
-    """Choose the tools and the LLM for live turns. Never raises for a missing piece; it falls back and warns."""
+def build_backend(env: Mapping[str, str] | None = None, *, use_mcp: bool = True, allow_external_guard: bool = True) -> Backend:
+    """Choose the tools and the LLM for live turns. Never raises for a missing piece; it falls back and warns.
+
+    `allow_external_guard=False` never builds the external guard, whatever the environment says (the evaluation passes it).
+    """
     env = os.environ if env is None else env
     warnings: list[str] = []
 
@@ -122,7 +125,7 @@ def build_backend(env: Mapping[str, str] | None = None, *, use_mcp: bool = True)
         warnings.append(llm_problem)
 
     # Only here, and only when GUARD_PROVIDER=proofagent: the external guard next to the local one. The default stays rule_guard.
-    guard, guard_warning = build_guard(env)
+    guard, guard_warning = build_guard(env) if allow_external_guard else (None, None)
     if guard_warning:
         warnings.append(guard_warning)
     guard_args = {} if guard is None else {"guard": guard}

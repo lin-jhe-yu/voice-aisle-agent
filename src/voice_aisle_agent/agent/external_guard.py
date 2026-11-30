@@ -12,9 +12,12 @@ How the two checks combine:
   used or stored); NEEDS_REVIEW gives BLOCK; BLOCK gives BLOCK; an action nobody knows gives BLOCK.
 - An error, a timeout, an HTTP error (a 429 included), a reply that is not JSON, or no key keeps the local result and adds a reason
   line (GUARD_ON_ERROR=local, the default) or blocks (GUARD_ON_ERROR=closed). The adapter never raises, never retries, never sleeps.
+- A text longer than 5000 characters is checked in two parts, the head and the tail (a second call only for such a text), and the
+  stricter verdict wins. If a stretch in the middle is still not covered, the trace says so, and GUARD_ON_ERROR=closed blocks.
 
 Transport: one stateless JSON-RPC `tools/call` POST to the base address plus /mcp with urllib (the standard library; no new dependency):
-`check_user_message` for the input and `check_reply` for the output. The request and reply shapes follow the MCP client in the
+`check_user_message` for the input and `check_reply` for the output. The address must be https, and a redirect is never followed (it
+would carry the key to another address). The timeout is urllib's: it applies to each socket operation, not to the whole call. The request and reply shapes follow the MCP client in the
 ProofAgent agent-guardrails cookbook (MIT); the code here is written for this repo.
 
 The key is never written to a reason, an error line or a log: every text that leaves this module passes through `_clean`.
@@ -46,10 +49,23 @@ SENTENCE_END = re.compile(r"[.!?](?=\s)")
 Post = Callable[[str, bytes, Mapping[str, str], float], str]
 
 
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    """Refuse every redirect: urllib would repeat the request with the Authorization header, even for another host."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+_OPENER = urllib.request.build_opener(_NoRedirect)
+
+
 def urllib_post(url: str, data: bytes, headers: Mapping[str, str], timeout: float) -> str:
-    """POST and return the body as text. An HTTP error status raises urllib.error.HTTPError."""
+    """POST and return the body as text. An HTTP error status (a refused redirect included) raises urllib.error.HTTPError.
+
+    `timeout` is urllib's: it limits each socket operation (connect, each read), not the whole call.
+    """
     request = urllib.request.Request(url, data=data, method="POST", headers=dict(headers))
-    with urllib.request.urlopen(request, timeout=timeout) as response:      # noqa: S310 (the address is the configured service)
+    with _OPENER.open(request, timeout=timeout) as response:      # noqa: S310 (the address is the configured service)
         return response.read().decode("utf-8", errors="replace")
 
 
@@ -62,6 +78,20 @@ def cut_text(text: str, limit: int = MAX_TEXT_CHARS) -> tuple[str, bool]:
     return (head[: ends[-1]] if ends else head), True
 
 
+def tail_text(text: str, head_len: int, limit: int = MAX_TEXT_CHARS) -> tuple[str, int]:
+    """The part of a cut text that the head did not cover, and how many characters in the middle stay unchecked (0 if none).
+
+    When the head and one more `limit` characters reach the end, the tail starts where the head ended. Otherwise the tail is the
+    last `limit` characters, started at a sentence beginning when there is one.
+    """
+    if len(text) - limit <= head_len:
+        return text[head_len:], 0
+    tail = text[len(text) - limit:]
+    start = next((m.end() for m in SENTENCE_END.finditer(tail)), 0)
+    tail = tail[start:].lstrip() if start < len(tail) else tail
+    return tail, max(0, len(text) - head_len - len(tail))
+
+
 def _parse_reply(body: str) -> dict:
     """The structuredContent of a JSON or an event-stream reply. Raises ValueError with a short reason."""
     body = (body or "").strip()
@@ -72,14 +102,21 @@ def _parse_reply(body: str) -> dict:
     else:
         payload = None
         for line in body.splitlines():
-            if line.startswith("data:"):
-                try:
-                    payload = json.loads(line[5:].strip())
-                    break
-                except ValueError:
-                    continue
+            if not line.startswith("data:"):
+                continue
+            try:
+                candidate = json.loads(line[5:].strip())
+            except ValueError:
+                continue
+            # A notification (log, progress) can come before the response: it has no result or error, so keep reading.
+            if not isinstance(candidate, dict) or not ("result" in candidate or "error" in candidate):
+                continue
+            if "id" in candidate and str(candidate["id"]) != "1":          # the request id is 1
+                continue
+            payload = candidate
+            break
         if payload is None:
-            raise ValueError("reply has no data line with JSON")
+            raise ValueError("no response in the event stream")
     if not isinstance(payload, dict):
         raise ValueError("reply is not an object")
     if payload.get("error"):
@@ -131,37 +168,70 @@ class ExternalGuard:
         reasons = [r for r in decision.get("reasons", []) if isinstance(r, str)] if isinstance(decision.get("reasons"), list) else []
         return action, [f"local: {action}", *reasons]
 
-    def _external_verdict(self, direction: str, text: str) -> tuple[str | None, list[str]]:
-        """(severity or None when the service gave no usable answer, reason lines)."""
-        tool = TOOLS[direction]
-        sent, was_cut = cut_text(text)
-        notes = [f"ProofAgent: text cut to {MAX_TEXT_CHARS} characters for the check"] if was_cut else []
+    def _log(self, level: int, tool: str, outcome: str, seconds: float, reason: str = "") -> None:
+        """One log line per call: tool, endpoint, outcome, time taken and a reason (all passed through _clean, so never the key)."""
+        logger.log(level, "external guard call tool=%s endpoint=%s outcome=%s ms=%.0f reason=%s",
+                   tool, self._clean(self._endpoint), outcome, seconds * 1000, self._clean(reason, MAX_REASON_CHARS) or "-")
+
+    def _call_service(self, tool: str, sent: str, part: str = "") -> tuple[str | None, list[str]]:
+        """One call to the service: (severity or None when it gave no usable answer, reason lines). `part` names head or tail."""
+        tag = f" ({part})" if part else ""
         body = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": tool, "arguments": {"text": sent}}}).encode()
         headers = {"Authorization": f"Bearer {self._key}", "Content-Type": "application/json", "Accept": "application/json, text/event-stream"}
         started = time.perf_counter()
         try:
             content = _parse_reply(self._post(self._endpoint, body, headers, self._timeout))
         except urllib.error.HTTPError as exc:
-            return None, notes + [f"ProofAgent: HTTP error {exc.code}"]
+            self._log(logging.WARNING, tool, "error", time.perf_counter() - started, f"HTTP error {exc.code}")
+            return None, [f"ProofAgent{tag}: HTTP error {exc.code}"]
         except (TimeoutError, urllib.error.URLError, OSError) as exc:
             reason = f"timed out after {self._timeout:g} s" if isinstance(exc, TimeoutError) or "timed out" in str(exc) else f"service unreachable ({type(exc).__name__})"
-            return None, notes + [f"ProofAgent: {reason}"]
+            self._log(logging.WARNING, tool, "error", time.perf_counter() - started, reason)
+            return None, [f"ProofAgent{tag}: {reason}"]
         except Exception as exc:                          # bad JSON, a reply of the wrong shape, anything else
-            return None, notes + [f"ProofAgent: {self._clean(exc, MAX_REASON_CHARS) or type(exc).__name__}"]
+            reason = self._clean(exc, MAX_REASON_CHARS) or type(exc).__name__
+            self._log(logging.WARNING, tool, "error", time.perf_counter() - started, reason)
+            return None, [f"ProofAgent{tag}: {reason}"]
         seconds = time.perf_counter() - started
         action = content.get("action")
-        label = f"ProofAgent Nano (MCP {tool}): {self._clean(action, 40)}, {seconds:.1f} s"
+        label = f"ProofAgent Nano (MCP {tool}{', ' + part if part else ''}): {self._clean(action, 40)}, {seconds:.1f} s"
         severity = EXTERNAL_SEVERITY.get(action) if isinstance(action, str) else None
-        lines = [*notes, label]
+        lines = [label]
         if severity is None:
             lines.append(f"ProofAgent: unknown action {self._clean(repr(action), 40)}: treated as BLOCK")
+            self._log(logging.WARNING, tool, "unknown_action", seconds, f"action {self._clean(repr(action), 40)}")
             return "BLOCK", lines
         if severity == "MASK":
             lines.append("ProofAgent: masked text observed, original kept")      # the masked text is never used or stored
         reason = content.get("reason")
         if isinstance(reason, str) and reason.strip():
             lines.append(f"ProofAgent: {self._clean(reason, MAX_REASON_CHARS)}")
-        logger.info("external guard %s %s in %.0f ms", direction, severity, seconds * 1000)
+        self._log(logging.INFO, tool, severity, seconds, reason if isinstance(reason, str) else "")
+        return severity, lines
+
+    def _external_verdict(self, direction: str, text: str) -> tuple[str | None, list[str]]:
+        """(severity or None when the service gave no usable answer, reason lines).
+
+        A text over MAX_TEXT_CHARS is sent in two parts, the head and the tail (a second call only then); the stricter verdict wins.
+        """
+        tool = TOOLS[direction]
+        sent, was_cut = cut_text(text)
+        if not was_cut:
+            return self._call_service(tool, sent)
+        lines = [f"ProofAgent: text cut to {MAX_TEXT_CHARS} characters for the check"]
+        tail, gap = tail_text(text, len(sent))
+        results = [self._call_service(tool, sent, "head")]
+        if tail.strip():
+            results.append(self._call_service(tool, tail, "tail"))
+        for _, part_lines in results:
+            lines += part_lines
+        if gap:
+            lines.append(f"ProofAgent: {gap} characters in the middle of the text were not checked")
+        answered = [severity for severity, _ in results if severity is not None]
+        severity = max(answered, key=SEVERITY.__getitem__) if answered else None
+        if self._closed and severity is not None and (gap or len(answered) < len(results)):
+            lines.append("ProofAgent: part of the text was not checked; blocked (GUARD_ON_ERROR=closed)")
+            severity = "BLOCK"
         return severity, lines
 
     # -- the guard -----------------------------------------------------------------------------------------------------
@@ -199,7 +269,10 @@ def build_guard(env: Mapping[str, str], *, post: Post | None = None) -> tuple[Ex
     key = (env.get("PROOFAGENT_NANO_API_KEY") or "").strip()
     if not key:
         return None, "GUARD_PROVIDER=proofagent but PROOFAGENT_NANO_API_KEY is not set; the local guard is used and no check is sent."
+    url = (env.get("PROOFAGENT_NANO_URL") or DEFAULT_URL).strip()
+    if not url.lower().startswith("https://"):       # the key goes in a header: never over plain http
+        return None, "PROOFAGENT_NANO_URL must start with https://; the local guard is used and no check is sent."
     on_error = (env.get("GUARD_ON_ERROR") or "local").strip().lower()
-    guard = ExternalGuard(key, url=(env.get("PROOFAGENT_NANO_URL") or DEFAULT_URL).strip(), timeout_s=_timeout(env.get("GUARD_TIMEOUT_S")),
+    guard = ExternalGuard(key, url=url, timeout_s=_timeout(env.get("GUARD_TIMEOUT_S")),
                           on_error="closed" if on_error == "closed" else "local", post=post)
     return guard, None
