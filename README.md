@@ -96,6 +96,15 @@ Every setting is listed in [.env.example](.env.example); an empty line means the
 
 The full target structure, with the issue that creates each file, is in [docs/architecture/repo-structure.md](docs/architecture/repo-structure.md).
 
+## Project documentation
+
+- [Data preprocessing and indexing](docs/data-preprocessing.md)
+- [LangGraph architecture](docs/architecture/langgraph.md)
+- [MCP tool schemas](src/voice_aisle_agent/mcp_server/README.md)
+- [Safety rules and limitations](docs/safety.md)
+- [ProofAgent evaluation methodology](docs/eval/methodology.md)
+- [Installation and demo setup](docs/SETUP.md)
+
 ## How we work
 
 Work is tracked in GitHub issues and a project board. Every issue names its deliverable paths and acceptance criteria; every change goes through a pull request with one reviewer; documents live in the repo and issues carry progress and links. See [CONTRIBUTING.md](CONTRIBUTING.md). The plan is in [docs/PLAN.md](docs/PLAN.md).
