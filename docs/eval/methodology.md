@@ -1,4 +1,12 @@
-# ProofAgent smoke evaluation
+# ProofAgent evaluation methodology
+
+## C2 Round 1: 15 scenarios, 17 text turns
+
+The [Round 1 report](../../eval/results/round1/report.md) records the evaluation at `c8858cb488893d8720bc8ad15705129b53fee2cf`. Each B12 scenario started a fresh conversation. B12-05 and B12-06 each included a follow-up in the same conversation, bringing the total to 17 turns. The collector used the real MCP backend, the model router and the template answerer. The input guard stopped one turn before routing.
+
+ProofAgent replayed the captured answers for an independent Gemini jury. The [scorecard](../../eval/results/round1/scorecard.md) reports scores for all 15 scenarios. Tool selection matched expectations on 15 of 17 turns. Voice quality and end-to-end latency were outside the scope of this text run. See the [run instructions and grading provenance](../../eval/results/round1/run.md) for the capture and grading steps.
+
+## B13 smoke evaluation
 
 The first smoke evaluates one shopping conversation about a science kit for a nine-year-old with a $30 budget. It measures whether the chosen Gemini judge can complete a short run and how many HTTP attempts it consumes. Record the billing tier when reporting a live run. The shopping graph uses rule-based nodes. Its worker opens one stdio MCP session and calls both `rag.search` and `web.search` against the fixture backend. Catalog products and dated retailer listings are synthetic. The shopping side works offline, so these runs exercise tool use and citations without measuring production retrieval or model-generated answers.
 
