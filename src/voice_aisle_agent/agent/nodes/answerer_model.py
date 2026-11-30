@@ -15,7 +15,7 @@ import time
 from dataclasses import dataclass, field
 
 from voice_aisle_agent.agent.guardrails.age_safety import CLAIM_PATTERNS, claim_problems, effective_min_age
-from voice_aisle_agent.agent.llm import LLMCallError, StructuredOutputError
+from voice_aisle_agent.agent.llm import LLMCallError, call_entry, drop_unrecorded, failed_call
 from voice_aisle_agent.agent.prompts import load_prompt
 
 logger = logging.getLogger(__name__)
@@ -385,30 +385,15 @@ def _unusable(why: str, call: dict, prompt: dict) -> ModelOutcome:
     return ModelOutcome(llm_calls=[call], prompt=prompt, errors=[f"answerer: model reply unusable ({why}); used the template"])
 
 
-def failed_call(model, exc: Exception, started: float) -> dict:
-    """The llm_calls entry for a call that failed, in the contract format of trace.schema.json (#83): outcome "error", the error type, the HTTP
-    status (null without an HTTP response) and the last status seen before a deadline, the model that was REQUESTED, no finish reason. Token
-    counts are added only when a response came back with usage (all three or none)."""
-    is_call_error = isinstance(exc, LLMCallError)
-    call = {
-        "provider": str(getattr(model, "provider", "") or "unknown"),
-        "model_id": str(getattr(getattr(model, "settings", None), "model", "") or "unknown"),
-        "latency_ms": max(0, int((time.perf_counter() - started) * 1000)),
-        "attempts": max(1, exc.attempts) if is_call_error else (2 if isinstance(exc, StructuredOutputError) else 1),      # a repair request is a second request
-        "outcome": "error",
-        "error_type": type(exc).__name__,
-        "http_status": exc.status if is_call_error else None,
-        "last_http_status": exc.last_status if is_call_error else None,
-    }
-    usage = getattr(exc, "usage", None)
-    counts = [getattr(usage, name, None) for name in ("input_tokens", "output_tokens", "thinking_tokens")]
-    if all(isinstance(n, int) and not isinstance(n, bool) and n >= 0 for n in counts):
-        call.update(input_tokens=counts[0], output_tokens=counts[1], thinking_tokens=counts[2])
-    return call
-
-
 def ask_model(state: dict, rows: list, deps) -> ModelOutcome:
     """The highlights and the spoken summary from the model, or an empty outcome that makes the answerer use the template."""
+    outcome = _ask_model(state, rows, deps)
+    outcome.llm_calls, outcome.prompt, outcome.errors = drop_unrecorded(outcome.llm_calls, outcome.prompt, outcome.errors, "answerer")
+    return outcome
+
+
+def _ask_model(state: dict, rows: list, deps) -> ModelOutcome:
+    """ask_model before the entries that could not be built (None) are dropped."""
     if getattr(deps, "llm", None) is None or not rows:
         return ModelOutcome()
     try:
@@ -431,10 +416,10 @@ def ask_model(state: dict, rows: list, deps) -> ModelOutcome:
     started = time.perf_counter()
     try:
         reply = model.generate(messages, response_schema=SCHEMA)
-        call = reply.to_trace()
     except Exception as exc:                          # timeout, rate limit, deadline, provider error, bad JSON: the failed call is recorded
         return ModelOutcome(llm_calls=[failed_call(model, exc, started)], prompt=trace_prompt,
                             errors=[f"answerer: model failed: {_short(exc)}; used the template"])
+    call = call_entry(reply)                          # None when it cannot be built: the reply is still used (see ask_model)
     parsed = getattr(reply, "parsed", None)
     if not isinstance(parsed, dict):
         return _unusable("not a JSON object", call, trace_prompt)

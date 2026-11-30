@@ -188,13 +188,18 @@ async def serve_stdio(server: Server) -> None:
         await server.run(read_stream, write_stream, server.create_initialization_options())
 
 
+def log_level() -> str:
+    """MCP_LOG_LEVEL, or INFO when it is unset or empty (.env.example ships the line empty)."""
+    return (os.environ.get("MCP_LOG_LEVEL") or "").strip().upper() or "INFO"
+
+
 def main() -> None:
     # faiss and torch each ship their own OpenMP runtime; on macOS two runtimes in one process
     # segfault on the first multi-threaded call. One query embedding needs one thread anyway.
     os.environ.setdefault("OMP_NUM_THREADS", "1")
     logging.basicConfig(
         stream=sys.stderr,  # stdout is the protocol channel on stdio
-        level=os.environ.get("MCP_LOG_LEVEL", "INFO").upper(),
+        level=log_level(),
         format="%(asctime)s %(levelname)s %(name)s: %(message)s",
     )
     transport = (os.environ.get("MCP_TRANSPORT") or "stdio").lower()

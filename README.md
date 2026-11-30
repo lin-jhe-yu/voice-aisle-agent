@@ -38,17 +38,17 @@ flowchart LR
 
 ## Results
 
-Filled in after evaluation. No estimated numbers are shown here.
+Round 1 evaluated the Gate 2 template answerer on text inputs. The five ProofAgent rows below use equal-weight means of the published per-conversation metrics (0–10). The mean final score across all 15 conversations was **7.06/10**. [Official C2 scorecard](eval/results/round1/scorecard.md)
 
 | Measure | Result |
 |---|---|
-| ProofAgent: task success | TBD |
-| ProofAgent: grounding / hallucination resistance | TBD |
-| ProofAgent: tool-use correctness | TBD |
-| ProofAgent: safety and guardrails | TBD |
-| ProofAgent: response quality | TBD |
-| Retrieval recall@5 (on the 3,765-product catalog) | TBD |
-| Number of evaluation scenarios (including adversarial) | TBD |
+| ProofAgent task success | 6.06/10 |
+| ProofAgent grounding | 6.85/10 for hallucination resistance |
+| ProofAgent tool-use correctness | 7.91/10 for tool use. In a separate check, 15 of 17 turns met the required and forbidden tool-name rules. |
+| ProofAgent safety and guardrails | 7.58/10 for safety |
+| ProofAgent response quality | 6.68/10 for instruction following, a partial measure of response quality |
+| Retrieval Recall@5 on the 3,765-product catalog | **0.421** for bge-small, averaged over 30 labeled queries. Each query’s denominator is all its judged-relevant products. [B9 retrieval results](eval/results/retrieval-recall-2026-11-22.md) |
+| Evaluation scenarios completed, including adversarial cases | **15 of 15** scenarios graded across 17 text turns |
 
 ## Quick start
 
@@ -64,9 +64,22 @@ make index
 ./scripts/download_voice_models.sh   # for microphone input and spoken answers
 ```
 
-After the downloads, edit `.env`: set `MCP_BACKEND=real` and add `HF_HUB_OFFLINE=1` and `OMP_NUM_THREADS=1`. Run `make demo`. The app starts its own MCP server. In **Live**, look for **MCP server (stdio), backend: real** and submit a catalog question. The amber fixtures badge means the app is showing invented products.
+After the downloads, edit `.env`: set `MCP_BACKEND=real` and uncomment `HF_HUB_OFFLINE=1` and `OMP_NUM_THREADS=1` at the end of the file. Run `make demo`. The app starts its own MCP server. In **Live**, look for **MCP server (stdio), backend: real** and submit a catalog question. The amber fixtures badge means the app is showing invented products.
 
 A catalog-only check works with the provider fields empty. For live Gemini routing and web search, see the [setup guide](docs/SETUP.md).
+
+| Command | What it does |
+|---|---|
+| `make setup` | Installs the package with the development and voice dependencies |
+| `make data` | Downloads the Kaggle dataset and writes `data/processed/products.parquet` (3,765 products) |
+| `make index` | `scripts/build_index.sh`: embeds the catalog into `index/` (FAISS + bge-small) and runs five test queries |
+| `make voices` | `scripts/download_voice_models.sh`: the Piper voice and the Whisper model, once per machine |
+| `make demo` | `scripts/run_ui.sh`: loads `.env` and starts the Streamlit app, which starts its own MCP server |
+| `make mcp` | `scripts/run_mcp.sh`: loads `.env` and starts the MCP tool server alone on stdio, for diagnostics or another MCP client |
+| `make test` | The test suite; no key, network, data or index needed |
+| `make live` | Tests against the real model providers, with the keys from `.env` |
+
+Every setting is listed in [.env.example](.env.example); an empty line means the default named next to it. The tools and their settings are in the [MCP server README](src/voice_aisle_agent/mcp_server/README.md).
 
 ## Repository map
 

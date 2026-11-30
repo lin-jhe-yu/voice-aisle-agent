@@ -11,13 +11,14 @@ import copy
 import json
 import math
 import re
+import time
 from dataclasses import replace
 from functools import lru_cache
 from pathlib import Path
 
 import yaml
 
-from voice_aisle_agent.agent.llm import LLMCallError
+from voice_aisle_agent.agent.llm import LLMCallError, call_entry, drop_unrecorded, failed_call
 from voice_aisle_agent.agent.prompts import load_prompt
 from voice_aisle_agent.agent.runtime import StepResult
 
@@ -186,9 +187,18 @@ NOT_AN_AGE = re.compile(r"\b(?:warranty|warranties|guarantee|guaranteed|contract
                         r"installments?|payments?|term|loan|return)\b", re.I)
 NEWBORN = re.compile(r"\bnewborns?\b", re.I)
 # A gift for a child ("for my son", "my toddler's birthday", "for our kids"). A stated child age also counts.
+# "for my 9 years (of)": a number of years after "for my" is most likely a child's age that speech recognition cut short ("9 years old"
+# heard as "9 years of"). It sets for_child only and never reads an age, so the age policy treats the age as unknown and nothing is
+# invented. A few common non-age phrases are excluded; "for my 3 years of college" is a known false positive: it adds unknown-age cautions.
+# Only a number from 1 to 17 can be a child's age, so "for my 20 years of work", "for my 30 years of teaching" and "for our 50 years
+# together" do not match. The unit may follow a hyphen or the digits directly ("9-years", "9yrs"), and a comma, period or semicolon
+# before an excluded word ("9 years, of experience") does not hide it.
+_CHILD_YEARS = "|".join(sorted((w for w, n in _UNITS.items() if n in range(1, 18)), key=len, reverse=True))
+FOR_MY_YEARS = (rf"\bfor\s+(?:my|our)\s+(?:(?:[1-9]|1[0-7])(?!\d)[ -]?|(?:{_CHILD_YEARS})\b[\s-]+)(?:years?|yrs?)"
+                r"(?![\s,.;]*(?:of\s+(?:experience|marriage|service)|ago|in\b|later|from now))\b")
 CHILD_WORDS = re.compile(
     r"\b(?:my|our)\s+(?:son|daughter|kid|kids|child|children|toddler|baby|grandson|granddaughter|grandchild|grandchildren|niece|nephew|boy|girl)s?\b"
-    r"|\bfor\s+(?:a|an|the)\s+(?:kid|child|toddler|baby|boy|girl|newborn)\b|\bnewborns?\b|\btoddlers?\b", re.I)
+    r"|\bfor\s+(?:a|an|the)\s+(?:kid|child|toddler|baby|boy|girl|newborn)\b|\bnewborns?\b|\btoddlers?\b|" + FOR_MY_YEARS, re.I)
 
 
 def _number(token: str) -> float | None:
@@ -476,11 +486,17 @@ def _ask_model(state: dict, deps):
     messages = _messages(state, prompt.system)
     try:
         model = deps.llm("router")
-        reply = model.generate(messages, response_schema=SCHEMA)
-        call = reply.to_trace()
-    except Exception as exc:                  # timeout, rate limit, provider error: no call is recorded
+    except Exception as exc:                  # no model for this role (missing key, bad settings): no call was made, so no call record and no prompt
         return None, [], None, [f"router: model failed: {_short(exc)}; used rules"]
+    if model is None:
+        return None, [], None, ["router: model failed: no model is configured for the router; used rules"]
     trace_prompt = {"file": prompt.file, "version": prompt.version}
+    started = time.perf_counter()
+    try:
+        reply = model.generate(messages, response_schema=SCHEMA)
+    except Exception as exc:                  # timeout, rate limit, deadline, provider error, unusable JSON: the failed call is recorded (#91 format)
+        return None, [failed_call(model, exc, started)], trace_prompt, [f"router: model failed: {_short(exc)}; used rules"]
+    call = call_entry(reply)                  # None when it cannot be built: the reply is still used (see drop_unrecorded)
     parsed, not_json = _parse(reply)
     if not_json:
         return None, [call], trace_prompt, [f"router: model failed: {not_json}; used rules"]
@@ -492,12 +508,12 @@ def _ask_model(state: dict, deps):
         return None, [call], trace_prompt, [f"router: model failed: {problem}; the deadline was used up, no repair; used rules"]
     repair_messages = [*messages, {"role": "assistant", "content": (reply.text or "")[:2000]},
                        {"role": "user", "content": REPAIR_REQUEST.format(problem=problem)}]
+    started = time.perf_counter()
     try:
         second = repair_model.generate(repair_messages, response_schema=SCHEMA)
-        second_call = second.to_trace()
-    except Exception as exc:
-        return None, [call], trace_prompt, [f"router: model failed: {problem}; repair failed: {_short(exc)}; used rules"]
-    calls = [call, second_call]
+    except Exception as exc:                  # the first call is recorded as it was (ok); the failed repair call is recorded too
+        return None, [call, failed_call(repair_model, exc, started)], trace_prompt, [f"router: model failed: {problem}; repair failed: {_short(exc)}; used rules"]
+    calls = [call, call_entry(second)]
     parsed, not_json = _parse(second)
     second_problem = not_json or _problem(parsed)
     if second_problem:
@@ -510,6 +526,7 @@ def router(state: dict, deps) -> StepResult:
     llm_calls, prompt, errors, parsed = [], None, [], None
     if deps.llm is not None:
         parsed, llm_calls, prompt, errors = _ask_model(state, deps)
+        llm_calls, prompt, errors = drop_unrecorded(llm_calls, prompt, errors, "router")
     memory = state.get("memory_constraints") or {}
     rules = parse_constraints(text)            # what the words of this turn say; always computed, used to fill and to check
     conflicts: list[str] = []                   # router_conflict and router_note lines: shown in the trace, never a repair
