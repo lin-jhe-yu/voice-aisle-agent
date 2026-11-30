@@ -465,4 +465,5 @@ def test_eval_and_the_other_tests_never_enable_the_external_guard():
         if path.name in ("test_external_guard.py", "test_external_guard_live.py"):
             continue
         source = path.read_text(encoding="utf-8")
-        assert "GUARD_PROVIDER" not in source and "PROOFAGENT_NANO" not in source, path
+        assert '"GUARD_PROVIDER"' not in source and "'GUARD_PROVIDER'" not in source and "PROOFAGENT_NANO" not in source, path
+        assert "GUARD_PROVIDER=" not in source.replace("GUARD_PROVIDER=proofagent", ""), path        # only the README wording check names it

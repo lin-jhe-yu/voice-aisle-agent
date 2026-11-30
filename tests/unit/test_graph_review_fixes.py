@@ -517,7 +517,11 @@ def test_d3_the_nodes_without_a_call_site_are_named_and_the_unused_roles_are_sai
     assert "planner, reconciler and critic" in intro and "no node calls them" in intro
     for node in ("guard_in", "planner", "retriever", "critic", "refusal", "guard_out"):
         assert _table_row(node).startswith(f"| `{node}` | nothing |"), node
-    assert "substring check" in _table_row("guard_in") and "not verified" in _table_row("guard_in")
+    assert "substring check" in _table_row("guard_in") and "not verified" not in _table_row("guard_in")
+    for node in ("guard_in", "guard_out"):                  # the external guard (C5): off by default, named in both rows and in the intro
+        row = _table_row(node)
+        assert "GUARD_PROVIDER=proofagent" in row and "ProofAgent Nano" in row and "Off by default" in row, node
+    assert "GUARD_PROVIDER=proofagent" in intro and "not the agent's own language model" in intro
 
 
 def test_d3_the_line_number_date_and_the_credit_line_are_current():
