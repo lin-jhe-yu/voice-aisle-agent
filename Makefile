@@ -1,4 +1,4 @@
-.PHONY: setup data index mcp demo test eval live
+.PHONY: setup data index voices mcp demo test eval live
 
 setup:
 	python -m pip install -e ".[dev]"
@@ -9,8 +9,12 @@ data:
 index:
 	scripts/build_index.sh --test-queries
 
+voices:
+	./scripts/download_voice_models.sh
+
+# @: make must not echo the command, because stdout is the server's protocol channel.
 mcp:
-	python -m voice_aisle_agent.mcp_server
+	@./scripts/run_mcp.sh
 
 demo:
 	./scripts/run_ui.sh
