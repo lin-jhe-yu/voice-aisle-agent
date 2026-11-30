@@ -83,7 +83,7 @@ The row-by-row review sheet is kept by Diana and can be shared on request (see P
 
 ### Piece count
 
-Counts taken from About Product were wrong too often: in a sample of 25, 6 were cross-sold products ("add the 48-piece puzzle"), component counts ("12-piece puzzle" inside a set of 5 puzzles, "18 pieces of track"), or marketing text ("300, 550, or 1,500 piece puzzles"). They are no longer used; only the title counts (13.2%). 20 random title-based counts all read as plausible (puzzles, LEGO sets, sticker packs), but none was checked against the product page.
+Counts taken from About Product were wrong too often: in a sample of 25, 6 were cross-sold products ("add the 48-piece puzzle"), component counts ("12-piece puzzle" inside a set of 5 puzzles, "18 pieces of track"), or marketing text ("300, 550, or 1,500 piece puzzles"). They are no longer used; only the title counts (13.2%). 20 random title-based counts all read as plausible (puzzles, LEGO sets, sticker packs), but none was checked against the product page. Found later, in the review of #96 (2026-11-26): a title can name the size of what an accessory holds, not its own pieces. "LAVIEVERT Jigsaw Puzzle Roll Mat ... Jigroll Up to 1,500 Pieces" (`4dcdafe388ad25259733d79ddb2485f7`) is a storage mat with `piece_count` 1500. It is listed at 12+, so the piece-count safety rule changes nothing for it.
 
 ### Missing values in the saved table
 

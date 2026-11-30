@@ -204,6 +204,55 @@ class LLMResponse:
         }
 
 
+def call_entry(reply):
+    """The llm_calls entry of a reply that came back (reply.to_trace()), or None when it cannot be built.
+
+    The reply is still good: only a failed generate() is a failed call, so the caller keeps the reply and records no entry for it.
+    """
+    try:
+        return reply.to_trace()
+    except Exception:
+        return None
+
+
+def drop_unrecorded(llm_calls: list, prompt, errors: list, role: str):
+    """(llm_calls, prompt, errors) without the None entries that call_entry gave, and with one error line saying so.
+
+    A step with a prompt needs a call entry (trace.schema.json), so the prompt goes too when no entry is left.
+    """
+    if None not in llm_calls:
+        return llm_calls, prompt, errors
+    kept = [c for c in llm_calls if c is not None]
+    line = f"{role}: a model reply came back but its call could not be recorded; the reply was used"
+    return kept, (prompt if kept else None), [*errors, line]
+
+
+def failed_call(model, exc: BaseException, started: float) -> dict:
+    """The llm_calls entry for a call that failed, in the contract format of trace.schema.json (#83, #91).
+
+    outcome "error", the error type, http_status (null without an HTTP response) and last_http_status (the last provider status seen before a
+    deadline), the REQUESTED provider and model, the latency since `started` (time.perf_counter() before the call), the attempts, and no
+    finish_reason. A StructuredOutputError counts two attempts (the request and one repair). Token counts are added only when the exception
+    carries usage (a response came back): all three or none. The caller records the prompt name and version with it (rule 7).
+    """
+    is_call_error = isinstance(exc, LLMCallError)
+    call = {
+        "provider": str(getattr(model, "provider", "") or "unknown"),
+        "model_id": str(getattr(getattr(model, "settings", None), "model", "") or "unknown"),
+        "latency_ms": max(0, int((time.perf_counter() - started) * 1000)),
+        "attempts": max(1, exc.attempts) if is_call_error else (2 if isinstance(exc, StructuredOutputError) else 1),
+        "outcome": "error",
+        "error_type": type(exc).__name__,
+        "http_status": exc.status if is_call_error else None,
+        "last_http_status": exc.last_status if is_call_error else None,
+    }
+    usage = getattr(exc, "usage", None)
+    counts = [getattr(usage, name, None) for name in ("input_tokens", "output_tokens", "thinking_tokens")]
+    if all(isinstance(n, int) and not isinstance(n, bool) and n >= 0 for n in counts):
+        call.update(input_tokens=counts[0], output_tokens=counts[1], thinking_tokens=counts[2])
+    return call
+
+
 # --------------------------------------------------------------------------------------
 # Call listeners (for logging and token accounting)
 # --------------------------------------------------------------------------------------

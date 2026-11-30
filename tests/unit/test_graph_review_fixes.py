@@ -57,9 +57,9 @@ def run_router(text, llm=None, memory=None, messages=None, turn_index=0):
 
 
 # ---- A: model errors in the router ---------------------------------------------------------------
-def test_item_a_a_model_that_raises_falls_back_to_the_rules_and_records_neither_call_nor_prompt():
+def test_item_a_a_model_that_raises_falls_back_to_the_rules_and_records_the_failed_call_and_the_prompt():
     result = run_router("a puzzle under $20", llm=ScriptedModel(TimeoutError("provider timed out")))
-    assert result.llm_calls == [] and result.prompt is None
+    assert [c["outcome"] for c in result.llm_calls] == ["error"] and result.prompt == {"file": "prompts/router.md", "version": load_prompt("router").version}
     assert len(result.errors) == 1 and result.errors[0].startswith("router: model failed: ") and result.errors[0].endswith("; used rules")
     assert "TimeoutError" in result.errors[0]
     assert result.output["constraints"] == {"max_price": 20.0, "topic": "puzzle"}
@@ -77,7 +77,7 @@ def test_item_a_a_bad_reply_falls_back_to_the_rules_but_the_call_and_prompt_are_
     # prose is not repaired here (the LLM layer does that); a JSON reply with a missing field or a wrong value gets one
     # repair call, and this model gives the same bad reply again, so the rules decide (changed in B3: 2 calls, not 1)
     assert len(result.llm_calls) == len(model.calls) and 1 <= len(model.calls) <= 2 and result.llm_calls[0]["model_id"] == "fake-model"
-    assert result.prompt == {"file": "prompts/router.md", "version": "0.5"}
+    assert result.prompt == {"file": "prompts/router.md", "version": load_prompt("router").version}
     assert len(result.errors) == 1 and result.errors[0].startswith("router: model failed: ") and result.errors[0].endswith("; used rules")
     assert result.output["constraints"] == {"max_price": 20.0, "topic": "puzzle"}
 
@@ -146,9 +146,9 @@ def test_item_g_ages_are_not_read_as_prices(text):
 def test_item_f_the_router_prompt_file_exists_and_its_version_is_read():
     prompt = load_prompt("router")
     assert prompts_module.PROMPTS_DIR.joinpath("router.md").exists()
-    assert prompt.file == "prompts/router.md" and prompt.version == "0.5" and "intent" in prompt.system
+    assert prompt.file == "prompts/router.md" and prompt.version and "intent" in prompt.system
     text = prompts_module.PROMPTS_DIR.joinpath("router.md").read_text(encoding="utf-8")
-    assert "Version: 0.5" in text and "Used by: router node (A8, B3)" in text
+    assert f"Version: {prompt.version}" in text and "Used by: router node (A8, B3)" in text
     for heading in ("## System prompt", "## Output", "## Notes"):
         assert heading in text
 
