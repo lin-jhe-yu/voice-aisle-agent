@@ -42,6 +42,10 @@ Thresholds (constants at the top of the module): `UNDER_3 = 3`, `COLLECTOR_AGE =
 An *age conflict* means both ages exist and the text age is at least 2 years above the specification age, or the
 specification age is under 1 year while the text says 3 or more.
 
+## A child request with no readable age
+
+A request that is clearly about a child but gives no age the rules can read is treated as a request for a child of unknown age: the router sets `for_child`, the age policy runs, and it adds the unknown-age cautions. Besides "my son", "a kid" and the like, the router now reads "for my 9 years (of)" this way, the form speech recognition gives when it cuts "9 years old" short (issue #77); the number is never read as an age. Two forms still read no age: "my 9 years of age" (no `for_child` either) and "for my kid who is 9" (`for_child` is set, the age is not read). Only a number from 1 to 17 counts (an adult number such as "for my 30 years of teaching" does not set `for_child`), the unit may follow a hyphen or the digits ("9-years", "9yrs"), and a comma or period before an excluded word ("9 years, of experience") does not hide it. Known false positives remain for a number from 1 to 17 ("for my 3 years of college", "for my 10 years at the company"); they add unknown-age cautions, and for a number of 13 or more they can exclude adult products. Known gaps, left for later: a cut-short number under 3 ("for my 2 years of") does not set `child_under_3`, and an age from an earlier turn is still inherited on such a turn.
+
 ## Small-parts rule
 
 A product has a small-parts warning if its title or features text contains "small parts", "choking hazard",
