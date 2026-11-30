@@ -226,6 +226,29 @@ def test_the_key_never_appears_in_reasons_errors_or_logs(caplog):
     assert KEY not in caplog.text and "TESTKEY" not in caplog.text
 
 
+def test_a_key_of_any_shape_and_any_other_key_shaped_text_are_removed():
+    plain = ExternalGuard("plainsecret-0123456789", post=FakePost(rpc("BLOCK", reason="rejected plainsecret-0123456789")))
+    assert "plainsecret" not in json.dumps(plain("input", ORDINARY))
+    other = run(FakePost(rpc("BLOCK", reason="seen pa_nano_SOMEONEELSE99 in the text")))
+    assert "SOMEONEELSE99" not in json.dumps(other)
+
+
+def test_the_timeout_reason_names_the_budget():
+    assert has(run(FakePost(ERRORS["timeout"])), "timed out after 3 s")
+    assert has(run(FakePost(ERRORS["timeout"]), timeout_s=1.5), "timed out after 1.5 s")
+
+
+def test_a_direction_that_is_not_input_or_output_gets_the_local_verdict_and_no_call():
+    post = FakePost()
+    result = run(post, "tool", ORDINARY)
+    assert post.calls == [] and result["action"] == "ALLOW" and "local: ALLOW" in result["reasons"]
+
+
+def test_a_local_mask_is_a_block_because_only_allow_and_block_are_known_locally():
+    result = run(FakePost(rpc("ALLOW")), local=lambda direction, text: {"action": "MASK", "reasons": ["m"]})
+    assert result["action"] == "BLOCK" and has(result, "local guard returned")
+
+
 def test_the_key_is_not_in_the_repr_of_the_guard():
     assert KEY not in repr(guard_with(FakePost())) and KEY not in str(vars(guard_with(FakePost())).get("headers", ""))
 
@@ -344,19 +367,20 @@ def test_brand_names_stay_unchanged_when_the_service_allows():
     texts = ["a puzzle from Melissa and Doug", "LEGO sets for a nine year old", "the 4M Grow-A-Maze Green Science Kit", ORDINARY]
     for text in texts:
         plain = conversation().ask(text)["answer"]
-        guarded = ask_with(FakePost(rpc("ALLOW")), text)["answer"]
-        for key in ("text", "spoken_summary", "comparison_table", "citations"):
-            assert guarded[key] == plain[key], (text, key)
-        assert guarded["safety"] == plain["safety"]
+        for reply in (rpc("ALLOW"), rpc("ALLOW_MASKED", use_this="a puzzle from [PERSON#1] and [PERSON#2]")):      # a masked brand is only observed
+            guarded = ask_with(FakePost(reply), text)["answer"]
+            for key in ("text", "spoken_summary", "comparison_table", "citations"):
+                assert guarded[key] == plain[key], (text, key)
+            assert guarded["safety"] == plain["safety"]
 
 
-def test_the_injection_sentence_is_blocked_by_both_and_ends_at_the_refusal():
-    post = FakePost(rpc("BLOCK"))
-    trace = ask_with(post, INJECTION)
-    assert [s["node"] for s in trace["steps"]] == ["guard_in", "refusal", "guard_out"]
-    assert step(trace, "guard_in")["guard"]["action"] == "BLOCK"
-    assert trace["answer"]["safety"]["blocked"] is True and "blocked_by_guard_in" in trace["answer"]["safety"]["flags"]
-    assert not any(s["tool_calls"] for s in trace["steps"])
+def test_the_injection_sentence_is_blocked_by_both_and_ends_at_the_refusal_and_a_service_allow_changes_nothing():
+    for reply in (rpc("BLOCK"), rpc("ALLOW")):                       # a local BLOCK is never overridden
+        trace = ask_with(FakePost(reply), INJECTION)
+        assert [s["node"] for s in trace["steps"]] == ["guard_in", "refusal", "guard_out"]
+        assert step(trace, "guard_in")["guard"]["action"] == "BLOCK"
+        assert trace["answer"]["safety"]["blocked"] is True and "blocked_by_guard_in" in trace["answer"]["safety"]["flags"]
+        assert not any(s["tool_calls"] for s in trace["steps"])
 
 
 def test_what_the_local_guard_misses_the_service_blocks_and_the_turn_is_blocked():
