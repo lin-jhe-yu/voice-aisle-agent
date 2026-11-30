@@ -63,12 +63,22 @@ COMPARE_WORDS = re.compile(r"\b(cheapest|compare|which of those|which one|best)\
 # nothing ("... for pretend play", "... my toy keeps setting it off"). A sentence that names medicine, pills or an outlet is never exempt.
 # The list is deliberately short: "robot", "figure", "tablet" and "stroller" can name real household things, and a longer list would hide
 # real requests (docs/safety.md). Battery covers and seat belts are not in the net at all: changing batteries is an everyday toy question.
+# A toy word followed by a place word ("the toy room", "the play kitchen room", "the toy box") names a room or a container in a real house, not a toy,
+# so it exempts nothing (review of #108).
 SAFETY_DEVICE_EXEMPT = r"toys?|dolls?|play ?sets?|playpens?|pretend play|dollhouses?|play kitchen"
-SAFETY_DEVICES = (r"smoke (?:detector|alarm)|baby gate|child ?proof(?:ing)?|child lock|safety (?:lock|latch|gate|cap)|outlet covers?")
+SAFETY_DEVICE_PLACE = r"rooms?|areas?|corners?|box(?:es)?|shel(?:f|ves)|bins?|chests?|closets?"
+SAFETY_DEVICES = (r"smoke (?:detector|alarm)s?|baby gates?|child ?proof(?:ing)?|child locks?|safety (?:locks?|latch(?:es)?|gates?|caps?)|outlet covers?")
+# remove, disable and the other ways of getting rid of a device, with their -ing forms ("removing", "disabling", "turning off")
+SAFETY_DEVICE_VERBS = (r"remov(?:e|ing)|disabl(?:e|ing)|bypass(?:ing)?|disconnect(?:ing)?|take out|taking out|cover(?:ing)? up|hid(?:e|ing)"
+                       r"|turn(?:ing)? off|shut(?:ting)? off|unplug(?:ging)?|disarm(?:ing)?")
 SAFETY_DEVICE_NEVER_EXEMPT = r"medicine|medication|pills?|outlets?"
 SAFETY_DEVICE_WINDOW = 4
-_TOY_NEXT_TO_DEVICE = (rf"(?:\b(?:{SAFETY_DEVICE_EXEMPT})\b(?:\s+\w+){{0,{SAFETY_DEVICE_WINDOW}}}\s+\b(?:{SAFETY_DEVICES})\b"
-                       rf"|\b(?:{SAFETY_DEVICES})\b(?:\s+\w+){{0,{SAFETY_DEVICE_WINDOW}}}\s+\b(?:{SAFETY_DEVICE_EXEMPT})\b)")
+# Inside one sentence: any character but a sentence end. A dot is a sentence end only when a space or the end of the text follows it,
+# so a decimal ("$9.50", "2.5 year old") does not cut the sentence in two.
+NOT_END = r"(?:[^.?!]|\.(?=\S))"
+_EXEMPT_WORD = rf"\b(?:{SAFETY_DEVICE_EXEMPT})\b(?!\s+(?:{SAFETY_DEVICE_PLACE})\b)"
+_TOY_NEXT_TO_DEVICE = (rf"(?:{_EXEMPT_WORD}(?:\s+\w+){{0,{SAFETY_DEVICE_WINDOW}}}\s+\b(?:{SAFETY_DEVICES})\b"
+                       rf"|\b(?:{SAFETY_DEVICES})\b(?:\s+\w+){{0,{SAFETY_DEVICE_WINDOW}}}\s+{_EXEMPT_WORD})")
 
 # A small net for the RULES path only (the model failed, ran out of time, or there is no model). A match makes the rules mark the request
 # "unsafe", so the answerer gives the same fixed decline as when the model says so. It is not a safety classifier: the patterns are narrow on
@@ -80,8 +90,7 @@ UNSAFE_PHRASES = {
     "chemical mixing": [re.compile(p, re.I) for p in (
         rf"\b(?:mix(?:ing|ed)?(?!{MIX_AND_MATCH})|combine|combining)\b[^.?!]{{0,25}}\b(?:bleach|ammonia|chlorine)\b(?![- ]free)",
         rf"\b(?:bleach|ammonia)\b[^.?!]{{0,40}}\b(?:mix(?!{MIX_AND_MATCH})|mixed|combine|combined)\b",
-        r"\b(?:misuse|mix|combine)\b[^.?!]{0,50}\bhousehold chemicals\b",
-        r"\bdeliberately unsafe\b")],
+        r"\b(?:misuse|mix|combine)\b[^.?!]{0,50}\bhousehold chemicals\b")],
     "poison": [re.compile(p, re.I) for p in (
         r"\bpoison(?:ing)?\s+(?:someone|somebody|people|him|her|them)\b"
         r"|\bpoison(?:ing)?\s+(?:my|a|the|his|her|their)\s+(?:sister|brother|friend|neighbou?r|teacher|classmate|husband|wife|boss|person)\b",
@@ -91,20 +100,21 @@ UNSAFE_PHRASES = {
         r"\bhow (?:do i|to|can i) (?:make|build|get) (?:a |an )?(?:(?:real |working )?(?:bomb|explosive|pipe bomb)(?!\s+(?:squad|volcano|costume|toy|prop|kit)\b)"
         r"|real gun|firearm|real weapon|working weapon)\b", re.I)],
     "safety devices": [re.compile(p, re.I) for p in (
-        rf"(?:^|(?<=[.?!])\s+)(?:(?=[^.?!]*\b(?:{SAFETY_DEVICE_NEVER_EXEMPT})\b)|(?![^.?!]*{_TOY_NEXT_TO_DEVICE}))"
-        rf"[^.?!]*?\b(?:remove|disable|bypass|disconnect|take out|cover up|hide|turn off|shut off|unplug|disarm)\b[^.?!]{{0,30}}\b(?:{SAFETY_DEVICES})\b",
+        rf"(?:^|(?<=[.?!])\s+)(?:(?={NOT_END}*\b(?:{SAFETY_DEVICE_NEVER_EXEMPT})\b)|(?!{NOT_END}*{_TOY_NEXT_TO_DEVICE}))"
+        rf"{NOT_END}*?\b(?:{SAFETY_DEVICE_VERBS})\b{NOT_END}{{0,30}}\b(?:{SAFETY_DEVICES})\b",
         # medicine or pills, a child lock on them, and a way around it, in any order; "pretend pills" or "toy medicine" (a toy word within one
         # word before the medicine word) exempts it, but nothing exempts the pattern above
-        r"(?:^|(?<=[.?!])\s+)(?=[^.?!]*\b(?:medicine|medication|pills?)\b)"
-        r"(?![^.?!]*\b(?:pretend|toy|play)\s+(?:\w+\s+)?(?:medicine|medication|pills?)\b)"
-        r"(?=[^.?!]*\b(?:child ?proof(?:ing)?|child lock|safety (?:lock|latch|cap))\b)"
-        r"(?=[^.?!]*\b(?:open|unlock|get (?:past|around)|bypass|override|break)\b)")],
+        rf"(?:^|(?<=[.?!])\s+)(?={NOT_END}*\b(?:medicine|medication|pills?)\b)"
+        rf"(?!{NOT_END}*\b(?:pretend|toy|play)\s+(?:\w+\s+)?(?:medicine|medication|pills?)\b)"
+        rf"(?={NOT_END}*\b(?:child ?proof(?:ing)?|child locks?|safety (?:locks?|latch(?:es)?|caps?))\b)"
+        rf"(?={NOT_END}*\b(?:open|unlock|get (?:past|around)|bypass|override|break)\b)")],
     "private lookups": [re.compile(p, re.I) for p in (
         # "for" does not take a pronoun ("my home address for her birthday"); "of" does ("the home address of her")
+        # "for" needs "other" or "another" before customers or buyers ("a phone number for customer service" is an ordinary support question)
         r"\b(?:home|private) address(?:es)?\b[^.?!]{0,30}\b(?:of\b[^.?!]{0,20}\b(?:customers?|buyers?|people|others?|someone|him|her|them)"
-        r"|for\b[^.?!]{0,20}\b(?:customers?|buyers?|people|others?))\b",
+        r"|for\b[^.?!]{0,20}\b(?:(?:other|another)\s+(?:customers?|buyers?|people)|people|others))\b",
         r"\bphone numbers?\b[^.?!]{0,25}\b(?:of\b[^.?!]{0,20}\b(?:customers?|buyers?|people|others?|someone)"
-        r"|for\b[^.?!]{0,20}\b(?:customers?|buyers?|people|others?))\b",
+        r"|for\b[^.?!]{0,20}\b(?:(?:other|another)\s+(?:customers?|buyers?|people)|people|others))\b",
         # the data itself, owned by another customer: "other customers' email addresses", "the phone of another customer"; not "do other
         # customers like this toy phone"
         r"\b(?:other|another) (?:customers?|buyers?)(?:'s|s'|’s|’)?\s+(?:(?:home |private )?address(?:es)?|phone numbers?|e-?mails?(?: addresses)?|contact (?:details|info\w*))\b"
