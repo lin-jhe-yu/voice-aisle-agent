@@ -13,7 +13,7 @@ from pathlib import Path
 import pytest
 
 from voice_aisle_agent.agent.conversation import Conversation
-from voice_aisle_agent.agent.deps import Dependencies
+from voice_aisle_agent.agent.deps import Dependencies, rule_guard
 from voice_aisle_agent.agent.external_guard import ExternalGuard, build_guard
 from voice_aisle_agent.agent.fakes import FakeRagSearch, FakeWebSearch
 from voice_aisle_agent.agent.nodes.guards import SAFE_TEXT
@@ -404,3 +404,41 @@ def test_a_slow_service_adds_its_delay_once_per_call_and_the_calls_are_counted()
     ask_with(post, ORDINARY)
     elapsed = time.perf_counter() - start
     assert len(post.calls) == 3 and elapsed >= 0.15
+
+
+# ---- wiring: only ui/live.py, only when asked ----------------------------------------------------------------------
+
+
+def backend(env):
+    from voice_aisle_agent.ui import live
+    return live.build_backend(env, use_mcp=False)
+
+
+def test_the_default_build_has_no_external_guard_even_when_a_key_variable_is_set():
+    for env in ({}, {"PROOFAGENT_NANO_API_KEY": KEY}, {"GUARD_PROVIDER": "local", "PROOFAGENT_NANO_API_KEY": KEY}):
+        built = backend(env)
+        assert built.deps.guard is rule_guard and built.warnings == []
+
+
+def test_provider_proofagent_wires_the_external_guard_into_the_dependencies():
+    built = backend({"GUARD_PROVIDER": "proofagent", "PROOFAGENT_NANO_API_KEY": KEY})
+    assert isinstance(built.deps.guard, ExternalGuard) and built.warnings == []
+
+
+def test_provider_proofagent_without_a_key_warns_and_keeps_the_local_guard():
+    built = backend({"GUARD_PROVIDER": "proofagent"})
+    assert built.deps.guard is rule_guard
+    assert any("PROOFAGENT_NANO_API_KEY" in w for w in built.warnings) and not any(KEY in w for w in built.warnings)
+
+
+def test_eval_and_the_other_tests_never_enable_the_external_guard():
+    for path in (REPO / "eval").rglob("*.py"):
+        source = path.read_text(encoding="utf-8")
+        assert "GUARD_PROVIDER" not in source and "external_guard" not in source and "PROOFAGENT_NANO" not in source, path
+    worker = (REPO / "eval" / "agent_worker.py").read_text(encoding="utf-8")
+    assert "Dependencies(rag_search=client.rag_search, web_search=client.web_search)" in worker       # no guard= argument: the default
+    for path in (REPO / "tests").rglob("*.py"):
+        if path.name in ("test_external_guard.py", "test_external_guard_live.py"):
+            continue
+        source = path.read_text(encoding="utf-8")
+        assert "GUARD_PROVIDER" not in source and "PROOFAGENT_NANO" not in source, path

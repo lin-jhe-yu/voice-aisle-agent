@@ -29,6 +29,7 @@ from typing import Any, Callable, Mapping
 
 from voice_aisle_agent.agent.conversation import Conversation
 from voice_aisle_agent.agent.deps import Dependencies
+from voice_aisle_agent.agent.external_guard import build_guard
 from voice_aisle_agent.agent.fakes import FakeRagSearch, FakeWebSearch
 from voice_aisle_agent.voice.pipeline import speak, voice_turn
 
@@ -120,7 +121,13 @@ def build_backend(env: Mapping[str, str] | None = None, *, use_mcp: bool = True)
     if llm_problem:
         warnings.append(llm_problem)
 
-    backend = Backend(deps=Dependencies(rag_search=rag_search, web_search=web_search, llm=llm),
+    # Only here, and only when GUARD_PROVIDER=proofagent: the external guard next to the local one. The default stays rule_guard.
+    guard, guard_warning = build_guard(env)
+    if guard_warning:
+        warnings.append(guard_warning)
+    guard_args = {} if guard is None else {"guard": guard}
+
+    backend = Backend(deps=Dependencies(rag_search=rag_search, web_search=web_search, llm=llm, **guard_args),
                       tools_label=tools_label, llm_label=llm_label, live_tools=live_tools,
                       warnings=warnings, close=close)
     logger.info("ui backend: tools=%s llm=%s warnings=%d", tools_label, llm_label, len(warnings))
