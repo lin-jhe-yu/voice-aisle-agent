@@ -36,6 +36,25 @@ flowchart LR
 6. **TTS** speaks a summary of about 15 seconds. The UI shows the details.
 7. **ProofAgent** evaluates the end-to-end agent for task success, grounding, tool use, safety, and response quality.
 
+Guards: our own rules and, when enabled, ProofAgent Nano check the request and the reply (docs/safety.md).
+
+## Tools and services
+
+| Tool | Role | Where it runs |
+|---|---|---|
+| LangGraph | Orchestrates the eight nodes | this machine |
+| Streamlit | The UI: transcript, cards, citations, step log, audio | this machine |
+| Whisper (base.en) | Speech recognition (ASR) | this machine |
+| Piper (en_US-lessac-medium) | Speech synthesis (TTS) | this machine |
+| bge-small-en-v1.5 and FAISS | Embeddings and the catalog index | this machine |
+| MCP server (stdio) | Two tools: rag.search and web.search | this machine |
+| Gemini (gemini-3.5-flash-lite) | The router and the answerer; set by LLM_PROVIDER and LLM_MODEL | outside service |
+| Serper | web.search: live retailer pages | outside service |
+| ProofAgent harness | Offline evaluation of the whole agent | evaluation only |
+| ProofAgent Nano | Optional runtime guard over MCP for the request and the reply; off unless GUARD_PROVIDER=proofagent | outside service |
+
+Choices and reasons: docs/decisions/. Setup and keys: docs/SETUP.md.
+
 ## Results
 
 Round 1 evaluated the Gate 2 template answerer on text inputs. The five ProofAgent rows below use equal-weight means of the published per-conversation metrics (0–10). The mean final score across all 15 conversations was **7.06/10**. [Official C2 scorecard](eval/results/round1/scorecard.md)
