@@ -50,8 +50,8 @@ Guards: our own rules and, when enabled, ProofAgent Nano check the request and t
 | MCP server (stdio) | Two tools: rag.search and web.search | this machine |
 | Gemini (gemini-3.5-flash-lite) | The router and the answerer; set by LLM_PROVIDER and LLM_MODEL | outside service |
 | Serper | web.search: live retailer pages | outside service |
-| ProofAgent harness | Offline evaluation of the whole agent | evaluation only |
-| ProofAgent Nano | Optional runtime guard over MCP for the request and the reply; off unless GUARD_PROVIDER=proofagent | outside service |
+| [ProofAgent harness](https://github.com/ProofAgent-ai/proofagent-harness) | Offline evaluation of the whole agent | evaluation only |
+| [ProofAgent Nano](https://www.proofagent.ai/) | Optional runtime guard over MCP for the request and the reply; off unless GUARD_PROVIDER=proofagent ([guardrails cookbook](https://github.com/ProofAgent-ai/agent-guardrails-cookbook)) | outside service |
 
 Choices and reasons: docs/decisions/. Setup and keys: docs/SETUP.md.
 
